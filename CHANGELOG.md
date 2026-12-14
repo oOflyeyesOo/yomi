@@ -45,9 +45,11 @@ history in that repository.
   plus an **experimental** Jikan core v5 / Laravel 13 / Octane image
   (`Dockerfile.laravel13`, upstream `laravel-12` at `d668dda3`, PHP 8.4.27,
   `/up` liveness), each with `RepositoryQuery` worker-leak hardening.
-  The v5 track adds jikan core 5.0.0's eleven news/article endpoints, the new
-  CM/PV/TV-special and Light Novel / On Hiatus / Discontinued search constants,
-  and its date/image/parser consistency fixes; v4.2.4 stays the byte-exact v4
+  The v5 track ships jikan core 5.0.0's parser consistency fixes (UTC-midnight
+  dates, null placeholder images, no cross-request DOM mutation) and the same v4
+  HTTP surface plus `/v4/docs`, `/v4/ai/manifest.json` and Swagger UI — note that
+  the core's new news/article methods are **not** exposed as `/v4/news` or
+  `/v4/articles` routes on `laravel-12`. v4.2.4 stays the byte-exact v4
   reference. See `jikan-rest-slim/README.md` for build instructions and the
   parity checklist.
 

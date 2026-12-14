@@ -213,17 +213,26 @@ environment variables and the parity checklist:
 Both images need MongoDB (jikan's data store). Redis and Typesense are optional
 on v5: `CACHE_DRIVER=file` and `SCOUT_DRIVER=null` are the defaults.
 
-**What the v5 track buys you:** jikan core 5.0.0 adds the eleven MAL
-news/article endpoints (`getNews`, `getNewsSearch`, `getNewsTags`,
-`getNewsByTag`, `getArticle`, `getArticleSearch`, `getArticleTags`,
-`getArticlesByTag`, `getPinnedArticles`, `getRecentArticles`, `getRecentNews`),
-search constants for the CM/PV/TV-special anime types and the Light Novel /
-On Hiatus / Discontinued manga values, and a batch of consistency fixes —
-UTC-midnight dates instead of JST-shifted ones, placeholder MAL images returned
-as `null`, no more parser DOM mutation between requests, empty news lists and
-stuck pagination on age/manga news fixed, and unbounded browser-history growth
-removed from the HTTP client (which matters on a persistent worker). The
-v4.2.4 build remains the choice when byte-exact v4 JSON matters.
+**What the v5 track actually changes.** Verified on the built image: the HTTP
+surface is the familiar v4 API plus `/v4/docs`, `/v4/ai/manifest.json` and
+Swagger UI at `/v4/api/documentation`, and `GET /v4` reports
+`"version": "4.3.0"` with `"parser_version": "v5.0.0"`.
+
+Be aware of one trap: jikan core 5.0.0 adds eleven news/article methods
+(`getNews*`, `getArticle*`, `getPinnedArticles`, …), but jikan-rest's
+`laravel-12` branch exposes **no** `/v4/news` or `/v4/articles` routes — only
+the per-title `/{id}/news` routes that already existed. So the v5 win today is
+the parser fixes (UTC-midnight dates instead of JST-shifted ones, `null`
+instead of placeholder MAL images, no cross-request parser DOM mutation,
+two-digit-year and empty-list/pagination fixes, no unbounded browser-history
+growth in the HTTP client), not new endpoints.
+
+Search is MongoDB `$text`-based on both builds, so a fresh container with an
+empty database answers `/v4/anime?q=…` with a 500
+`text index required for $text query` until it has been seeded — the same
+precondition our stack satisfies with its seeding step. Typesense is only
+needed if you set `SCOUT_DRIVER=typesense`. Measured: 437 MiB image, `/up`
+green in about 2 seconds.
 
 The original RoadRunner worker leak (queries accumulating on a shared builder)
 was fixed upstream on `laravel-12` by cloning the memoised builder; our

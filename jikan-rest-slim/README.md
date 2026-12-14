@@ -14,7 +14,7 @@ Pick one track — you do not need both:
 | Cache | page HTML, 6 h – 7 d | parsed entities + endpoint cache |
 | Surface | search, seasons, top, genres, anime/character/producer details | the full v4/v5 API |
 | Search | scraped MAL search | MongoDB query (Typesense optional) |
-| Footprint | one container, ~366 MB | app container + MongoDB |
+| Footprint | one container, ~366 MB | app container + MongoDB (v5 image 437 MB) |
 | Maturity here | Yomi v1 | v4 build proven; v5 experimental |
 
 ## Variant A — stable (Jikan core v4.2.4, RoadRunner)
@@ -71,6 +71,28 @@ has not been exercised against this stack's endpoints yet. Both images keep the
 same worker-leak hardening (`RepositoryQuery` builds a fresh query per call);
 upstream has since fixed the same bug in `RepositoryQueryBase` by cloning the
 memoised builder, so the patch is belt-and-braces.
+
+### Verified so far (2026-12-14, local build)
+
+- Build succeeds end-to-end, including `composer dump-autoload` and
+  `php artisan route:cache` at image build time (the Laravel 13 app boots with a
+  cold config file). Measured image size: **437 MiB**.
+- Boots against a throwaway `mongo:7-jammy` in about 2 seconds; `/up` returns
+  `200`.
+- `GET /v4` reports `"version": "4.3.0"` and `"parser_version": "v5.0.0"`.
+- `php artisan route:list` shows the full v4 table (~100 routes) plus
+  `/v4/docs`, `/v4/ai/manifest.json` and Swagger UI at `/v4/api/documentation`.
+  **There are no `/v4/news` or `/v4/articles` routes** — jikan core 5.0.0 has
+  the methods, but `laravel-12` does not expose them; only the per-title
+  `/{id}/news` routes exist.
+- On an empty database, detail routes answer `200` but search returns `500`
+  `text index required for $text query (no such collection 'jikan.anime')` —
+  the known seeding precondition, not a driver bug. Search is MongoDB `$text`;
+  `SCOUT_DRIVER=null` is fine.
+
+Still open before this could become the default: seeding a slice and re-running
+the search/genre checks, the v4.2.4 surface diff on populated data, the
+cross-request bleed test, and the RSS comparison.
 
 ### Parity checklist before making it the default
 
