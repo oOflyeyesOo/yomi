@@ -108,8 +108,69 @@ memoised builder, so the patch is belt-and-braces.
   `--source=auto` (the default) downloads `purarue/mal-id-cache` from GitHub to
   get the ~30k MAL id list, so the first indexing run needs outbound HTTPS.
 
-Still open before this could become the default: the v4.2.4 surface diff on
-populated data, the cross-request bleed test, and the RSS comparison.
+### Measured comparison (2026-12-14, same host, warm caches)
+
+Three servers on one machine, identical routes, cold hit then median of five warm
+hits. Node = `yomi-api:dev`, v4 = `aio-jikan-api:patched` (this stack's build),
+v5 = `yomi-php:v5-dev`. PHP timings are MongoDB/endpoint-cache reads; Node timings
+are SQLite reads.
+
+| | Yomi (Node + SQLite) | jikan-rest v4.2.4 (RoadRunner) | jikan-rest v5 (Octane) |
+|---|---|---|---|
+| Image | 366 MB | 435 MB | 458 MB |
+| RSS after warm traffic | **66 MiB** | 379 MiB (cap 384) + 116 MiB mongo | 462 MiB + 101 MiB mongo |
+| Boot to healthy | 662 ms | not timed | ~2 s |
+| `/v4/anime/1` | **404 (no route)** | 315 ms | 10 ms |
+| `/v4/anime/1/full` | 2.4 ms | 496 ms | 9.7 ms |
+| `/v4/genres/anime` | 2.1 ms | 413 ms | 12 ms |
+| `/v4/top/anime?limit=25` | 2.2 ms | 61 ms | 13 ms |
+| `/v4/seasons/now?limit=25` | 4.8 ms | 128 ms | 9 ms |
+| `/v4/anime?q=cowboy&limit=5` | 1.9 ms | 183 ms | 14 ms |
+| `/v4/anime/1/characters` | 5.3 ms | 539 ms¹ | 21 ms |
+| `/v4/characters/1` | **404 (no route)** | 558 ms | 13 ms |
+
+Cold first hit is a different story by design: Node always reaches MAL on the
+first request for a key (301–1220 ms), while both PHP builds answer from MongoDB
+in 12–101 ms once the entity is indexed, and pay 590–760 ms only when they have to
+scrape.
+
+Result counts for the same URLs (they differ because PHP serves its seeded
+database, while Node answers live):
+
+| | Node | v4 | v5 |
+|---|---|---|---|
+| `/v4/genres/anime` | 78, `1 Action 5077` | 78, identical | 78, identical |
+| `/v4/top/anime?limit=25` | 25 (live MAL) | 7 (seeded) | 5 (seeded) |
+| `/v4/seasons/now` | 25 | 6 | 0 |
+| `/v4/anime?q=cowboy` | 5 (live search) | 1 (7 docs) | 2 (5 docs) |
+| `/v4/anime/1/characters` | 126 | 126 | 126 |
+
+Notes and caveats:
+
+1. The v4 app was running against its compose memory cap (`JIKAN_API_MEM_LIMIT`,
+   384 MiB). One `/v4/anime/1/characters` request returned `500` with an empty
+   body during the run while the container sat at 379/384 MiB; a manual retry
+   returned `200` with 228,169 bytes. Give that container headroom.
+2. v4's logs showed transient `Predis ... Error while reading line from the
+   server` before it was restarted, and micro-caching did not visibly apply to
+   these routes. Treat its warm numbers as pessimistic but repeatable across
+   five attempts.
+3. `/v4/anime/{id}/full` returns the same 40 top-level keys on both PHP builds and
+   matches on score, episodes and dates. The v4 response had `streaming: []` and
+   `external: []` (read from its indexed document); the v5 live parse had 11
+   streaming links and 6 external links. Node always scrapes, so its cached copy
+   carries the full set.
+4. Node's `/v4/anime/{id}` and `/v4/characters/{id}` routes do not exist — only
+   the `/full` variants. Anything that calls the short form gets `404`, which is a
+   real surface gap rather than a speed difference.
+
+Reading: the Node server is 6–7× smaller in RAM and 4–250× faster warm, at the
+cost of a narrower surface and a real scrape on cold keys. v5 fixes v4's latency
+and leak problem and is the only PHP build worth running going forward; v4.2.4 is
+now only justified when byte-exact v4.2.4 JSON matters.
+
+Still open: the cross-request bleed test on one Octane worker, and
+`php artisan endpoints:check` inside the v5 image.
 
 
 ### Parity checklist before making it the default
