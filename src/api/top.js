@@ -34,27 +34,81 @@ module.exports = function register(v4) {
       const type = optional(req, 'type', TYPE_MAP);
       const filter = optional(req, 'filter', FILTER_MAP);
 
-      const params = new URLSearchParams();
-      if (type) params.set('type', type);
-      if (filter) params.set('filter', filter);
-      if (page > 1) params.set('p', String(page));
+      // MAL paginates topanime.php in fixed 50-entry chunks addressed by a
+      // ?limit=<offset> parameter (there is no "p" page parameter). A Jikan
+      // page is a slice of that ranked list, so fetch the 50-entry chunk(s)
+      // covering [(page-1)*limit, page*limit) and slice locally. Each MAL
+      // chunk is cached under its own offset key.
+      const MAL_PAGE_SIZE = 50;
+      const offset = (page - 1) * limit;
+      const firstChunkOffset = Math.floor(offset / MAL_PAGE_SIZE) * MAL_PAGE_SIZE;
+      const within = offset - firstChunkOffset;
+      const wanted = within + limit;
 
-      const qs = params.toString();
-      const pagePath = qs ? `/topanime.php?${qs}` : '/topanime.php';
+      const entries = [];
+      const cacheStates = [];
+      let malLastPage = 1;
+      let exactTotal = null;
 
-      const { data, cache } = await cached(
-        `top/anime?${qs}`,
-        async () => parseTopAnime(await fetchPage(pagePath)),
-        6 * HOUR_MS
-      );
+      const fetchChunk = async (chunkOffset) => {
+        const params = new URLSearchParams();
+        if (type) params.set('type', type);
+        if (filter) params.set('filter', filter);
+        if (chunkOffset > 0) params.set('limit', String(chunkOffset));
+        const qs = params.toString();
+        const pagePath = qs ? `/topanime.php?${qs}` : '/topanime.php';
 
-      const items = data.entries.slice(0, limit);
+        const { data, cache } = await cached(
+          `top/anime?${qs}`,
+          async () => parseTopAnime(await fetchPage(pagePath)),
+          6 * HOUR_MS
+        );
+        cacheStates.push(cache);
+        malLastPage = data.lastPage;
+        return data.entries;
+      };
 
-      res.set('X-Cache', cache);
+      for (let chunkOffset = firstChunkOffset; entries.length < wanted; chunkOffset += MAL_PAGE_SIZE) {
+        const chunkEntries = await fetchChunk(chunkOffset);
+        if (chunkEntries.length === 0) break;
+        entries.push(...chunkEntries);
+        if (chunkEntries.length < MAL_PAGE_SIZE) {
+          exactTotal = chunkOffset + chunkEntries.length;
+          break;
+        }
+      }
+
+      // Exact last_visible_page needs the size of MAL's final (partial)
+      // chunk; fetch it through the same cache when the requested page did
+      // not reach it. Falls back to the chunk-count estimate if MAL's
+      // pagination block did not name a last page beyond the first chunk.
+      if (exactTotal === null && malLastPage > 1) {
+        const lastOffset = (malLastPage - 1) * MAL_PAGE_SIZE;
+        if (lastOffset >= firstChunkOffset) {
+          const lastEntries = await fetchChunk(lastOffset);
+          if (lastEntries.length < MAL_PAGE_SIZE) {
+            exactTotal = lastOffset + lastEntries.length;
+          }
+        }
+      }
+
+      const items = entries.slice(within, within + limit);
+      const total = exactTotal ?? malLastPage * MAL_PAGE_SIZE;
+      const lastVisiblePage = Math.max(1, Math.ceil(total / limit));
+
+      const cacheState = cacheStates.includes('MISS')
+        ? 'MISS'
+        : cacheStates.includes('UPDATED')
+          ? 'UPDATED'
+          : cacheStates.includes('STALE')
+            ? 'STALE'
+            : 'HIT';
+
+      res.set('X-Cache', cacheState);
       res.json({
         pagination: {
-          last_visible_page: data.lastPage,
-          has_next_page: page < data.lastPage,
+          last_visible_page: lastVisiblePage,
+          has_next_page: page < lastVisiblePage,
           current_page: page,
           items: { count: items.length, total: null, per_page: limit },
         },

@@ -72,18 +72,16 @@ function startFlushing() {
   }, FLUSH_MS);
   timer.unref();
 
-  const onExit = () => {
+  // Flush when the process actually exits. Signals are owned by server.js,
+  // which drains connections first and then calls flush() itself — calling
+  // process.exit() here would cut that drain short.
+  process.on('exit', () => {
     try {
       flush();
-    } catch { /* при остановке пропускаем */ }
-  };
-  process.on('exit', onExit);
-  for (const sig of ['SIGINT', 'SIGTERM']) {
-    process.on(sig, () => {
-      onExit();
-      process.exit(0);
-    });
-  }
+    } catch {
+      /* при остановке пропускаем */
+    }
+  });
 }
 
 module.exports = { recordHit, flush, getScores, startFlushing };

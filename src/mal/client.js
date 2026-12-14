@@ -3,6 +3,10 @@ const { ApiError } = require('../errors');
 
 const MAL_ORIGIN = new URL(MAL_BASE_URL).origin;
 
+// Redirect statuses followed manually in fetchPage (see below).
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+const MAX_REDIRECT_HOPS = 5;
+
 /**
  * Resolves a MAL page path against MAL_BASE_URL and refuses anything that
  * escapes that origin (absolute URL, protocol-relative URL, traversal).
@@ -35,32 +39,102 @@ function resolvePageUrl(pagePath) {
 
 /**
  * Loads an HTML page from MyAnimeList.
+ *
+ * Redirects are followed manually (`redirect: 'manual'`) so that no hop is
+ * ever requested before its origin has been validated: with automatic
+ * following the HTTP client would already contact an off-origin host
+ * (internal hosts, metadata endpoints, ...) before any check could run.
+ * Each hop must stay on MAL_ORIGIN, at most MAX_REDIRECT_HOPS hops are
+ * followed, and one overall timeout covers the whole chain.
+ *
  * @param {string} pagePath e.g. "/character/118737"
  * @returns {Promise<string>} HTML
  */
 async function fetchPage(pagePath) {
-  const url = resolvePageUrl(pagePath);
+  let currentUrl = resolvePageUrl(pagePath);
+
+  // One overall deadline for the whole redirect chain; the same signal is
+  // passed to every fetch in the loop.
+  const signal = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+  const headers = {
+    'User-Agent': USER_AGENT,
+    Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+    'Accept-Language': 'en-US,en;q=0.9',
+  };
 
   let res;
-  try {
-    res = await fetch(url, {
-      headers: {
-        'User-Agent': USER_AGENT,
-        Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-        'Accept-Language': 'en-US,en;q=0.9',
-      },
-      redirect: 'follow',
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    });
-  } catch (err) {
-    throw new ApiError(
-      503,
-      'BadResponseException',
-      `Failed to connect to MyAnimeList: ${err.message}`
-    );
+  let redirectCount = 0;
+
+  for (;;) {
+    try {
+      res = await fetch(currentUrl, {
+        headers,
+        redirect: 'manual',
+        signal,
+      });
+    } catch (err) {
+      throw new ApiError(
+        503,
+        'BadResponseException',
+        `Failed to connect to MyAnimeList: ${err.message}`
+      );
+    }
+
+    if (!REDIRECT_STATUSES.has(res.status)) break;
+
+    redirectCount++;
+    if (redirectCount > MAX_REDIRECT_HOPS) {
+      throw new ApiError(
+        502,
+        'BadResponseException',
+        'MyAnimeList redirect chain exceeded the maximum of 5 hops'
+      );
+    }
+
+    const location = res.headers.get('location');
+    if (typeof location !== 'string' || location.length === 0) {
+      throw new ApiError(
+        502,
+        'BadResponseException',
+        'MyAnimeList redirect was missing a Location header'
+      );
+    }
+
+    let nextUrl;
+    try {
+      nextUrl = new URL(location, currentUrl);
+    } catch {
+      throw new ApiError(
+        502,
+        'BadResponseException',
+        'MyAnimeList redirect had an invalid Location header'
+      );
+    }
+
+    // Same origin validation as resolvePageUrl, applied before the next hop
+    // is requested; a hop leaving the origin is a bad upstream response.
+    if (nextUrl.origin !== MAL_ORIGIN) {
+      throw new ApiError(
+        502,
+        'BadResponseException',
+        'MyAnimeList redirected outside the configured origin'
+      );
+    }
+
+    // Discard the redirect body so the connection can be reused/closed.
+    if (res.body) {
+      try {
+        await res.body.cancel();
+      } catch {
+        // Best effort only; the next hop does not depend on this.
+      }
+    }
+
+    currentUrl = nextUrl.toString();
   }
 
-  // A redirect could still land off-origin; do not follow it silently.
+  // Belt and braces: we never follow redirects automatically, but keep the
+  // post-fetch origin assertion as a final check.
   if (res.url) {
     try {
       if (new URL(res.url).origin !== MAL_ORIGIN) {

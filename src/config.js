@@ -71,4 +71,9 @@ module.exports = {
   // Enforcement is opt-in: Stremio/AIOMetadata clients burst on startup and
   // would otherwise be throttled behind a shared Docker NAT address.
   RATE_LIMIT_ENFORCE: process.env.RATE_LIMIT_ENFORCE === 'true',
+
+  // Only honour X-Forwarded-For behind a proxy you control. Off by default:
+  // the header is client-supplied, so trusting it lets anyone mint a new
+  // rate-limit bucket per request.
+  TRUST_PROXY: process.env.TRUST_PROXY === 'true',
 };

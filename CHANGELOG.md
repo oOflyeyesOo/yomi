@@ -40,7 +40,8 @@ history in that repository.
 - Root `Dockerfile` (Node 24 slim, non-root, `/app/data` volume, `/health`
   healthcheck) and `.dockerignore`.
 - Tests: `test/swr.test.js`, `test/topAnime.parser.test.js`,
-  `test/genres.parser.test.js`.
+  `test/top.route.test.js`, `test/genres.parser.test.js`,
+  `test/transport.test.js`.
 - PHP track in `jikan-rest-slim/`: the pinned Jikan core v4.2.4 RoadRunner build
   plus an **experimental** Jikan core v5 / Laravel 13 / Octane image
   (`Dockerfile.laravel13`, upstream `laravel-12` at `d668dda3`, PHP 8.4.27,
@@ -95,6 +96,20 @@ history in that repository.
 - Cold start no longer crashes on an unwritable or corrupt `DB_PATH`.
 - Scraper requests can no longer be pointed at arbitrary hosts.
 - `package.json` name/description now describe this fork rather than upstream.
+- `GET /v4/top/anime` pagination sent MAL a `p=<page>` parameter that
+  `topanime.php` ignores, so page 2 repeated page 1. MAL paginates in
+  50-entry chunks via `?limit=<offset>`; the route now fetches the chunk(s)
+  covering the requested Jikan page, slices locally (stitching across chunk
+  boundaries when needed), and reports an exact `last_visible_page` derived
+  from the size of MAL's final chunk.
+- Cache hardening: `ttlMs=0` now forces a foreground refetch (no stale
+  grace window), corrupt cached rows are dropped and refetched, and
+  clear/prune bump a generation counter so an in-flight revalidation cannot
+  resurrect a just-deleted entry.
+- Transport hardening: redirects are followed manually with an origin check
+  on every hop, the rate-limit map is bounded, `X-Forwarded-For` is only
+  honoured with `TRUST_PROXY=true`, internal errors are hidden behind a
+  generic 500, and shutdown is centralized (hit flush + connection drain).
 
 ## Fork baseline
 

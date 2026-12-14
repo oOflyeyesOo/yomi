@@ -9,12 +9,13 @@ const {
   ADMIN_TOKEN,
   RATE_LIMIT_PER_MIN,
   RATE_LIMIT_ENFORCE,
+  TRUST_PROXY,
 } = require('./config');
 const { ApiError } = require('./errors');
 const { clearCache, pruneCache, cacheStats } = require('./cache');
 const db = require('./db');
 const { startIndexer } = require('./lib/producerIndexer');
-const { startFlushing } = require('./lib/producerHits');
+const { startFlushing, flush: flushHits } = require('./lib/producerHits');
 const pkg = require('../package.json');
 
 const STARTED_AT = Date.now();
@@ -47,11 +48,11 @@ app.get('/health', (req, res) => {
       cache: { entries: stats.entries, pending: stats.pending },
     });
   } catch (err) {
+    console.error('[health] probe failed:', err.message);
     res.status(503).json({
       status: 'degraded',
       name: 'Yomi',
       version: pkg.version,
-      error: err.message,
     });
   }
 });
@@ -98,10 +99,18 @@ app.use((req, res, next) => {
 const RATE_WINDOW_MS = 60 * 1000;
 const rateBuckets = new Map();
 
+// X-Forwarded-For is client-supplied: only read it when TRUST_PROXY says a
+// reverse proxy in front of us sets it. Either way the value must look like an
+// IP literal and stay short, so a header cannot create megabytes of map keys.
+const IP_LIKE = /^[0-9a-fA-F:.]{2,45}$/;
+
 function clientIp(req) {
-  const forwarded = req.headers['x-forwarded-for'];
-  if (typeof forwarded === 'string' && forwarded.length) {
-    return forwarded.split(',')[0].trim();
+  if (TRUST_PROXY) {
+    const forwarded = req.headers['x-forwarded-for'];
+    if (typeof forwarded === 'string') {
+      const first = forwarded.split(',')[0].trim();
+      if (IP_LIKE.test(first)) return first;
+    }
   }
   return req.socket.remoteAddress || 'unknown';
 }
@@ -166,10 +175,15 @@ app.use((req, res, next) => {
       });
     }
 
-    // Keep the map from growing without bound behind a NAT.
+    // Keep the map bounded. Eviction must not depend on expiry: a flood of
+    // distinct keys is exactly the case where nothing has expired yet.
     if (rateBuckets.size > 5000) {
       for (const [key, value] of rateBuckets) {
-        if (value.reset <= now) rateBuckets.delete(key);
+        if (value.reset > now) break; // oldest-first insertion order
+        rateBuckets.delete(key);
+      }
+      while (rateBuckets.size > 4500) {
+        rateBuckets.delete(rateBuckets.keys().next().value);
       }
     }
   }
@@ -267,10 +281,12 @@ app.use((err, req, res, _next) => {
     return res.status(err.status).json(err.toJSON());
   }
   console.error(err);
+  // Internal messages can carry paths, SQL fragments or upstream text; log
+  // them and keep the wire format generic.
   return res.status(500).json({
     status: 500,
     type: 'InternalException',
-    message: err.message || 'Internal Server Error',
+    message: 'Internal Server Error',
     error: null,
   });
 });
@@ -297,6 +313,11 @@ if (require.main === module) {
 
     server.close(() => {
       clearTimeout(force);
+      try {
+        flushHits(); // producer popularity is buffered in memory
+      } catch (err) {
+        console.error('[hits] flush on shutdown failed:', err.message);
+      }
       try {
         if (typeof db.close === 'function') db.close();
       } catch {

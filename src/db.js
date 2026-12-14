@@ -3,14 +3,29 @@ const path = require('path');
 const { DB_PATH } = require('./config');
 
 // Node.js >= 22.5 has a built-in node:sqlite; older runtimes fall back to
-// better-sqlite3 (prebuilt binary, compatible API).
+// better-sqlite3 (prebuilt binary, compatible API). If neither is available the
+// process must fail with an actionable sentence rather than a raw require stack.
 function openDatabase(dbPath) {
   try {
     const { DatabaseSync } = require('node:sqlite');
     return new DatabaseSync(dbPath);
-  } catch {
-    const Database = require('better-sqlite3');
-    return new Database(dbPath);
+  } catch (err) {
+    const missingBuiltin =
+      err && (err.code === 'ERR_UNKNOWN_BUILTIN_MODULE' || /Cannot find module 'node:sqlite'/.test(err.message));
+    if (!missingBuiltin) throw err;
+
+    try {
+      const Database = require('better-sqlite3');
+      return new Database(dbPath);
+    } catch (inner) {
+      if (inner && inner.code === 'MODULE_NOT_FOUND') {
+        throw new Error(
+          'no SQLite driver: node:sqlite needs Node >= 22.5 and better-sqlite3 is not installed. ' +
+            'Run `npm install` or use Node 22.5+.'
+        );
+      }
+      throw inner;
+    }
   }
 }
 
@@ -34,7 +49,12 @@ try {
   // Read-only volume, missing permission, corrupt file, locked DB: keep
   // serving with an in-memory cache instead of refusing to boot.
   console.warn(`[db] cannot use ${DB_PATH} (${err.message}); falling back to in-memory cache`);
-  db = prepare(openDatabase(':memory:'));
+  try {
+    db = prepare(openDatabase(':memory:'));
+  } catch (inner) {
+    console.error(`[db] in-memory fallback failed: ${inner.message}`);
+    throw inner;
+  }
 }
 
 module.exports = db;
