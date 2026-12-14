@@ -14,7 +14,7 @@ Pick one track — you do not need both:
 | Cache | page HTML, 6 h – 7 d | parsed entities + endpoint cache |
 | Surface | search, seasons, top, genres, anime/character/producer details | the full v4/v5 API |
 | Search | scraped MAL search | MongoDB query (Typesense optional) |
-| Footprint | one container, ~366 MB | app container + MongoDB (v5 image 437 MB) |
+| Footprint | one container, ~216 MB | app container + MongoDB (v5 image 437 MB) |
 | Maturity here | Yomi v1 | v4 build proven; v5 experimental |
 
 ## Variant A — stable (Jikan core v4.2.4, RoadRunner)
@@ -119,7 +119,7 @@ reads; Node timings are SQLite reads.
 
 | | Yomi Node (SQLite) | Yomi v5 (PHP/Octane) | jikan-rest v4.2.4 (RoadRunner) |
 |---|---|---|---|
-| Image | 366 MB | 458 MB | 435 MB |
+| Image | 216 MB | 458 MB | 435 MB |
 | RSS after warm traffic | **66 MiB** | 462 MiB + 101 MiB mongo | 379 MiB (cap 384) + 116 MiB mongo |
 | Boot to healthy | 662 ms | ~2 s | not timed |
 | `/v4/anime/1` | **1.6 ms** | 7.7 ms | 478 ms |

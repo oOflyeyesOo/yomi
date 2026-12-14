@@ -21,6 +21,9 @@ const STARTED_AT = Date.now();
 
 const app = express();
 app.disable('x-powered-by');
+// Scalar query parsing only: no nested objects, so the qs parser (and its
+// attacker-controlled buffer advisories) is out of the request path entirely.
+app.set('query parser', 'simple');
 
 // ---- Landing page ---------------------------------------------------------
 // Registered before the Origin gate so the page opens in strict mode too.
