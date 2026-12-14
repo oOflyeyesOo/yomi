@@ -104,10 +104,12 @@ The image runs as the unprivileged `node` user and keeps the cache in
 | `GET /health` | — | liveness + cache summary, no Origin required |
 | `GET /v4` | — | service descriptor (name, version, docs) |
 | `GET /v4/anime?q=` | 1 d | search; `page`, `limit` (≤50), `type`, `status`, `rating`, `order_by`, `sort`, `sfw` |
+| `GET /v4/anime/:id` | 7 d | short record: `/full` minus `relations`/`theme`/`external`/`streaming` (same cache entry) |
 | `GET /v4/anime/:id/full` | 7 d | full record |
 | `GET /v4/anime/:id/pictures` | 7 d | posters |
 | `GET /v4/anime/:id/characters` | 7 d | cast |
-| `GET /v4/characters/:id` | 7 d | character |
+| `GET /v4/characters/:id` | 7 d | short record: `/full` minus `anime`/`manga`/`voices` (same cache entry) |
+| `GET /v4/characters/:id/full` | 7 d | full character record |
 | `GET /v4/characters/:id/pictures` | 7 d | character art |
 | `GET /v4/producers` | 7 d | studios/producers, `?q=` |
 | `GET /v4/producers/:id` | 7 d | producer record |

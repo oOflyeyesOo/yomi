@@ -13,18 +13,43 @@ function validId(raw) {
   return id;
 }
 
+// Jikan v4 serves /anime/{id} and /anime/{id}/full from the same MAL page: the
+// short form is the full object minus the detail-only sections. Both routes
+// therefore share one cache key and one upstream request.
+async function loadAnimeFull(id) {
+  return cached(`anime/${id}/full`, async () => {
+    const html = await fetchPage(`/anime/${id}`);
+    return parseAnimeFull(html);
+  });
+}
+
+function projectShort(data) {
+  const { relations, theme, external, streaming, ...rest } = data;
+  return rest;
+}
+
 /**
  * Эндпоинты /v4/anime/*
  * @param {import('express').Router} v4
  */
 module.exports = function register(v4) {
+  // Short form: same payload as /full minus relations/theme/external/streaming,
+  // matching what Jikan v4 returns for /anime/{id} (verified against v4.2.4).
+  v4.get('/anime/:id', async (req, res, next) => {
+    try {
+      const id = validId(req.params.id);
+      const { data, cache } = await loadAnimeFull(id);
+      res.set('X-Cache', cache);
+      res.json({ data: projectShort(data) });
+    } catch (err) {
+      next(err);
+    }
+  });
+
   v4.get('/anime/:id/full', async (req, res, next) => {
     try {
       const id = validId(req.params.id);
-      const { data, cache } = await cached(`anime/${id}/full`, async () => {
-        const html = await fetchPage(`/anime/${id}`);
-        return parseAnimeFull(html);
-      });
+      const { data, cache } = await loadAnimeFull(id);
       res.set('X-Cache', cache);
       res.json({ data });
     } catch (err) {

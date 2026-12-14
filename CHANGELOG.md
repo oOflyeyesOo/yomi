@@ -85,6 +85,13 @@ history in that repository.
 
 ### Fixed
 
+- `GET /v4/anime/{id}` and `GET /v4/characters/{id}` returned 404 even though
+  the README listed the character route: only the `/full` variants existed. Both
+  short forms now answer, reusing the `/full` cache entry (one upstream request
+  per id) and dropping exactly the detail-only sections Jikan v4 omits
+  (`relations`/`theme`/`external`/`streaming` for anime,
+  `anime`/`manga`/`voices` for characters) - verified field-for-field against
+  jikan-rest v4.2.4.
 - Cold start no longer crashes on an unwritable or corrupt `DB_PATH`.
 - Scraper requests can no longer be pointed at arbitrary hosts.
 - `package.json` name/description now describe this fork rather than upstream.
