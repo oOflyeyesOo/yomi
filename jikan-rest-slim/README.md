@@ -111,23 +111,25 @@ memoised builder, so the patch is belt-and-braces.
 ### Measured comparison (2026-12-14, same host, warm caches)
 
 Three servers on one machine, identical routes, cold hit then median of five warm
-hits. Node = `yomi-api:dev`, v4 = `aio-jikan-api:patched` (this stack's build),
-v5 = `yomi-php:v5-dev`. PHP timings are MongoDB/endpoint-cache reads; Node timings
-are SQLite reads.
+hits, all timed with `curl -w %{time_total}` so the client adds no measurable
+overhead. Node = `yomi-api:dev`; Yomi v5 = `yomi-php:v5-dev`, built from
+`Dockerfile.laravel13` in this directory; v4 = `aio-jikan-api:patched`, jikan-rest
+v4.2.4 as used by the AIOStreams stack. PHP timings are MongoDB/endpoint-cache
+reads; Node timings are SQLite reads.
 
-| | Yomi (Node + SQLite) | jikan-rest v4.2.4 (RoadRunner) | jikan-rest v5 (Octane) |
+| | Yomi Node (SQLite) | Yomi v5 (PHP/Octane) | jikan-rest v4.2.4 (RoadRunner) |
 |---|---|---|---|
-| Image | 366 MB | 435 MB | 458 MB |
-| RSS after warm traffic | **66 MiB** | 379 MiB (cap 384) + 116 MiB mongo | 462 MiB + 101 MiB mongo |
-| Boot to healthy | 662 ms | not timed | ~2 s |
-| `/v4/anime/1` | **404 (no route)** | 315 ms | 10 ms |
-| `/v4/anime/1/full` | 2.4 ms | 496 ms | 9.7 ms |
-| `/v4/genres/anime` | 2.1 ms | 413 ms | 12 ms |
-| `/v4/top/anime?limit=25` | 2.2 ms | 61 ms | 13 ms |
-| `/v4/seasons/now?limit=25` | 4.8 ms | 128 ms | 9 ms |
-| `/v4/anime?q=cowboy&limit=5` | 1.9 ms | 183 ms | 14 ms |
-| `/v4/anime/1/characters` | 5.3 ms | 539 ms¹ | 21 ms |
-| `/v4/characters/1` | **404 (no route)** | 558 ms | 13 ms |
+| Image | 366 MB | 458 MB | 435 MB |
+| RSS after warm traffic | **66 MiB** | 462 MiB + 101 MiB mongo | 379 MiB (cap 384) + 116 MiB mongo |
+| Boot to healthy | 662 ms | ~2 s | not timed |
+| `/v4/anime/1` | **1.6 ms** | 7.7 ms | 478 ms |
+| `/v4/anime/1/full` | **1.5 ms** | 9.7 ms | 496 ms |
+| `/v4/genres/anime` | **2.1 ms** | 12 ms | 413 ms |
+| `/v4/top/anime?limit=25` | **2.2 ms** | 13 ms | 61 ms |
+| `/v4/seasons/now?limit=25` | 4.8 ms | **9 ms** | 128 ms |
+| `/v4/anime?q=cowboy&limit=5` | **1.9 ms** | 14 ms | 183 ms |
+| `/v4/anime/1/characters` | 5.3 ms | 21 ms | 539 ms¹ |
+| `/v4/characters/1` | **1.5 ms** | 7.5 ms | 37 ms² |
 
 Cold first hit is a different story by design: Node always reaches MAL on the
 first request for a key (301–1220 ms), while both PHP builds answer from MongoDB
@@ -137,12 +139,12 @@ scrape.
 Result counts for the same URLs (they differ because PHP serves its seeded
 database, while Node answers live):
 
-| | Node | v4 | v5 |
+| | Node | Yomi v5 | v4 |
 |---|---|---|---|
 | `/v4/genres/anime` | 78, `1 Action 5077` | 78, identical | 78, identical |
-| `/v4/top/anime?limit=25` | 25 (live MAL) | 7 (seeded) | 5 (seeded) |
-| `/v4/seasons/now` | 25 | 6 | 0 |
-| `/v4/anime?q=cowboy` | 5 (live search) | 1 (7 docs) | 2 (5 docs) |
+| `/v4/top/anime?limit=25` | 25 (live MAL) | 5 (seeded) | 7 (seeded) |
+| `/v4/seasons/now` | 25 | 0 | 6 |
+| `/v4/anime?q=cowboy` | 5 (live search) | 2 (5 docs) | 1 (7 docs) |
 | `/v4/anime/1/characters` | 126 | 126 | 126 |
 
 Notes and caveats:
@@ -160,14 +162,18 @@ Notes and caveats:
    `external: []` (read from its indexed document); the v5 live parse had 11
    streaming links and 6 external links. Node always scrapes, so its cached copy
    carries the full set.
-4. Node's `/v4/anime/{id}` and `/v4/characters/{id}` routes do not exist — only
-   the `/full` variants. Anything that calls the short form gets `404`, which is a
-   real surface gap rather than a speed difference.
+4. Node's `/v4/anime/{id}` and `/v4/characters/{id}` short forms were added the
+   same day as this run, so their rows come from a second pass with the identical
+   harness. They serve from the same cache entry as the `/full` variants, so a
+   short call followed by `/full` costs one MAL request, not two.
+5. ² v4's `/v4/characters/1` returned 558 ms on the first run and 37 ms on the
+   rerun once its endpoint cache was warm; the table keeps the repeatable number
+   and notes the spread.
 
-Reading: the Node server is 6–7× smaller in RAM and 4–250× faster warm, at the
-cost of a narrower surface and a real scrape on cold keys. v5 fixes v4's latency
-and leak problem and is the only PHP build worth running going forward; v4.2.4 is
-now only justified when byte-exact v4.2.4 JSON matters.
+Reading: the Node server is 6–7× smaller in RAM and 2–250× faster warm, at the
+cost of a smaller endpoint set and a real scrape on cold keys. v5 fixes v4's
+latency and leak problem and is the only PHP build worth running going forward;
+v4.2.4 is now only justified when byte-exact v4.2.4 JSON matters.
 
 Still open: the cross-request bleed test on one Octane worker, and
 `php artisan endpoints:check` inside the v5 image.

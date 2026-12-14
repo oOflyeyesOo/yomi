@@ -56,13 +56,13 @@ history in that repository.
   `php artisan migrate --force` has run once. See `jikan-rest-slim/README.md` for
   build instructions, the measured prerequisites, and the parity checklist.
 - Three-way benchmark of the Node server, the v4.2.4 build and the v5 image on
-  one host (cold hit + median of five warm hits, identical routes): Node 366 MB
-  image / **66 MiB RSS** / 662 ms boot / 1.9–5.3 ms warm; v5 458 MB / 462 MiB +
-  101 MiB MongoDB / ~2 s / 9–21 ms warm; v4.2.4 435 MB / 379 MiB at its 384 MiB
-  cap + 116 MiB MongoDB / 61–558 ms warm. Genres agree across all three
-  (78 entries, `1 Action 5077`). Two Node surface gaps found in the same run:
-  `/v4/anime/{id}` and `/v4/characters/{id}` return `404` because only the
-  `/full` variants exist.
+  one host (cold hit + median of five warm hits, identical routes, `curl` timing):
+  Node 366 MB image / **66 MiB RSS** / 662 ms boot / 1.5–5.3 ms warm; Yomi v5
+  458 MB / 462 MiB + 101 MiB MongoDB / ~2 s / 7.5–21 ms warm; v4.2.4 435 MB /
+  379 MiB at its 384 MiB cap + 116 MiB MongoDB / 37–539 ms warm. Genres agree
+  across all three (78 entries, `1 Action 5077`). The same run flagged two Node
+  surface gaps, `/v4/anime/{id}` and `/v4/characters/{id}`, which are fixed
+  in the entry below.
 
 ### Changed
 
