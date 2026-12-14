@@ -1,13 +1,26 @@
 {
-  "name": "kagami-api",
+  "name": "yomi-api",
   "version": "1.0.0",
-  "description": "Kagami API \u2014 self-hosted MyAnimeList API (Jikan v4 compatible) with SQLite cache",
+  "description": "Yomi — a lean self-hosted MyAnimeList API (Jikan v4 compatible) with a SQLite cache. Fork of AN0NCER/kagami-api.",
   "main": "src/server.js",
   "scripts": {
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
-    "test": "node --test test/"
+    "test": "node --test"
   },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/oOflyeyesOo/yomi-api.git"
+  },
+  "keywords": [
+    "jikan",
+    "myanimelist",
+    "mal",
+    "anime",
+    "api",
+    "self-hosted"
+  ],
+  "license": "MIT",
   "engines": {
     "node": ">=18"
   },

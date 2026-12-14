@@ -1,0 +1,117 @@
+# syntax=docker/dockerfile:1
+# ---------------------------------------------------------------------------
+# Yomi — EXPERIMENTAL PHP track: Jikan core v5 on Laravel 13 (Octane + Swoole)
+#
+# Derived from the upstream jikan-rest `laravel-12` branch Dockerfile, pinned to
+# the commit below and re-applying the worker-leak hardening in
+# RepositoryQuery.php. This is NOT the default PHP image: the proven build in
+# ./Dockerfile (jikan v4.2.4 + RoadRunner) stays recommended until this one
+# passes the parity checklist in ./README.md.
+#
+# Runtime requirements:
+#   - MongoDB is REQUIRED (jikan stores parsed entries there).
+#   - Redis is optional (CACHE_DRIVER=redis only needed to share cache/rate
+#     limits across containers; the default `file` store works standalone).
+#   - Typesense is optional and off by default (SCOUT_DRIVER=null → search runs
+#     against MongoDB instead of a search index).
+#
+# Build from this directory (only RepositoryQuery.php is taken from the build
+# context; the upstream source is cloned inside the build):
+#   docker build -f jikan-rest-slim/Dockerfile.laravel13 -t yomi-php:v5-dev jikan-rest-slim
+# ---------------------------------------------------------------------------
+
+#################################
+# 1) Pinned upstream source     #
+#################################
+FROM docker.io/alpine/git:2.45.2 AS src
+ARG JIKAN_REST_REF=laravel-12
+ARG JIKAN_REST_SHA=d668dda36944ad3306e907529f8f0306a057515f
+RUN set -eux \
+    && git clone --depth 1 --branch "${JIKAN_REST_REF}" \
+        https://github.com/jikan-me/jikan-rest.git /src \
+    && test "$(git -C /src rev-parse HEAD)" = "${JIKAN_REST_SHA}" \
+    && rm -rf /src/.git
+
+#################################
+# 2) Composer dependencies      #
+#################################
+FROM docker.io/composer:2 AS vendor
+WORKDIR /app
+# Manifests first so the dependency layer is cached across builds.
+COPY --from=src /src/composer.json /src/composer.lock ./
+# --no-scripts keeps post-root-package-install from copying .env (the entrypoint
+# prepares it at startup). --ignore-platform-reqs: this image lacks the required
+# extensions; the runtime stage dumps the authoritative autoloader.
+RUN composer install -n --no-dev --no-interaction --no-progress \
+    --no-scripts --no-autoloader --prefer-dist --ignore-platform-reqs
+
+#################################
+# 3) Application image          #
+#################################
+FROM php:8.4.27-cli-alpine AS app
+
+# --- PHP extensions ---------------------------------------------------------
+RUN set -eux \
+    && apk add --no-cache git curl ca-certificates brotli-libs libstdc++ \
+    && apk add --no-cache --virtual .build-deps \
+        $PHPIZE_DEPS linux-headers brotli-dev openssl-dev \
+    && pecl install mongodb \
+    && pecl install brotli \
+    && yes '' | pecl install swoole \
+    && docker-php-ext-enable mongodb brotli swoole \
+    && docker-php-ext-install pcntl sockets opcache \
+    && apk del --purge .build-deps \
+    && rm -rf /tmp/pear
+
+# --- opcache/JIT for long-lived CLI workers ---------------------------------
+RUN { \
+        echo 'opcache.enable=1'; \
+        echo 'opcache.enable_cli=1'; \
+        echo 'opcache.jit_buffer_size=32M'; \
+        echo 'opcache.jit=1235'; \
+    } > "${PHP_INI_DIR}/conf.d/zz-app-opcache.ini"
+
+# --- supercronic (Laravel scheduler) ----------------------------------------
+RUN set -eux \
+    && ARCH="$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')" \
+    && wget -q "https://github.com/aptible/supercronic/releases/download/v0.1.12/supercronic-linux-${ARCH}" \
+        -O /usr/bin/supercronic \
+    && chmod +x /usr/bin/supercronic \
+    && mkdir -p /etc/supercronic \
+    && echo '*/1 * * * * php /app/artisan schedule:run' > /etc/supercronic/laravel
+
+# --- Application code -------------------------------------------------------
+WORKDIR /app
+COPY --from=composer /usr/bin/composer /usr/local/bin/composer
+
+RUN set -eux \
+    && adduser -D -s /sbin/nologin -u 10001 -h /nonexistent jikanapi \
+    && chown jikanapi:jikanapi /app
+
+COPY --chown=jikanapi:jikanapi --from=vendor /app/vendor /app/vendor
+COPY --chown=jikanapi:jikanapi --from=src /src /app
+
+# Worker-leak hardening. Same class/namespace as upstream; forces a fresh query
+# builder per call (queryable(true)). Upstream now also clones its memoised
+# builder on this branch, so this is belt-and-braces and compatible with both.
+COPY --chown=jikanapi:jikanapi RepositoryQuery.php /app/app/Support/RepositoryQuery.php
+
+USER jikanapi:jikanapi
+
+# --- Optimise (route cache baked; config cache at container start) ----------
+RUN set -eux \
+    && COMPOSER_HOME=/tmp/composer composer dump-autoload -n --optimize --no-dev --classmap-authoritative \
+    && rm -rf /tmp/composer \
+    && php artisan route:cache \
+    && mkdir -p storage/framework/cache storage/framework/views storage/logs \
+    && chmod -R a+w storage/ bootstrap/cache \
+    && chmod +x /app/docker-entrypoint.sh
+
+EXPOSE 8080
+
+# GET /up is a bare 200 with no DB dependency: liveness means the Octane worker
+# is serving, not that MongoDB is reachable.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+    CMD wget -q -O /dev/null http://127.0.0.1:8080/up || exit 1
+
+ENTRYPOINT ["/app/docker-entrypoint.sh"]

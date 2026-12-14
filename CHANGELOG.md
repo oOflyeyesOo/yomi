@@ -1,0 +1,81 @@
+# Changelog
+
+All notable changes to Yomi are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project aims to
+follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+Yomi is a fork of [AN0NCER/kagami-api](https://github.com/AN0NCER/kagami-api)
+(MIT). Everything under [Unreleased] is our work on top of upstream commit
+`1884963` ("Merge pull request #2 from AN0NCER/dev"); upstream keeps its own
+history in that repository.
+
+## [Unreleased]
+
+### Added
+
+- `GET /health` — liveness/readiness payload (`status`, `name`, `version`,
+  `uptime_seconds`, cache entry/pending counts). Answers before the Origin gate
+  so Docker and Kubernetes probes work in strict mode.
+- `GET /v4` — service descriptor with name, version, documentation and health
+  URL. Previously this path 404'd, which breaks health checks that probe the API
+  root.
+- `GET /v4/top/anime` — parity route for Jikan's top list, scraped from
+  `topanime.php`. Supports `page`, `limit` (capped at 25), `type`
+  (tv/movie/ova/ona/special/tv_special) and `filter`
+  (bypopularity/favorite/airing), cached 6 h.
+- `GET /v4/genres/anime` — genre index scraped from `anime.php`, cached 7 days,
+  with optional `filter=genres|themes|demographics|explicit_genres`.
+- `GET /api/stats` — cache entries, bytes, oldest entry age, inflight count and
+  hit/miss/update/stale counters.
+- `POST /api/cache/clear` — drop every cached entry.
+- `POST /api/cache/prune?older_than_days=N` — drop entries older than N days
+  (default 30).
+- `X-Request-Fingerprint` — stable 16-char hash of method + path + sorted query.
+- `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Reset` headers
+  (informational by default).
+- Route-class `Cache-Control` headers (hours-to-days, per endpoint volatility)
+  with `no-store` on `/api/*`.
+- `CACHE_STALE_GRACE_MS`, `ADMIN_TOKEN`, `RATE_LIMIT_PER_MIN` and
+  `RATE_LIMIT_ENFORCE` environment variables.
+- Root `Dockerfile` (Node 24 slim, non-root, `/app/data` volume, `/health`
+  healthcheck) and `.dockerignore`.
+- Tests: `test/swr.test.js`, `test/topAnime.parser.test.js`,
+  `test/genres.parser.test.js`.
+- PHP track in `jikan-rest-slim/`: the pinned Jikan core v4.2.4 RoadRunner build
+  plus an **experimental** Jikan core v5 / Laravel 13 / Octane image
+  (`Dockerfile.laravel13`, upstream `laravel-12` at `d668dda3`, PHP 8.4.27,
+  `/up` liveness), each with `RepositoryQuery` worker-leak hardening.
+  See `jikan-rest-slim/README.md` for build instructions and the parity
+  checklist.
+
+### Changed
+
+- Project renamed from Kagami to **Yomi** (`yomi-api`); upstream authorship is
+  credited in the README, in `package.json` and here. Upstream repository
+  history is preserved.
+- `src/cache.js` is now stale-while-revalidate: an entry that is expired but
+  inside `CACHE_STALE_GRACE_MS` is returned immediately as `STALE` while a
+  single-flight background refresh runs. Beyond the window the previous
+  blocking behaviour applies.
+- `src/db.js` falls back to an in-memory cache instead of aborting the process
+  when the data directory is read-only, locked or unwritable.
+- `src/mal/client.js` resolves every page path against `MAL_BASE_URL` and
+  refuses other origins (including absolute and protocol-relative URLs, and
+  cross-origin redirects).
+- `src/server.js` drains connections on `SIGTERM`/`SIGINT` (10 s force timeout),
+  so `docker stop` no longer waits for the full kill grace period.
+- CORS now allows `POST`, `Authorization` and `X-Admin-Token`, and exposes the
+  new headers.
+
+### Fixed
+
+- Cold start no longer crashes on an unwritable or corrupt `DB_PATH`.
+- Scraper requests can no longer be pointed at arbitrary hosts.
+- `package.json` name/description now describe this fork rather than upstream.
+
+## Fork baseline
+
+- Imports [`AN0NCER/kagami-api`](https://github.com/AN0NCER/kagami-api) at commit
+  `1884963`, MIT licensed. Its features — direct MAL scraping, SQLite cache with
+  per-endpoint TTL, stale-on-error, request coalescing, Origin allowlist, one
+  file per endpoint — are the foundation of this fork.

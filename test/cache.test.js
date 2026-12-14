@@ -3,6 +3,7 @@ process.env.DB_PATH = require('node:path').join(
   `mal-api-test-${Date.now()}.db`
 );
 process.env.CACHE_TTL_MS = '200'; // короткий TTL для теста
+process.env.CACHE_STALE_GRACE_MS = '0'; // без SWR-окна: проверяем upstream-поведение
 
 const assert = require('node:assert');
 const { cached } = require('../src/cache');

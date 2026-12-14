@@ -45,4 +45,30 @@ module.exports = {
 
   // Востребованность студии: запросы затухают с таким периодом полураспада
   HITS_HALF_LIFE_DAYS: Number.parseFloat(process.env.HITS_HALF_LIFE_DAYS) || 7,
+
+  // ---- Yomi additions -----------------------------------------------------
+
+  // stale-while-revalidate: how long past its TTL a cached entry is still
+  // served instantly from disk while a background refresh runs.
+  // 0 disables the window (upstream behaviour: the refresh blocks the request).
+  CACHE_STALE_GRACE_MS:
+    process.env.CACHE_STALE_GRACE_MS === '0'
+      ? 0
+      : Number.parseInt(process.env.CACHE_STALE_GRACE_MS, 10) || 60 * 60 * 1000,
+
+  // Optional bearer token for POST /api/cache/clear and GET /api/stats.
+  // Empty = admin endpoints are disabled and answer 403.
+  ADMIN_TOKEN: (process.env.ADMIN_TOKEN || '').trim() || null,
+
+  // Fixed-window request budget per client IP per minute, reported through
+  // X-RateLimit-* headers. Default mirrors api.jikan.moe (~3 req/s).
+  // 0 disables the headers.
+  RATE_LIMIT_PER_MIN:
+    process.env.RATE_LIMIT_PER_MIN === '0'
+      ? 0
+      : Number.parseInt(process.env.RATE_LIMIT_PER_MIN, 10) || 180,
+
+  // Enforcement is opt-in: Stremio/AIOMetadata clients burst on startup and
+  // would otherwise be throttled behind a shared Docker NAT address.
+  RATE_LIMIT_ENFORCE: process.env.RATE_LIMIT_ENFORCE === 'true',
 };

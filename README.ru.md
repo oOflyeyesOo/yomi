@@ -1,6 +1,13 @@
-# Kagami API
+# Yomi API (форк Kagami API)
 
 [English](README.md) | **Русский**
+
+> **Это перевод документации апстрима.** Yomi — форк
+> [`AN0NCER/kagami-api`](https://github.com/AN0NCER/kagami-api) (MIT). Актуальная
+> документация форка, новые эндпоинты (`/health`, `/v4`, `/v4/top/anime`,
+> `/v4/genres/anime`), админ-эндпоинты и переменные окружения описаны в
+> [README.md](README.md) и [CHANGELOG.md](CHANGELOG.md). Текст ниже относится к
+> апстримному Kagami и может отставать.
 
 > 鏡 *(kagami — «зеркало»)* — self-hosted зеркало данных MyAnimeList.
 

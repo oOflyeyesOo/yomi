@@ -1,0 +1,93 @@
+# PHP track — full Jikan REST (v4 and v5)
+
+Yomi's main server (`../src`) is a lean Node process that scrapes MyAnimeList
+and caches pages in SQLite. This directory carries the *other* way to run a
+Jikan-compatible API: the real [jikan-rest](https://github.com/jikan-me/jikan-rest)
+application, which speaks the complete v4 surface (and, on the experimental
+image, the v5 data model) and stores parsed entries in MongoDB.
+
+Pick one track — you do not need both:
+
+| | Node server (`../`) | PHP / jikan-rest (here) |
+|---|---|---|
+| State | SQLite file | MongoDB |
+| Cache | page HTML, 6 h – 7 d | parsed entities + endpoint cache |
+| Surface | search, seasons, top, genres, anime/character/producer details | the full v4/v5 API |
+| Search | scraped MAL search | MongoDB query (Typesense optional) |
+| Footprint | one container, ~366 MB | app container + MongoDB |
+| Maturity here | Yomi v1 | v4 build proven; v5 experimental |
+
+## Variant A — stable (Jikan core v4.2.4, RoadRunner)
+
+`./Dockerfile` builds the proven image used by the AIOStreams-All-Local stack:
+pinned upstream `v4.2.4` (`2fa3958a`), Alpine multi-stage, non-root, healthcheck
+on `/health`, RoadRunner worker, supercronic scheduler, and the
+`RepositoryQuery::queryable(true)` worker-leak patch.
+
+```sh
+docker build -f jikan-rest-slim/Dockerfile -t yomi-php:v4.2.4 jikan-rest-slim
+docker run -d --name yomi-php -p 8001:8080 \
+  -e DB_HOST=mongo -e DB_USERNAME=jikan -e DB_PASSWORD=... \
+  yomi-php:v4.2.4
+```
+
+Redis and Typesense are optional; the image installs both PHP extensions so you
+can enable them with environment variables later.
+
+## Variant B — experimental (Jikan core v5, Laravel 13, Octane/Swoole)
+
+`./Dockerfile.laravel13` builds the `laravel-12` branch of jikan-rest, pinned to
+`d668dda3` (2026-11-11): PHP 8.4.27, Laravel 13, Octane on Swoole, jikan core
+`^5.0`, brotli compression, `/up` liveness probe, and route caching baked at
+build time.
+
+```sh
+docker build -f jikan-rest-slim/Dockerfile.laravel13 -t yomi-php:v5-dev jikan-rest-slim
+docker run -d --name yomi-php-v5 -p 8101:8080 \
+  -e DB_HOST=mongo -e DB_USERNAME=jikan -e DB_PASSWORD=... \
+  -e SCOUT_DRIVER=null -e CACHE_DRIVER=file \
+  yomi-php:v5-dev
+```
+
+MongoDB is mandatory (it is jikan's data store, not a cache). Everything else is
+optional:
+
+- `SCOUT_DRIVER=null` (default) — search queries MongoDB; no Typesense needed.
+  Setting `typesense` requires a Typesense server and a populated index.
+- `CACHE_DRIVER=file` (default) — works in a single container. Use `redis` when
+  you run several replicas, otherwise each replica has its own cache and rate
+  limit counters.
+- `RATE_LIMIT_PER_MINUTE=0` (default) — disabled. Enabling it without a shared
+  cache store or `TRUSTED_PROXIES` puts every client behind a proxy in one
+  bucket.
+- `OCTANE_MAX_REQUESTS=500` recycles workers, bounding memory growth; the
+  entrypoint also caches config at start so runtime env vars apply.
+
+### Why this is labelled experimental
+
+It is a newer, less-travelled code path: Laravel 13, Octane/Swoole instead of
+RoadRunner, and the v5 data model. The image is pinned and reproducible, but it
+has not been exercised against this stack's endpoints yet. Both images keep the
+same worker-leak hardening (`RepositoryQuery` builds a fresh query per call);
+upstream has since fixed the same bug in `RepositoryQueryBase` by cloning the
+memoised builder, so the patch is belt-and-braces.
+
+### Parity checklist before making it the default
+
+1. `docker build` succeeds and `docker run` reaches a healthy `/up`.
+2. `php artisan endpoints:check` passes inside the container.
+3. Crawl the `/v4` surface and diff against v4.2.4: `/v4/anime?q=`,
+   `/v4/anime/{id}/full`, `/v4/seasons/now`, `/v4/genres/anime`,
+   `/v4/top/anime`, `/v4/producers`, `/v4/recommendations/anime`.
+4. Seed a small slice (`indexer:anime --delay=... --resume`) and confirm search
+   and genre filters return rows with `SCOUT_DRIVER=null`.
+5. Confirm no cross-request bleed after ~100 mixed requests on one worker
+   (the original leak symptom: filters from earlier requests applied to later
+   ones).
+6. Compare image size, cold-start time and RSS under identical load.
+7. Update `../README.md`, `../CHANGELOG.md` and this file with the result.
+
+## Credit
+
+jikan-rest and jikan core are MIT-licensed projects by jikan-me. These images
+only repackage them; all API behaviour and data model credit belongs upstream.

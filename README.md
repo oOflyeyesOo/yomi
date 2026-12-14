@@ -1,188 +1,234 @@
-# Kagami API
+# Yomi
 
-**English** | [Русский](README.ru.md)
+**A lean, self-hosted, Jikan v4-compatible API for MyAnimeList.**
 
-> 鏡 *(kagami — "mirror")* — a self-hosted mirror of MyAnimeList data.
+> 黄泉 *(yomi)* — the land you pass through; also, here, "a mirror on your own
+> side of the wire."
 
-A self-hosted, Jikan-compatible REST API for [MyAnimeList](https://myanimelist.net) built with Node.js. Kagami scrapes MAL pages directly — no dependency on api.jikan.moe — and caches every response in a local SQLite database, so your app keeps working even when MAL is slow, rate-limiting, or down.
+Yomi scrapes MyAnimeList directly, caches every response in a local SQLite file,
+and serves Jikan-v4-shaped JSON. One Node process, one database file, no
+MongoDB, no Redis, no Typesense, no scheduler indexers.
 
-**Why not just use Jikan?** Jikan is great, but it's a shared public service: thousands of apps hit MAL through the same servers, MAL blocks their IPs, and you get `504 — Jikan failed to connect to MyAnimeList`. Kagami runs on *your* server with *your* IP and *your* cache. Cached responses are served instantly, and if MAL is unreachable, you get the last cached copy instead of an error.
+**Fork notice.** Yomi is a fork of
+[`AN0NCER/kagami-api`](https://github.com/AN0NCER/kagami-api) (MIT). The scrapers,
+cache design and endpoint layout are upstream's work; this fork adds SWR
+caching, health/index endpoints, two parity routes, hardening, packaging and
+docs. Upstream history is preserved in `git log`.
+
+---
+
+## Why
+
+Jikan's public API is shared by thousands of apps. When MAL throttles or blocks
+its IPs you get `504 — Jikan failed to connect to MyAnimeList`, and you can do
+nothing about it.
+
+Yomi runs on *your* server, with *your* IP and *your* cache. Cached responses
+come back instantly, expired-but-usable responses are served while a background
+refresh runs, and if MAL is unreachable you get the last good copy instead of an
+error.
 
 ## Features
 
-- **Jikan v4 compatible responses** — drop-in replacement, same `{ "data": ... }` format. Point your existing Jikan client at your own server and it just works.
-- **Direct MAL scraping** — parsers are ported from Jikan's open-source selectors, zero third-party APIs in between.
-- **SQLite cache with per-endpoint TTL** — 7 days for static data, shorter for seasonal/search. No database server required.
-- **Stale-on-error** — if MAL is down and the cache has expired, the stale copy is served instead of a 5xx.
-- **Request coalescing** — concurrent identical requests produce a single MAL fetch.
-- **Origin allowlist (CORS)** — the API only answers your own websites.
-- **Extensible by design** — one file in `src/api/` = one set of endpoints, auto-loaded at startup.
+- **Jikan v4 response shape** — `{ "pagination": ..., "data": ... }`, drop-in for
+  existing Jikan clients and for AIOMetadata / AIOStreams-style consumers.
+- **Direct MAL scraping** — selectors ported from Jikan's open-source parsers.
+  No `api.jikan.moe` dependency.
+- **SQLite cache** — per-endpoint TTL, WAL mode, stale-while-revalidate with a
+  configurable grace window, single-flight coalescing so duplicate concurrent
+  requests cause one upstream fetch.
+- **Resilient by default** — serves stale data when MAL fails; falls back to an
+  in-memory cache if the data volume is read-only or locked.
+- **Observable** — `/health`, `X-Cache` on every response, `X-Request-Fingerprint`,
+  `X-RateLimit-*`, route-class `Cache-Control`, and token-guarded `/api/stats`.
+- **Small surface** — Origin allowlist, an SSRF guard that pins fetches to the
+  configured MAL origin, non-root container, no root filesystem writes.
 
 ## Quick start
 
+Requires Node.js 18+ (22.5+ uses the built-in `node:sqlite`, otherwise the
+optional `better-sqlite3` binary is used).
+
 ```bash
 npm install
-npm start          # http://localhost:3000
+npm start                      # http://localhost:3000
 ```
 
-Requires Node.js 18+ (with Node 22.5+ the built-in `node:sqlite` is used; older versions fall back to `better-sqlite3`).
+```bash
+curl -s localhost:3000/health
+curl -s 'localhost:3000/v4/anime?q=frieren'
+curl -s 'localhost:3000/v4/top/anime?limit=3'
+```
+
+On first request each endpoint fetches from MAL and stores the result. Later
+requests are served from SQLite until the TTL expires.
+
+## Docker
+
+```bash
+docker build -t yomi-api .
+docker run -d --name yomi-api \
+  -p 3000:3000 \
+  -v yomi-data:/app/data \
+  -e ADMIN_TOKEN=change-me \
+  yomi-api
+```
+
+Compose:
+
+```yaml
+services:
+  yomi:
+    image: ghcr.io/oOflyeyesOo/yomi-api:latest   # or build: .
+    ports:
+      - "3000:3000"
+    environment:
+      ADMIN_TOKEN: change-me
+      # CACHE_TTL_MS: "604800000"
+      # ALLOWED_ORIGINS: "https://my-web-ui.example"
+    volumes:
+      - yomi-data:/app/data
+    restart: unless-stopped
+
+volumes:
+  yomi-data:
+```
+
+The image runs as the unprivileged `node` user and keeps the cache in
+`/app/data/cache.db` (declared as a volume).
 
 ## Endpoints
 
-> **Note:** this is not a full port of the Jikan v4 REST API. Only the endpoints used by the [Tunime](https://an0ncer.github.io/) project are implemented. The architecture makes adding more endpoints easy — see [Adding endpoints](#adding-endpoints).
-
-| Endpoint | Cache TTL |
-| --- | --- |
-| `GET /v4/anime?q=...` — search (q, page, limit, type, status, rating, score, genres, genres_exclude, producers, start_date, end_date, order_by, sort, sfw, letter) | 1 day |
-| `GET /v4/anime/{id}/full` | 7 days |
-| `GET /v4/anime/{id}/pictures` | 7 days |
-| `GET /v4/anime/{id}/characters` | 7 days |
-| `GET /v4/characters/{id}/full` | 7 days |
-| `GET /v4/characters/{id}/pictures` | 7 days |
-| `GET /v4/producers` (q, page, limit; catalog: order_by, sort, founded_from, founded_to, adult, sfw, role) | 7 days (list) / studio index |
-| `GET /v4/producers/{id}` | 7 days |
-| `GET /v4/producers/{id}/full` (sfw) — studio page: stats, genres, years, top titles, 18+ flag | 1 day |
-| `GET /v4/producers/{id}/anime` (role, type, q, order_by, sort, status, sfw, page, limit) — studio titles | 1 day |
-| `GET /v4/producers/{id}/similar` (limit) — similar studios by genres | studio index |
-| `GET /v4/recommendations/anime` (page) | 6 hours |
-| `GET /v4/seasons` | 7 days |
-| `GET /v4/seasons/now` (filter, sfw, continuing, page, limit) | 6 hours |
-| `GET /v4/seasons/{year}/{season}` (filter, sfw, continuing, page, limit) | 7 days |
-
-Every response includes an `X-Cache` header: `HIT` / `MISS` / `UPDATED` / `STALE`.
-
-## Studios
-
-Everything about a studio comes from one MAL page (`/anime/producer/{id}`), which lists all of the studio's titles. Kagami parses it once, caches the result, and computes the numbers per request.
-
-- **`/producers/{id}/full`** — names, founding date (with `established_precision`: `day` / `month` / `year`), favorites, links, `stats` (title counts per role and format, average score over rated titles, total members, years active, upcoming count), `genres`, five-year `decades`, `top_titles`, `best_rated` and the `adult` block.
-- **`/producers/{id}/anime`** — titles of the studio. `role` is `studio` (default), `producer`, `licensor` or `all`; for a company with no `studio` titles the default is `all`, and `meta.role` tells which one was applied. `order_by`: `members` (default), `score`, `start_date`, `title`. `status=upcoming` returns titles that have no score yet and a release date ahead.
-- **Limit:** MAL shows at most 1000 titles per studio; `stats.truncated` is `true` for such studios.
-
-### 18+ studios
-
-A studio is classified by the share of its titles that have the **Hentai** genre (id 12), across all roles:
-
-| `adult.level` | Share | `is_adult_studio` |
+| Endpoint | TTL | Notes |
 | --- | --- | --- |
-| `none` | 0 | `false` |
-| `partial` | below 50% | `false` |
-| `mostly` | 50% and up | `true` |
-| `exclusive` | 90% and up | `true` |
+| `GET /health` | — | liveness + cache summary, no Origin required |
+| `GET /v4` | — | service descriptor (name, version, docs) |
+| `GET /v4/anime?q=` | 1 d | search; `page`, `limit` (≤50), `type`, `status`, `rating`, `order_by`, `sort`, `sfw` |
+| `GET /v4/anime/:id/full` | 7 d | full record |
+| `GET /v4/anime/:id/pictures` | 7 d | posters |
+| `GET /v4/anime/:id/characters` | 7 d | cast |
+| `GET /v4/characters/:id` | 7 d | character |
+| `GET /v4/characters/:id/pictures` | 7 d | character art |
+| `GET /v4/producers` | 7 d | studios/producers, `?q=` |
+| `GET /v4/producers/:id` | 7 d | producer record |
+| `GET /v4/producers/:id/anime` | 7 d | producer works |
+| `GET /v4/producers/:id/similar` | 7 d | similar producers |
+| `GET /v4/recommendations/anime` | 6 h | recommendations |
+| `GET /v4/seasons` | 7 d | season archive |
+| `GET /v4/seasons/now` | 6 h | current season |
+| `GET /v4/seasons/:year/:season` | 7 d | a specific season |
+| `GET /v4/top/anime` | 6 h | **fork addition**; `page`, `limit` (≤25), `type`, `filter` |
+| `GET /v4/genres/anime` | 7 d | **fork addition**; `?filter=genres\|themes\|demographics\|explicit_genres` |
 
-Thresholds are configurable (`ADULT_SHARE_MOSTLY`, `ADULT_SHARE_EXCLUSIVE`). The `adult` block (also `hentai_share_members`, `hentai_share_recent`, `low_sample`) is always returned and always computed from the full title list; nothing is hidden unless you ask:
+Response headers:
 
-- `sfw=true` removes 18+ titles (`adult: true` on a title card) from titles, stats and top lists, and hides 18+ studios from the catalog and from similar-studio results.
-- `GET /producers?adult=only` lists only 18+ studios, `adult=exclude` lists none of them; `adult=only` takes precedence over `sfw`.
-- Similar studios of an 18+ studio are only 18+ studios, and vice versa.
+- `X-Cache: HIT | MISS | UPDATED | STALE`
+- `X-Request-Fingerprint: <16 hex chars>`
+- `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Reset`
+- `Cache-Control` per route class (`no-store` for `/api/*`)
 
-### Studio catalog and index
+## Admin endpoints
 
-`GET /v4/producers` with any of `order_by` (`members`, `titles`, `favorites`, `score`, `established`, `name`), `sort`, `founded_from`, `founded_to`, `adult`, `sfw` or `role` is served from a local **studio index**: one compact row per studio with at least `INDEX_MIN_TITLES` (10) titles. Without those parameters you get the plain MAL list, with the index numbers added for indexed studios.
+Disabled unless `ADMIN_TOKEN` is set. Send it as `Authorization: Bearer <token>`
+or `X-Admin-Token: <token>`; comparison is constant-time.
 
-The catalog lists studios only (`is_studio: true`, i.e. the company has titles with the `studio` role; 18+ studios, whose titles MAL lists as `producer`, count too). Licensors, broadcasters and other producers are hidden by default; `role=all` adds them after the studios.
+| Endpoint | Returns |
+| --- | --- |
+| `GET /api/stats` | entries, bytes, oldest entry age, pending fetches, counters |
+| `POST /api/cache/clear` | `{ "cleared": <n> }` |
+| `POST /api/cache/prune?older_than_days=30` | `{ "pruned": <n> }` |
 
-The index is filled and kept fresh by a background job that visits studio pages one at a time with a pause (`INDEX_DELAY_MS`), so it stays light on a small server. A studio is refreshed when:
-
-- it is not in the index yet;
-- its title count in the daily-checked MAL studio list changed;
-- it is in the current season (every 2 days);
-- it is due: the most requested studios (top `INDEX_HOT_COUNT`) every day, the rest every week.
-
-**Most requested studios go first.** Every request to a studio endpoint counts as a hit; hits fade with a half-life of `HITS_HALF_LIFE_DAYS` (7), so recent interest matters most. The refresh queue is ordered by this value. Hits are written to SQLite in batches, once a minute. Set `INDEXER_ENABLED=false` to turn the background job off.
+```bash
+curl -s -H "Authorization: Bearer $ADMIN_TOKEN" localhost:3000/api/stats
+```
 
 ## Configuration
 
-All settings are environment variables:
-
-| Variable | Default | Description |
+| Variable | Default | Purpose |
 | --- | --- | --- |
-| `PORT` | `3000` | Server port |
-| `CACHE_TTL_MS` | `604800000` (7 days) | Default cache TTL |
-| `DB_PATH` | `data/cache.db` | SQLite database path |
-| `ALLOWED_ORIGINS` | `https://an0ncer.github.io` | Comma-separated list of allowed website origins |
-| `STRICT_ORIGIN` | `false` | Set `true` to also reject requests without an `Origin` header (curl etc.) |
-| `REQUEST_TIMEOUT_MS` | `15000` | Timeout for requests to MAL |
-| `ADULT_SHARE_MOSTLY` | `0.5` | Hentai share from which a studio is `mostly` 18+ |
-| `ADULT_SHARE_EXCLUSIVE` | `0.9` | Hentai share from which a studio is `exclusive` 18+ |
-| `INDEXER_ENABLED` | `true` | Run the background studio index job |
-| `INDEX_MIN_TITLES` | `10` | Minimum titles for a studio to be in the index |
-| `INDEX_DELAY_MS` | `2000` | Pause between studio page requests to MAL |
-| `INDEX_CYCLE_MS` | `21600000` (6 h) | How often the refresh queue is built |
-| `INDEX_LIST_CHECK_MS` | `86400000` (1 day) | How often the MAL studio list is re-downloaded to compare title counts |
-| `INDEX_HOT_COUNT` | `50` | How many most requested studios are refreshed more often |
-| `INDEX_HOT_TTL_MS` | `86400000` (1 day) | Refresh period of those studios |
-| `INDEX_SEASON_TTL_MS` | `172800000` (2 days) | Refresh period of studios in the current season |
-| `INDEX_COLD_TTL_MS` | `604800000` (7 days) | Refresh period of all other studios |
-| `INDEX_MAX_FAILS` | `3` | Consecutive MAL errors after which a refresh pass stops |
-| `INDEX_LOG_EVERY` | `10` | Log progress of a refresh pass every N studios |
-| `HITS_HALF_LIFE_DAYS` | `7` | Half-life of the request counter used for refresh priority |
+| `PORT` | `3000` | HTTP port |
+| `DB_PATH` | `<repo>/data/cache.db` | SQLite file; falls back to `:memory:` if unusable |
+| `CACHE_TTL_MS` | `604800000` (7 d) | default entry TTL |
+| `CACHE_STALE_GRACE_MS` | `3600000` (1 h) | serve stale + refresh in background; `0` disables |
+| `MAL_BASE_URL` | `https://myanimelist.net` | upstream origin; fetches are pinned to it |
+| `USER_AGENT` | Chrome 126 / Windows | scraper user agent |
+| `REQUEST_TIMEOUT_MS` | `15000` | upstream request timeout |
+| `ALLOWED_ORIGINS` | `https://an0ncer.github.io` | comma-separated CORS allowlist (localhost always allowed) |
+| `STRICT_ORIGIN` | `false` | reject requests without an `Origin` header |
+| `ADMIN_TOKEN` | *(unset)* | enables `/api/*`; unset means 403 |
+| `RATE_LIMIT_PER_MIN` | `180` | informational budget per IP per minute; `0` disables headers |
+| `RATE_LIMIT_ENFORCE` | `false` | answer 429 once the budget is spent |
+| `INDEXER_ENABLED` | `true` | background hot-index producer |
+| `INDEX_DELAY_MS` | `2000` | delay between background MAL fetches (`0` allowed) |
+| `INDEX_CYCLE_MS` | 6 h | producer cycle interval |
+| `HITS_HALF_LIFE_DAYS` | `7` | popularity decay for producer ordering |
 
-## Access control (CORS)
+Rate limiting is *off by default on purpose*: behind Docker NAT every client
+shares one source address, so enforcement would throttle the whole household.
+Turn it on only if Yomi is exposed directly to untrusted clients.
 
-The API only answers websites from the allowlist. Requests from other sites get a Jikan-style `403`. Requests without an `Origin` header (curl, address bar) are allowed by default for easy testing — set `STRICT_ORIGIN=true` to block them too. `localhost` origins are always allowed for local frontend development.
+## Using it with AIOMetadata / AIOStreams
 
-## Caching
+Point the addon's Jikan base URL at `http://<host>:3000/v4`.
 
-Responses are stored in SQLite (`data/cache.db`, created automatically). When a cached entry expires, it is refreshed on the next request. If the refresh fails (MAL down / blocking), the stale copy is served with `X-Cache: STALE` — your users never see Jikan's infamous 504.
+**Container environment wins.** AIOMetadata reads `JIKAN_API_BASE` and
+`JIKAN_API_URL` from its environment *before* the per-user value stored in a
+profile. If a profile was saved pointing at `api.jikan.moe`, set the environment
+variables on the AIOMetadata container and restart it — editing the profile
+alone will not move traffic.
 
-## Adding endpoints
-
-Each endpoint lives in its own file in **`src/api/`** — the server auto-loads every `.js` file at startup. A file exports a function that receives the `/v4` router:
-
-```js
-// src/api/manga.js
-const { cached } = require('../cache');
-const { fetchPage } = require('../mal/client');
-
-module.exports = function register(v4) {
-  v4.get('/manga/:id/full', async (req, res, next) => {
-    try {
-      const { data, cache } = await cached(`manga/${req.params.id}/full`, async () => {
-        const html = await fetchPage(`/manga/${req.params.id}`);
-        return parseMangaFull(html); // your parser in src/parsers/
-      });
-      res.set('X-Cache', cache);
-      res.json({ data });
-    } catch (e) { next(e); }
-  });
-};
+```yaml
+environment:
+  JIKAN_API_BASE: http://yomi:3000/v4
+  JIKAN_API_URL: http://yomi:3000/v4
 ```
 
-HTML parsers live in `src/parsers/` (selectors can be ported from [Jikan's sources](https://github.com/jikan-me/jikan/tree/master/src/Parser)).
+Yomi's dev stack also uses `/v4/anime?q=`, `/v4/genres/anime`, `/v4/seasons/now`
+and bare `/v4` as probes; all of them answer 200 here.
 
-## Project structure
+## Client etiquette
 
-```
-src/
-  server.js        — Express app, auto-loads endpoints from src/api, CORS
-  config.js        — port, TTL, DB path, allowed origins (env-configurable)
-  db.js            — SQLite (node:sqlite or better-sqlite3)
-  cache.js         — TTL cache + stale-on-error + request coalescing
-  errors.js        — Jikan-style error responses
-  api/             — EXTENSION FOLDER: one file = one set of endpoints
-  lib/             — studio statistics and 18+ detection, title lists, studio index, background refresh, request counter
-  mal/
-    client.js      — fetches HTML from myanimelist.net
-    utils.js       — shared parsing helpers (images, ids, text cleanup)
-  parsers/         — MAL page HTML -> Jikan v4 JSON
-test/              — parser tests on fixtures, cache logic, studio stats/index/routes tests (against a local fake MAL)
-```
+If you write a client against Yomi (or Jikan):
 
-## Tests
+- cache locally and revalidate; do not poll per keystroke,
+- back off on `429` and honour `Retry-After` when enforcement is on,
+- send a descriptive `User-Agent`,
+- prefer a custom base URL over hardcoding `api.jikan.moe`,
+- treat `X-Cache: STALE` as "valid but old", not as an error.
 
-```bash
-npm test
-```
+## PHP track (full jikan-rest, v4 and v5)
 
-## Deployment tip
+Two images live in `jikan-rest-slim/` — see
+[`jikan-rest-slim/README.md`](jikan-rest-slim/README.md) for build commands,
+environment variables and the parity checklist:
 
-Kagami works great on a small home server behind a [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/) — a residential IP is far less likely to be blocked by MAL than datacenter IPs, which is the root cause of Jikan's 504 errors.
+- **Stable — Jikan core v4.2.4 + RoadRunner.** Pinned upstream `v4.2.4`
+  (`2fa3958a`), Alpine multi-stage, non-root, healthcheck, supercronic. This is
+  the full-fidelity v4 reference and the proven image.
+- **Experimental — Jikan core v5 + Laravel 13 + Octane/Swoole.** Upstream
+  `laravel-12` pinned at `d668dda3` (PHP 8.4.27, `/up` liveness, brotli). Same
+  slim packaging, its own Dockerfile. Labelled experimental until it passes the
+  parity checklist; Node Yomi remains the default.
 
-## Disclaimer
+Both images need MongoDB (jikan's data store). Redis and Typesense are optional
+on v5: `CACHE_DRIVER=file` and `SCOUT_DRIVER=null` are the defaults.
 
-Kagami API is an unofficial project and is **not affiliated with MyAnimeList**. All data belongs to their respective owners. Use responsibly: the built-in cache exists to keep traffic to MAL minimal.
+The original RoadRunner worker leak (queries accumulating on a shared builder)
+was fixed upstream on `laravel-12` by cloning the memoised builder; our
+`RepositoryQuery.php` patch forces `queryable(true)` and is compatible with
+both branches, so it stays as belt-and-braces.
+
+## Differences from upstream kagami-api
+
+Additions: `/health`, `/v4`, `/v4/top/anime`, `/v4/genres/anime`, admin cache
+endpoints, SWR grace window, `:memory:` fallback, SSRF guard, route-class cache
+headers, rate-limit/fingerprint headers, graceful shutdown, Dockerfile, tests,
+CHANGELOG.
+
+Unchanged: scraper selectors and endpoint shapes, autoload-one-file-per-endpoint
+layout, Origin allowlist semantics, `X-Cache` contract.
 
 ## License
 
-[MIT](LICENSE)
+MIT, inherited from [`AN0NCER/kagami-api`](https://github.com/AN0NCER/kagami-api).
+See [LICENSE](LICENSE).

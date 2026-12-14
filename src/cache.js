@@ -1,50 +1,83 @@
 const db = require('./db');
-const { CACHE_TTL_MS } = require('./config');
+const { CACHE_TTL_MS, CACHE_STALE_GRACE_MS } = require('./config');
 
 const selectStmt = db.prepare('SELECT data, cached_at FROM cache WHERE key = ?');
 const upsertStmt = db.prepare(`
   INSERT INTO cache (key, data, cached_at) VALUES (?, ?, ?)
   ON CONFLICT(key) DO UPDATE SET data = excluded.data, cached_at = excluded.cached_at
 `);
+const deleteAllStmt = db.prepare('DELETE FROM cache');
+const pruneStmt = db.prepare('DELETE FROM cache WHERE cached_at < ?');
+const statsStmt = db.prepare(
+  `SELECT COUNT(*) AS entries,
+          MIN(cached_at) AS oldest,
+          COALESCE(SUM(LENGTH(CAST(data AS BLOB))), 0) AS bytes
+     FROM cache`
+);
 
-// Защита от параллельных одинаковых запросов: пока идёт fetch по ключу,
-// остальные ждут тот же промис, а не бомбят MAL.
+// Counters since process start, exposed through GET /api/stats.
+const counters = { hits: 0, misses: 0, updated: 0, stale: 0, revalidated: 0, errors: 0 };
+
+// Single-flight: while a fetch for a key is running, other callers await the
+// same promise instead of hammering MAL.
 const inflight = new Map();
 
+function parse(row) {
+  return JSON.parse(row.data);
+}
+
 /**
- * Возвращает данные из кэша либо вызывает fetcher.
- * Логика:
- *  - кэш свежий (< TTL)        -> отдать из БД        (cache: HIT)
- *  - кэша нет                  -> fetch, сохранить    (cache: MISS)
- *  - кэш протух                -> fetch, обновить     (cache: UPDATED)
- *  - кэш протух, fetch упал    -> отдать протухший    (cache: STALE)
+ * Returns cached data or calls the fetcher.
+ *  - fresh cache (< TTL)                    -> HIT
+ *  - no cache                               -> MISS
+ *  - expired, inside CACHE_STALE_GRACE_MS   -> STALE + background refresh
+ *  - expired                                -> UPDATED
+ *  - expired, fetch failed                  -> STALE (last good copy)
  *
  * @param {string} key
  * @param {() => Promise<any>} fetcher
- * @param {number} [ttlMs] TTL для этого ключа (по умолчанию 7 дней из конфига)
- * @returns {Promise<{data: any, cache: string}>}
+ * @param {number} [ttlMs] per-key TTL (default CACHE_TTL_MS)
+ * @returns {Promise<{data: any, cache: 'HIT'|'MISS'|'UPDATED'|'STALE'}>}
  */
 async function cached(key, fetcher, ttlMs = CACHE_TTL_MS) {
   const row = selectStmt.get(key);
-  const now = Date.now();
 
-  if (row && now - row.cached_at < ttlMs) {
-    return { data: JSON.parse(row.data), cache: 'HIT' };
+  if (row) {
+    const age = Date.now() - row.cached_at;
+    if (age < ttlMs) {
+      counters.hits++;
+      return { data: parse(row), cache: 'HIT' };
+    }
+    // Expired but still inside the grace window: answer instantly and refresh
+    // in the background so the client never waits on MAL.
+    if (CACHE_STALE_GRACE_MS > 0 && age < ttlMs + CACHE_STALE_GRACE_MS) {
+      counters.stale++;
+      revalidate(key, fetcher, row);
+      return { data: parse(row), cache: 'STALE' };
+    }
   }
 
-  if (inflight.has(key)) {
-    return inflight.get(key);
-  }
+  return fetchNow(key, fetcher, row);
+}
+
+/** Foreground fetch: the caller waits for the result. */
+function fetchNow(key, fetcher, row) {
+  const pending = inflight.get(key);
+  if (pending) return pending;
 
   const promise = (async () => {
     try {
       const fresh = await fetcher();
       upsertStmt.run(key, JSON.stringify(fresh), Date.now());
+      if (row) counters.updated++;
+      else counters.misses++;
       return { data: fresh, cache: row ? 'UPDATED' : 'MISS' };
     } catch (err) {
+      counters.errors++;
       if (row) {
-        // MAL недоступен — отдаём устаревшую копию вместо ошибки
-        return { data: JSON.parse(row.data), cache: 'STALE' };
+        // MAL unreachable — serve the expired copy instead of an error.
+        counters.stale++;
+        return { data: parse(row), cache: 'STALE' };
       }
       throw err;
     } finally {
@@ -56,4 +89,54 @@ async function cached(key, fetcher, ttlMs = CACHE_TTL_MS) {
   return promise;
 }
 
-module.exports = { cached };
+/**
+ * Background refresh. Shares the single-flight map with fetchNow, so a request
+ * arriving mid-refresh joins it and gets the fresh payload instead of a hole.
+ */
+function revalidate(key, fetcher, row) {
+  if (inflight.has(key)) return;
+
+  const promise = (async () => {
+    try {
+      const fresh = await fetcher();
+      upsertStmt.run(key, JSON.stringify(fresh), Date.now());
+      counters.updated++;
+      counters.revalidated++;
+      return { data: fresh, cache: 'UPDATED' };
+    } catch {
+      counters.errors++;
+      return { data: parse(row), cache: 'STALE' };
+    } finally {
+      inflight.delete(key);
+    }
+  })();
+
+  inflight.set(key, promise);
+  // Nobody awaits this promise; keep a rejection from becoming unhandled.
+  promise.catch(() => {});
+}
+
+function clearCache() {
+  const info = deleteAllStmt.run();
+  return { cleared: info.changes ?? 0 };
+}
+
+function pruneCache(maxAgeMs) {
+  const cutoff = Date.now() - maxAgeMs;
+  const info = pruneStmt.run(cutoff);
+  return { pruned: info.changes ?? 0, older_than_ms: maxAgeMs };
+}
+
+function cacheStats() {
+  const s = statsStmt.get() || {};
+  return {
+    entries: s.entries ?? 0,
+    bytes: s.bytes ?? 0,
+    oldest_cached_at: s.oldest ?? null,
+    oldest_age_seconds: s.oldest ? Math.round((Date.now() - s.oldest) / 1000) : null,
+    pending: inflight.size,
+    counters: { ...counters },
+  };
+}
+
+module.exports = { cached, clearCache, pruneCache, cacheStats, counters };

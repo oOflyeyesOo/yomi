@@ -1,15 +1,49 @@
 const { MAL_BASE_URL, USER_AGENT, REQUEST_TIMEOUT_MS } = require('../config');
 const { ApiError } = require('../errors');
 
+const MAL_ORIGIN = new URL(MAL_BASE_URL).origin;
+
 /**
- * Загружает HTML-страницу с MyAnimeList.
- * @param {string} pagePath например "/character/118737"
+ * Resolves a MAL page path against MAL_BASE_URL and refuses anything that
+ * escapes that origin (absolute URL, protocol-relative URL, traversal).
+ *
+ * @param {string} pagePath e.g. "/character/118737"
+ * @returns {string} absolute URL
+ */
+function resolvePageUrl(pagePath) {
+  if (typeof pagePath !== 'string' || pagePath.length === 0) {
+    throw new ApiError(400, 'BadRequestException', 'Invalid MyAnimeList page path');
+  }
+
+  let url;
+  try {
+    url = new URL(pagePath, MAL_BASE_URL);
+  } catch {
+    throw new ApiError(400, 'BadRequestException', 'Invalid MyAnimeList page path');
+  }
+
+  if (url.origin !== MAL_ORIGIN) {
+    throw new ApiError(
+      400,
+      'BadRequestException',
+      'Refusing to fetch outside the configured MAL_BASE_URL origin'
+    );
+  }
+
+  return url.toString();
+}
+
+/**
+ * Loads an HTML page from MyAnimeList.
+ * @param {string} pagePath e.g. "/character/118737"
  * @returns {Promise<string>} HTML
  */
 async function fetchPage(pagePath) {
+  const url = resolvePageUrl(pagePath);
+
   let res;
   try {
-    res = await fetch(`${MAL_BASE_URL}${pagePath}`, {
+    res = await fetch(url, {
       headers: {
         'User-Agent': USER_AGENT,
         Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
@@ -24,6 +58,21 @@ async function fetchPage(pagePath) {
       'BadResponseException',
       `Failed to connect to MyAnimeList: ${err.message}`
     );
+  }
+
+  // A redirect could still land off-origin; do not follow it silently.
+  if (res.url) {
+    try {
+      if (new URL(res.url).origin !== MAL_ORIGIN) {
+        throw new ApiError(
+          502,
+          'BadResponseException',
+          'MyAnimeList redirected outside the configured origin'
+        );
+      }
+    } catch (err) {
+      if (err instanceof ApiError) throw err;
+    }
   }
 
   if (res.status === 404) {
@@ -41,4 +90,4 @@ async function fetchPage(pagePath) {
   return res.text();
 }
 
-module.exports = { fetchPage };
+module.exports = { fetchPage, resolvePageUrl };

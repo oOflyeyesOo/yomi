@@ -1,0 +1,13 @@
+.git
+.gitignore
+node_modules
+coverage
+data
+test
+jikan-rest-slim
+README.md
+README.ru.md
+CHANGELOG.md
+LICENSE
+Dockerfile
+.dockerignore
