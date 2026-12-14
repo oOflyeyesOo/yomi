@@ -213,6 +213,18 @@ environment variables and the parity checklist:
 Both images need MongoDB (jikan's data store). Redis and Typesense are optional
 on v5: `CACHE_DRIVER=file` and `SCOUT_DRIVER=null` are the defaults.
 
+**What the v5 track buys you:** jikan core 5.0.0 adds the eleven MAL
+news/article endpoints (`getNews`, `getNewsSearch`, `getNewsTags`,
+`getNewsByTag`, `getArticle`, `getArticleSearch`, `getArticleTags`,
+`getArticlesByTag`, `getPinnedArticles`, `getRecentArticles`, `getRecentNews`),
+search constants for the CM/PV/TV-special anime types and the Light Novel /
+On Hiatus / Discontinued manga values, and a batch of consistency fixes —
+UTC-midnight dates instead of JST-shifted ones, placeholder MAL images returned
+as `null`, no more parser DOM mutation between requests, empty news lists and
+stuck pagination on age/manga news fixed, and unbounded browser-history growth
+removed from the HTTP client (which matters on a persistent worker). The
+v4.2.4 build remains the choice when byte-exact v4 JSON matters.
+
 The original RoadRunner worker leak (queries accumulating on a shared builder)
 was fixed upstream on `laravel-12` by cloning the memoised builder; our
 `RepositoryQuery.php` patch forces `queryable(true)` and is compatible with
