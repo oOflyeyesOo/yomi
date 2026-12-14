@@ -110,6 +110,15 @@ history in that repository.
   on every hop, the rate-limit map is bounded, `X-Forwarded-For` is only
   honoured with `TRUST_PROXY=true`, internal errors are hidden behind a
   generic 500, and shutdown is centralized (hit flush + connection drain).
+- Strict pagination parameters on `/v4/top/anime`, `/v4/anime` (search) and
+  `/v4/recommendations/anime`: a shared `intParam` helper now rejects
+  non-integer or out-of-range `page`/`limit` with 400 `BadRequestException`
+  instead of silently clamping (`page=abc`, `page=0`, `limit=26` on top,
+  `limit=51` on search). `/v4/recommendations/anime` also gains the
+  standard `pagination.items` object (`count`/`total: null`/`per_page: 100`).
+- Top-list parser: the type/episode extraction no longer runs a
+  backtracking regex over MAL's info string; it scans linearly for the
+  episode parenthetical.
 
 ## Fork baseline
 

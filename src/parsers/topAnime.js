@@ -43,9 +43,16 @@ function parseTopAnime(html) {
         .replace(/<[^>]*>/g, ' ')
     );
 
-    const typeMatch = info.match(/^([A-Za-z ]+?)\s*\(([^)]*)\)/);
-    const type = typeMatch ? typeMatch[1].trim() : null;
-    const episodes = typeMatch ? intOrNull(typeMatch[2]) : null;
+    // "TV (64 eps)" — linear scan for the episode parenthetical instead of
+    // a backtracking-prone regex over the whole info string.
+    const openParen = info.indexOf('(');
+    const closeParen = openParen >= 0 ? info.indexOf(')', openParen + 1) : -1;
+    const typeCandidate = openParen > 0 ? info.slice(0, openParen).trim() : '';
+    const type = /^[A-Za-z ]+$/.test(typeCandidate) ? typeCandidate : null;
+    const episodes =
+      type !== null && closeParen > openParen
+        ? intOrNull(info.slice(openParen + 1, closeParen))
+        : null;
 
     const membersMatch = info.match(/([\d,]+)\s*members/);
     const members = membersMatch

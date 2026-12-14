@@ -2,6 +2,7 @@ const { cached } = require('../cache');
 const { fetchPage } = require('../mal/client');
 const { parseTopAnime } = require('../parsers/topAnime');
 const { ApiError } = require('../errors');
+const { intParam } = require('../lib/query');
 
 const HOUR_MS = 60 * 60 * 1000;
 
@@ -28,8 +29,8 @@ const FILTER_MAP = {
 module.exports = function register(v4) {
   v4.get('/top/anime', async (req, res, next) => {
     try {
-      const page = Math.max(Number.parseInt(req.query.page, 10) || 1, 1);
-      const limit = Math.min(Math.max(Number.parseInt(req.query.limit, 10) || 25, 1), 25);
+      const page = intParam(req, 'page', { fallback: 1, min: 1 });
+      const limit = intParam(req, 'limit', { fallback: 25, min: 1, max: 25 });
 
       const type = optional(req, 'type', TYPE_MAP);
       const filter = optional(req, 'filter', FILTER_MAP);

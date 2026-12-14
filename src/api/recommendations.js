@@ -1,6 +1,7 @@
 const { cached } = require('../cache');
 const { fetchPage } = require('../mal/client');
 const { parseRecentRecommendations } = require('../parsers/recommendations');
+const { intParam } = require('../lib/query');
 
 const HOUR_MS = 60 * 60 * 1000;
 
@@ -11,7 +12,7 @@ const HOUR_MS = 60 * 60 * 1000;
 module.exports = function register(v4) {
   v4.get('/recommendations/anime', async (req, res, next) => {
     try {
-      const page = Math.max(Number.parseInt(req.query.page, 10) || 1, 1);
+      const page = intParam(req, 'page', { fallback: 1, min: 1 });
       const show = page > 1 ? `&show=${100 * (page - 1)}` : '';
 
       const { data: parsed, cache } = await cached(
@@ -29,6 +30,9 @@ module.exports = function register(v4) {
           last_visible_page: parsed.lastPage,
           has_next_page: parsed.hasNextPage,
           current_page: page,
+          // MAL serves 100 recommendation pairs per page; there is no
+          // limit parameter on this endpoint (Jikan v4 parity).
+          items: { count: parsed.results.length, total: null, per_page: 100 },
         },
         data: parsed.results,
       });

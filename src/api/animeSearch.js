@@ -2,6 +2,7 @@ const { cached } = require('../cache');
 const { fetchPage } = require('../mal/client');
 const { parseAnimeSearch } = require('../parsers/animeSearch');
 const { ApiError } = require('../errors');
+const { intParam } = require('../lib/query');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -24,7 +25,7 @@ module.exports = function register(v4) {
         throw new ApiError(400, 'BadRequestException', 'Search queries require at least 3 characters');
       }
 
-      const page = Math.max(Number.parseInt(req.query.page, 10) || 1, 1);
+      const page = intParam(req, 'page', { fallback: 1, min: 1 });
       const malQuery = buildMalQuery(req.query, page);
 
       const { data: parsed, cache } = await cached(
@@ -37,7 +38,7 @@ module.exports = function register(v4) {
       if (isTruthy(req.query.sfw)) list = list.filter((e) => e.rating !== 'Rx');
 
       // MAL отдаёт 50 на страницу; limit режет сверху
-      const limit = Math.min(Math.max(Number.parseInt(req.query.limit, 10) || 25, 1), 50);
+      const limit = intParam(req, 'limit', { fallback: 25, min: 1, max: 50 });
       const pageItems = list.slice(0, limit);
 
       res.set('X-Cache', cache);
