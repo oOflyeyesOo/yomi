@@ -50,8 +50,11 @@ history in that repository.
   HTTP surface plus `/v4/docs`, `/v4/ai/manifest.json` and Swagger UI — note that
   the core's new news/article methods are **not** exposed as `/v4/news` or
   `/v4/articles` routes on `laravel-12`. v4.2.4 stays the byte-exact v4
-  reference. See `jikan-rest-slim/README.md` for build instructions and the
-  parity checklist.
+  reference. Measured: 437 MiB image, `/up` in ~2 s, `indexer:genres` yields the
+  same 78 genres / `1 Action 5077` as the Node build, and indexing + Mongo `$text`
+  search work once `APP_URL` points at the container itself (port included) and
+  `php artisan migrate --force` has run once. See `jikan-rest-slim/README.md` for
+  build instructions, the measured prerequisites, and the parity checklist.
 
 ### Changed
 

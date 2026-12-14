@@ -227,12 +227,25 @@ instead of placeholder MAL images, no cross-request parser DOM mutation,
 two-digit-year and empty-list/pagination fixes, no unbounded browser-history
 growth in the HTTP client), not new endpoints.
 
-Search is MongoDB `$text`-based on both builds, so a fresh container with an
-empty database answers `/v4/anime?q=…` with a 500
-`text index required for $text query` until it has been seeded — the same
-precondition our stack satisfies with its seeding step. Typesense is only
-needed if you set `SCOUT_DRIVER=typesense`. Measured: 437 MiB image, `/up`
-green in about 2 seconds.
+Search is MongoDB `$text`-based on both builds, so a fresh container needs two
+one-time steps before it behaves — both were measured, and neither is automated
+by the upstream entrypoint:
+
+1. Set **`APP_URL` to the container's own reachable URL, port included**
+   (`APP_URL=http://127.0.0.1:8080`). The indexers fetch the API through
+   `config('app.url')`; with the Laravel default `http://localhost` every entry
+   is skipped with `Failed to fetch` while the command still exits `0`.
+2. Run **`php artisan migrate --force`** before the first search. The text
+   indexes live in `database/migrations/2022_12_04_210448_squash`; without them
+   `/v4/anime?q=…` answers `500 text index required for $text query`. After
+   migrating, search on a seeded slice returned Cowboy Bebop normally, and
+   `php artisan indexer:genres` produced 78 genres with `1 Action 5077` — the
+   same numbers the Node build and live MAL report.
+
+Typesense is only needed if you set `SCOUT_DRIVER=typesense`; the indexer's
+default `--source=auto` pulls the ~30k MAL id list from
+`purarue/mal-id-cache` on GitHub, so the first run needs outbound HTTPS.
+Measured: 437 MiB image, `/up` green in about 2 seconds.
 
 The original RoadRunner worker leak (queries accumulating on a shared builder)
 was fixed upstream on `laravel-12` by cloning the memoised builder; our

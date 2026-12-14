@@ -85,14 +85,32 @@ memoised builder, so the patch is belt-and-braces.
   **There are no `/v4/news` or `/v4/articles` routes** — jikan core 5.0.0 has
   the methods, but `laravel-12` does not expose them; only the per-title
   `/{id}/news` routes exist.
-- On an empty database, detail routes answer `200` but search returns `500`
-  `text index required for $text query (no such collection 'jikan.anime')` —
-  the known seeding precondition, not a driver bug. Search is MongoDB `$text`;
-  `SCOUT_DRIVER=null` is fine.
+- Seeded genres with `php artisan indexer:genres` (exit 0, 45 anime genre
+  pages + manga genres + 5 manga demographics). `/v4/genres/anime` then returned
+  **78 genres, first entry `1 Action 5077`** — identical to the Node build and to
+  live MAL, a real cross-track parity point.
+- Seeded anime with `php artisan indexer:items anime --limit=4 --delay=1` and
+  got `4 indexed; 0 failed`. `/v4/anime?q=cowboy&limit=2` then returned `200`
+  with Cowboy Bebop, and `/v4/anime/1` returned a full v4-shaped payload.
+- Two prerequisites are **not** handled by the upstream entrypoint and must be
+  done once per fresh database, or the track looks broken:
 
-Still open before this could become the default: seeding a slice and re-running
-the search/genre checks, the v4.2.4 surface diff on populated data, the
-cross-request bleed test, and the RSS comparison.
+  1. **`APP_URL` must be the container's own reachable URL, including the port**
+     (e.g. `APP_URL=http://127.0.0.1:8080`). The indexers fetch the API through
+     `config('app.url')`; Laravel's default `http://localhost` makes every entry
+     fail with `[SKIPPED] Failed to fetch` while the command still exits `0`.
+  2. **Run `php artisan migrate --force` once** before the first search. The text
+     indexes live in `database/migrations/2022_12_04_210448_squash`; without
+     them every `/v4/{anime,manga}?q=` request is a `500`
+     `text index required for $text query`. After migrating, search returns `200`
+     normally.
+
+  `--source=auto` (the default) downloads `purarue/mal-id-cache` from GitHub to
+  get the ~30k MAL id list, so the first indexing run needs outbound HTTPS.
+
+Still open before this could become the default: the v4.2.4 surface diff on
+populated data, the cross-request bleed test, and the RSS comparison.
+
 
 ### Parity checklist before making it the default
 
