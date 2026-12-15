@@ -1,93 +1,42 @@
 # Yomi
 
-**A lean, self-hosted, Jikan v4-compatible API for MyAnimeList.**
+Yomi is a small anime server you run yourself. It gets anime information
+from [MyAnimeList](https://myanimelist.net), saves a copy locally, and serves
+it in the same format as the well-known Jikan API - so apps that talk to
+Jikan can talk to Yomi instead.
 
-> 黄泉 *(yomi)* — the land you pass through; also, here, "a mirror on your own
-> side of the wire."
+One container does two jobs:
 
-Yomi scrapes MyAnimeList directly, caches every response in a local SQLite file,
-and serves Jikan-v4-shaped JSON. One Node process, one database file, no
-MongoDB, no Redis, no Typesense, no scheduler indexers.
-The same process also serves the merged anime-meta Stremio addon
-(`/manifest.json`, `/catalog/*`, `/meta/*`) from `src/addon/`.
+- an anime **API** at `/v4` (search, details, pictures, characters, seasons,
+  top lists, genres), and
+- a built-in **Stremio addon** for anime catalogs and title pages
+  (`/manifest.json`, `/catalog/...`, `/meta/...`), with `kitsu:`, `mal:`,
+  `anilist:` and `anidb:` IDs.
 
-**Fork notice.** Yomi is a fork of
-[`AN0NCER/kagami-api`](https://github.com/AN0NCER/kagami-api) (MIT). The scrapers,
-cache design and endpoint layout are upstream's work; this fork adds SWR
-caching, health/index endpoints, two parity routes, hardening, packaging and
-docs. Upstream history is preserved in `git log`.
-
----
-
-## Why
-
-Jikan's public API is shared by thousands of apps. When MAL throttles or blocks
-its IPs you get `504 — Jikan failed to connect to MyAnimeList`, and you can do
-nothing about it.
-
-Yomi runs on *your* server, with *your* IP and *your* cache. Cached responses
-come back instantly, expired-but-usable responses are served while a background
-refresh runs, and if MAL is unreachable you get the last good copy instead of an
-error.
-
-## Features
-
-- **Jikan v4 response shape** — `{ "pagination": ..., "data": ... }`, drop-in for
-  existing Jikan clients and for AIOMetadata / AIOStreams-style consumers.
-- **Direct MAL scraping** — selectors ported from Jikan's open-source parsers.
-  No `api.jikan.moe` dependency.
-- **SQLite cache** — per-endpoint TTL, WAL mode, stale-while-revalidate with a
-  configurable grace window, single-flight coalescing so duplicate concurrent
-  requests cause one upstream fetch.
-- **Resilient by default** — serves stale data when MAL fails; falls back to an
-  in-memory cache if the data volume is read-only or locked.
-- **Observable** — `/health`, `X-Cache` on every response, `X-Request-Fingerprint`,
-  `X-RateLimit-*`, route-class `Cache-Control`, and token-guarded `/api/stats`.
-- **Small surface** — Origin allowlist, an SSRF guard that pins fetches to the
-  configured MAL origin, non-root container, no root filesystem writes.
+No database server to install. One Node process, one data folder.
 
 ## Quick start
 
-Requires Node.js 18+ (22.5+ uses the built-in `node:sqlite`, otherwise the
-optional `better-sqlite3` binary is used).
+The fastest way is the published Docker image:
 
 ```bash
-npm install
-npm start                      # http://localhost:3000
-```
-
-```bash
-curl -s localhost:3000/health
-curl -s 'localhost:3000/v4/anime?q=frieren'
-curl -s 'localhost:3000/v4/top/anime?limit=3'
-```
-
-On first request each endpoint fetches from MAL and stores the result. Later
-requests are served from SQLite until the TTL expires.
-
-## Docker
-
-```bash
-docker build -t yomi-api .
-docker run -d --name yomi-api \
+docker run -d --name yomi \
   -p 3000:3000 \
   -v yomi-data:/app/data \
-  -e ADMIN_TOKEN=change-me \
-  yomi-api
+  ghcr.io/ooflyeyesoo/yomi-api:latest
 ```
 
-Compose:
+Then open <http://localhost:3000> in your browser. You should see the Yomi
+homepage.
+
+Or with Docker Compose:
 
 ```yaml
 services:
   yomi:
-    image: ghcr.io/oOflyeyesOo/yomi-api:latest   # or build: .
+    image: ghcr.io/ooflyeyesoo/yomi-api:latest
     ports:
       - "3000:3000"
-    environment:
-      ADMIN_TOKEN: change-me
-      # CACHE_TTL_MS: "604800000"
-      # ALLOWED_ORIGINS: "https://my-web-ui.example"
     volumes:
       - yomi-data:/app/data
     restart: unless-stopped
@@ -96,141 +45,83 @@ volumes:
   yomi-data:
 ```
 
-The image runs as the unprivileged `node` user and keeps the cache in
-`/app/data/cache.db` (declared as a volume).
+Your data (the cache and the addon's matching files) lives in the
+`yomi-data` volume at `/app/data`, so it survives container restarts.
+Backing up that volume backs up everything.
 
-## Endpoints
+> In the AIOStreams stack, Yomi is used as this published image - it is
+> pulled, not built locally.
 
-| Endpoint | TTL | Notes |
-| --- | --- | --- |
-| `GET /health` | — | liveness + cache summary + anime-meta dataset state, no Origin required |
-| `GET /v4` | — | service descriptor (name, version, docs) |
-| `GET /v4/anime?q=` | 1 d | search; `page`, `limit` (≤50), `type`, `status`, `rating`, `order_by`, `sort`, `sfw` |
-| `GET /v4/anime/:id` | 7 d | short record: `/full` minus `relations`/`theme`/`external`/`streaming` (same cache entry) |
-| `GET /v4/anime/:id/full` | 7 d | full record |
-| `GET /v4/anime/:id/pictures` | 7 d | posters |
-| `GET /v4/anime/:id/characters` | 7 d | cast |
-| `GET /v4/characters/:id` | 7 d | short record: `/full` minus `anime`/`manga`/`voices` (same cache entry) |
-| `GET /v4/characters/:id/full` | 7 d | full character record |
-| `GET /v4/characters/:id/pictures` | 7 d | character art |
-| `GET /v4/producers` | 7 d | studios/producers, `?q=` |
-| `GET /v4/producers/:id` | 7 d | producer record |
-| `GET /v4/producers/:id/anime` | 7 d | producer works |
-| `GET /v4/producers/:id/similar` | 7 d | similar producers |
-| `GET /v4/recommendations/anime` | 6 h | recommendations |
-| `GET /v4/seasons` | 7 d | season archive |
-| `GET /v4/seasons/now` | 6 h | current season |
-| `GET /v4/seasons/:year/:season` | 7 d | a specific season |
-| `GET /v4/top/anime` | 6 h | **fork addition**; `page`, `limit` (≤25), `type`, `filter` |
-| `GET /v4/genres/anime` | 7 d | **fork addition**; `?filter=genres\|themes\|demographics\|explicit_genres` |
-| `GET /manifest.json` | — | anime-meta Stremio addon manifest (merged in-process) |
-| `GET /catalog/:type/:id` | — | anime-meta catalogs (Stremio addon) |
-| `GET /meta/:type/:id` | — | anime-meta rich meta (Stremio addon) |
-
-Response headers:
-
-- `X-Cache: HIT | MISS | UPDATED | STALE`
-- `X-Request-Fingerprint: <16 hex chars>`
-- `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Reset`
-- `Cache-Control` per route class (`no-store` for `/api/*`)
-
-## Admin endpoints
-
-Disabled unless `ADMIN_TOKEN` is set. Send it as `Authorization: Bearer <token>`
-or `X-Admin-Token: <token>`; comparison is constant-time.
-
-| Endpoint | Returns |
-| --- | --- |
-| `GET /api/stats` | entries, bytes, oldest entry age, pending fetches, counters |
-| `POST /api/cache/clear` | `{ "cleared": <n> }` |
-| `POST /api/cache/prune?older_than_days=30` | `{ "pruned": <n> }` |
+## Try it
 
 ```bash
-curl -s -H "Authorization: Bearer $ADMIN_TOKEN" localhost:3000/api/stats
+curl -s localhost:3000/health
+curl -s "localhost:3000/v4/anime?q=frieren"
+curl -s localhost:3000/manifest.json
 ```
 
-## Configuration
+The first request for any title fetches it from MyAnimeList and caches it;
+after that, answers are instant. If MyAnimeList is unreachable, Yomi serves
+the last saved copy instead of an error.
 
-| Variable | Default | Purpose |
+The addon refreshes its ID-matching data automatically (about once a day,
+and when missing or stale at startup). You do not need to do anything for
+this, but a fresh install needs internet access for the first download.
+
+## Settings
+
+Most people can ignore all settings - the defaults just work. The ones you
+might ever touch:
+
+| Setting | Default | What it does |
 | --- | --- | --- |
-| `PORT` | `3000` | HTTP port |
-| `DB_PATH` | `<repo>/data/cache.db` | SQLite file; falls back to `:memory:` if unusable |
-| `CACHE_TTL_MS` | `604800000` (7 d) | default entry TTL |
-| `CACHE_STALE_GRACE_MS` | `3600000` (1 h) | serve stale + refresh in background; `0` disables |
-| `MAL_BASE_URL` | `https://myanimelist.net` | upstream origin; fetches are pinned to it |
-| `USER_AGENT` | Chrome 126 / Windows | scraper user agent |
-| `REQUEST_TIMEOUT_MS` | `15000` | upstream request timeout |
-| `ALLOWED_ORIGINS` | `https://an0ncer.github.io` | comma-separated CORS allowlist (localhost always allowed) |
-| `STRICT_ORIGIN` | `false` | reject requests without an `Origin` header |
-| `ADMIN_TOKEN` | *(unset)* | enables `/api/*`; unset means 403 |
-| `RATE_LIMIT_PER_MIN` | `180` | informational budget per IP per minute; `0` disables headers |
-| `RATE_LIMIT_ENFORCE` | `false` | answer 429 once the budget is spent |
-| `INDEXER_ENABLED` | `true` | background hot-index producer |
-| `INDEX_DELAY_MS` | `2000` | delay between background MAL fetches (`0` allowed) |
-| `INDEX_CYCLE_MS` | 6 h | producer cycle interval |
-| `HITS_HALF_LIFE_DAYS` | `7` | popularity decay for producer ordering |
-| `ANIME_META_DATA_DIR` | `<DB_PATH dir>` | anime-meta crosswalk/episode-index/snapshot datasets |
-| `ANIME_META_REFRESH_DISABLED` | `false` | disable the nightly anime-meta dataset refresh |
-| `YOMI_BASE_URL` | `http://127.0.0.1:<PORT>/v4` | merged addon's base URL for its own /v4 calls (loopback by default) |
+| `PORT` | `3000` | Port the server listens on inside the container |
+| `DB_PATH` | `/app/data/cache.db` in Docker | Where the cache database file lives |
+| `ADMIN_TOKEN` | *(not set)* | Set this to enable the admin endpoints (`/api/stats` and cache controls); without it they answer 403 |
+| `ALLOWED_ORIGINS` | `https://an0ncer.github.io` | Comma-separated list of websites allowed to call the API. `localhost` is always allowed |
+| `ANIME_META_DATA_DIR` | same folder as `DB_PATH` | Where the addon's data files live |
+| `ANIME_META_REFRESH_DISABLED` | `false` | Set to `true` to turn off the addon's automatic data refresh |
 
-Rate limiting is *off by default on purpose*: behind Docker NAT every client
-shares one source address, so enforcement would throttle the whole household.
-Turn it on only if Yomi is exposed directly to untrusted clients.
+## Run from source
 
-## Using it with AIOMetadata / AIOStreams
+Needs Node.js 18 or newer.
 
-Point the addon's Jikan base URL at `http://<host>:3000/v4`.
-
-**Container environment wins.** AIOMetadata reads `JIKAN_API_BASE` and
-`JIKAN_API_URL` from its environment *before* the per-user value stored in a
-profile. If a profile was saved pointing at `api.jikan.moe`, set the environment
-variables on the AIOMetadata container and restart it — editing the profile
-alone will not move traffic.
-
-```yaml
-environment:
-  JIKAN_API_BASE: http://yomi:3000/v4
-  JIKAN_API_URL: http://yomi:3000/v4
+```bash
+npm install
+npm start    # http://localhost:3000
+npm test     # runs the test suite
 ```
 
-Yomi's dev stack also uses `/v4/anime?q=`, `/v4/genres/anime`, `/v4/seasons/now`
-and bare `/v4` as probes; all of them answer 200 here.
+## Troubleshooting
 
-## Client etiquette
+- **The page will not open.** Check the container is running
+  (`docker ps`) and that nothing else uses port 3000. To use a different
+  port on your machine, publish it differently, for example `-p 3001:3000`,
+  then open <http://localhost:3001>.
+- **`403 Origin not allowed`.** The website calling Yomi is not in
+  `ALLOWED_ORIGINS`. Add its address to that setting (comma-separated).
+- **Addon catalogs are empty on a fresh install.** The addon downloads its
+  matching data when it starts (it needs internet for this). Give it a few
+  minutes, then check `crosswalkEntries` at `/health` - it should be
+  greater than 0 once the download has finished.
+- **Admin endpoints answer 403.** Set `ADMIN_TOKEN` and send it as
+  `Authorization: Bearer <token>`.
+- **Start over.** Stop the container and delete the `yomi-data` volume.
+  Yomi will rebuild everything on the next start. This also deletes your
+  cache, so only do it if you meant to.
 
-If you write a client against Yomi (or Jikan):
+## Reference
 
-- cache locally and revalidate; do not poll per keystroke,
-- back off on `429` and honour `Retry-After` when enforcement is on,
-- send a descriptive `User-Agent`,
-- prefer a custom base URL over hardcoding `api.jikan.moe`,
-- treat `X-Cache: STALE` as "valid but old", not as an error.
-
-## PHP track (full jikan-rest, v4 and v5)
-
-Two images live in `jikan-rest-slim/` — see
-[`jikan-rest-slim/README.md`](jikan-rest-slim/README.md) for build commands,
-environment variables and the parity checklist:
-
-- **Stable — Jikan core v4.2.4 + RoadRunner.** Pinned upstream `v4.2.4`
-  (`2fa3958a`), Alpine multi-stage, non-root, healthcheck, supercronic. This is
-  the full-fidelity v4 reference and the proven image.
-- **Experimental — Jikan core v5 + Laravel 13 + Octane/Swoole.** Upstream
-  `laravel-12` pinned at `d668dda3` (PHP 8.4.27, `/up` liveness, brotli). Same
-  slim packaging, its own Dockerfile. Labelled experimental until it passes the
-  parity checklist; Node Yomi remains the default.
-
-Both images need MongoDB (jikan's data store). Build commands, the two one-time search steps, the v5 endpoint differences, and measurements are documented in [`jikan-rest-slim/README.md`](jikan-rest-slim/README.md).
-
-## Differences from upstream kagami-api
-
-Additions: `/health`, `/v4`, `/v4/top/anime`, `/v4/genres/anime`, admin cache
-endpoints, SWR grace window, `:memory:` fallback, SSRF guard, route-class cache
-headers, rate-limit/fingerprint headers, graceful shutdown, Dockerfile, tests,
-CHANGELOG.
-
-Unchanged: scraper selectors and endpoint shapes, autoload-one-file-per-endpoint
-layout, Origin allowlist semantics, `X-Cache` contract.
+- [CHANGELOG.md](CHANGELOG.md) - what changed in each version.
+- [jikan-rest-slim/README.md](jikan-rest-slim/README.md) - separate,
+  experimental full-Jikan PHP images kept in this repo. The Node server
+  described above is the normal one.
+- [LICENSE](LICENSE) - MIT license text.
+- Source layout: `src/api/` holds the `/v4` endpoints (one file each),
+  `src/addon/` is the Stremio addon, and `src/server.js` wires everything
+  together.
+- Russian translation: [README.ru.md](README.ru.md) (an older translation; this
+  English version is the current one).
 
 ## License
 
@@ -239,11 +130,11 @@ See [LICENSE](LICENSE).
 
 ## Credits
 
-- **AN0NCER/kagami-api** — upstream fork base this project descends from: the scrapers,
-  cache design and endpoint layout (MIT; see the fork notice and License above).
-- **anime-kitsu** — Stremio addon whose catalog/meta features were absorbed into the
+- **AN0NCER/kagami-api** - upstream fork base this project descends from: the scrapers,
+  cache design and endpoint layout (MIT; see License above).
+- **anime-kitsu** - Stremio addon whose catalog/meta features were absorbed into the
   sibling anime-meta addon; an idea and feature source for this stack's anime
   metadata work.
-- **anime-meta** — the internal adapter design the sibling service is built on.
-- **Nightly-refresh dataset sources** — Fribb anime-lists crosswalk data,
+- **anime-meta** - the internal adapter design the sibling service is built on.
+- **Nightly-refresh dataset sources** - Fribb anime-lists crosswalk data,
   Otaku-Mappings, and AniBridge.
