@@ -1,8 +1,8 @@
 const db = require('../db');
 const { HITS_HALF_LIFE_DAYS } = require('../config');
 
-// Востребованность студии: число запросов с затуханием (полураспад HITS_HALF_LIFE_DAYS).
-// Запросы копятся в памяти и пишутся в БД пачкой, чтобы не писать на диск при каждом запросе.
+// Studio demand: request count with decay (half-life HITS_HALF_LIFE_DAYS).
+// Requests accumulate in memory and are written to the DB in batches, so disk is not touched on every request.
 db.exec(`
   CREATE TABLE IF NOT EXISTS producer_hits (
     id         INTEGER PRIMARY KEY,
@@ -28,12 +28,12 @@ function decay(score, from, to) {
   return score * 0.5 ** (Math.max(to - from, 0) / DAY_MS / HITS_HALF_LIFE_DAYS);
 }
 
-/** Засчитывает запрос к студии. */
+/** Records a request to a studio. */
 function recordHit(id) {
   pending.set(id, (pending.get(id) || 0) + 1);
 }
 
-/** Записывает накопленные запросы в БД. */
+/** Writes the accumulated requests to the DB. */
 function flush(now = Date.now()) {
   if (!pending.size) return;
   const batch = [...pending];
@@ -52,7 +52,7 @@ function flush(now = Date.now()) {
   }
 }
 
-/** Востребованность всех студий на момент now: Map id -> число (с затуханием, с учётом ещё не записанных). */
+/** Demand for all studios as of now: Map id -> score (with decay, including not-yet-flushed counts). */
 function getScores(now = Date.now()) {
   const scores = new Map();
   for (const row of selectAll.all()) scores.set(row.id, decay(row.score, row.updated_at, now));
@@ -60,7 +60,7 @@ function getScores(now = Date.now()) {
   return scores;
 }
 
-/** Периодическая запись и запись при остановке процесса. */
+/** Periodic flush, and flush on process shutdown. */
 function startFlushing() {
   if (timer) return;
   timer = setInterval(() => {
@@ -79,7 +79,7 @@ function startFlushing() {
     try {
       flush();
     } catch {
-      /* при остановке пропускаем */
+      /* skip on shutdown */
     }
   });
 }

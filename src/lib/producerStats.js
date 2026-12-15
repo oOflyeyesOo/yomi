@@ -4,7 +4,7 @@ const GENRE_HENTAI = 12;
 const GENRE_EROTICA = 49;
 const GENRE_ECCHI = 9;
 
-// MAL отдаёт на странице студии не больше 1000 тайтлов
+// MAL MAL serves no more than 1000 titles on a studio page
 const MAL_TITLES_LIMIT = 1000;
 
 const TOP_TITLES = 3;
@@ -13,10 +13,10 @@ const BEST_RATED_MIN_MEMBERS = 1000;
 const RECENT_YEARS = 5;
 const LOW_SAMPLE = 3;
 
-/** Тайтл 18+ — жанр Hentai. */
+/** 18+ title - Hentai genre. */
 const isAdultTitle = (t) => t.genres.includes(GENRE_HENTAI);
 
-/** Карточка тайтла для ответа API. */
+/** Title card for the API response. */
 function toCard(t) {
   return {
     mal_id: t.mal_id,
@@ -32,8 +32,8 @@ function toCard(t) {
 }
 
 /**
- * Тайтлы «своей анимации»: роль studio; если таких нет (у хентай-студий все тайтлы с ролью
- * producer) — все, кроме licensor; если и их нет — все.
+ * Titles of own animation: the studio role; if there are none (hentai studios have all titles with the
+ * producer) — producer role) - all except licensor; if there are none of those either - all.
  */
 function baseTitles(titles) {
   const own = titles.filter((t) => t.role === 'studio');
@@ -44,8 +44,8 @@ function baseTitles(titles) {
 }
 
 /**
- * Студия ли это, а не только лицензиар/продюсер/телеканал: есть тайтлы с ролью studio. У студий 18+
- * на MAL все тайтлы часто с ролью producer, поэтому для них достаточно любых тайтлов, кроме licensor.
+ * Whether this is a studio at all, not just a licensor/producer/broadcaster: it has titles with the studio role. For 18+ studios
+ * on MAL all titles often carry the producer role, so any titles except licensor are enough for them.
  */
 function isStudioCompany(titles, isAdultStudio) {
   if (titles.some((t) => t.role === 'studio')) return true;
@@ -54,7 +54,7 @@ function isStudioCompany(titles, isAdultStudio) {
 
 const TYPE_KEYS = ['tv', 'movie', 'ova', 'ona', 'special', 'other'];
 
-/** Формат тайтла для фильтров и счётчиков; Music, CM, PV, TV Special и неизвестный тип — other. */
+/** Title format for filters and counters; Music, CM, PV, TV Special and unknown types are other. */
 function typeKey(t) {
   return { 1: 'tv', 3: 'movie', 2: 'ova', 5: 'ona', 4: 'special' }[t.type_id] || 'other';
 }
@@ -75,7 +75,7 @@ function genreCounts(titles) {
     .sort((a, b) => b.count - a.count || a.id - b.id);
 }
 
-/** Пятилетки: [{from: 1980, count}], по возрастанию. */
+/** Five-year buckets: [{from: 1980, count}], ascending. */
 function decadeCounts(titles) {
   const map = new Map();
   for (const t of titles) {
@@ -86,7 +86,7 @@ function decadeCounts(titles) {
   return [...map.entries()].map(([from, count]) => ({ from, count })).sort((a, b) => a.from - b.from);
 }
 
-/** Последний возможный день периода даты (для неполных дат — конец месяца / года). */
+/** Last possible day of a date period (for incomplete dates - end of month / year). */
 function latestDay(d) {
   const month = d.month || 12;
   const day = d.day || new Date(Date.UTC(d.year, month, 0)).getUTCDate();
@@ -94,8 +94,8 @@ function latestDay(d) {
 }
 
 /**
- * Анонс: оценки ещё нет и дата выхода впереди (для неполной даты — период ещё не закончился).
- * Прямого статуса на странице студии нет, это оценка по дате.
+ * Upcoming: no score yet and the release date is ahead (for incomplete dates - the period has not ended yet).
+ * No direct status exists on the studio page; this is an estimate from the date.
  */
 function isUpcoming(t, now) {
   if (t.score !== null || !t.start_date) return false;
@@ -106,7 +106,7 @@ function isUpcoming(t, now) {
 const round = (x, digits) => Number(x.toFixed(digits));
 
 /**
- * Определение 18+ по доле тайтлов с жанром Hentai среди всех тайтлов страницы (любая роль).
+ * 18+ determination by the share of titles with the Hentai genre among all page titles (any role).
  * level: none | partial | mostly | exclusive.
  */
 function computeAdult(titles, opts = {}) {
@@ -145,11 +145,11 @@ function computeAdult(titles, opts = {}) {
 }
 
 /**
- * Сводка студии по списку тайтлов (результат parseProducerPage().titles).
+ * Studio summary from the title list (result of parseProducerPage().titles).
  *
- * opts.sfw — убрать тайтлы 18+ из всех цифр, кроме блока adult (он считается по полному списку).
- * opts.navTotal — число тайтлов из вкладки «All (N)» (для признака truncated).
- * opts.now — «сейчас» (для тестов).
+ * opts.sfw — opts.sfw - remove 18+ titles from all numbers except the adult block (it is computed from the full list).
+ * opts.navTotal — opts.navTotal - title count from the "All (N)" tab (for the truncated flag).
+ * opts.now — "now" (for tests).
  */
 function buildSummary(allTitles, opts = {}) {
   const now = opts.now || new Date();
@@ -199,7 +199,7 @@ function buildSummary(allTitles, opts = {}) {
   };
 }
 
-/** Вектор «доля жанра среди тайтлов студии» из genres сводки. */
+/** Vector of "genre share among studio titles" from the summary genres. */
 function genreVector(genres, baseCount) {
   const v = new Map();
   if (!baseCount) return v;
@@ -207,7 +207,7 @@ function genreVector(genres, baseCount) {
   return v;
 }
 
-/** Косинусное сходство двух векторов жанров, 0..1. */
+/** Cosine similarity of two genre vectors, 0..1. */
 function cosine(a, b) {
   let dot = 0;
   let na = 0;

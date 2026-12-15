@@ -8,9 +8,9 @@ const MONTHS = {
 };
 
 /**
- * Парсит страницу аниме MAL (https://myanimelist.net/anime/:id)
- * в формат ответа Jikan v4 /anime/:id/full.
- * Селекторы портированы с jikan-me/jikan (AnimeParser.php).
+ * Parses a MAL anime page (https://myanimelist.net/anime/:id)
+ * into the Jikan v4 /anime/:id/full response format.
+ * Selectors ported from jikan-me/jikan (AnimeParser.php).
  */
 function parseAnimeFull(html) {
   const $ = cheerio.load(html);
@@ -75,7 +75,7 @@ function parseAnimeFull(html) {
     demographics: info.links('Demographics:').concat(info.links('Demographic:')),
     relations: parseRelations($),
     theme: {
-      openings: parseThemeSongs($, 'opnening'), // да, у MAL опечатка в классе
+      openings: parseThemeSongs($, 'opnening'), // yes, MAL has a typo in the class name
       endings: parseThemeSongs($, 'ending'),
     },
     external: parseExternal($),
@@ -83,7 +83,7 @@ function parseAnimeFull(html) {
   };
 }
 
-// ---- Чтение блока Information (span.dark_text "Label:" + значение) --------
+// ---- Reading the Information block (span.dark_text "Label:" + value) --------
 
 function makeInfoReader($) {
   function findSpan(label) {
@@ -93,7 +93,7 @@ function makeInfoReader($) {
   }
 
   return {
-    /** Значение после метки (текст ссылок сохраняется: Type: <a>TV</a>) */
+    /** Value after the label (link text is preserved: Type: <a>TV</a>) */
     text(label) {
       const span = findSpan(label);
       if (!span.length) return null;
@@ -105,7 +105,7 @@ function makeInfoReader($) {
       return t || null;
     },
 
-    /** Только собственные текстовые узлы родителя (для Ranked: #59<sup>2</sup>) */
+    /** Only the parent own text nodes (for Ranked: #59<sup>2</sup>) */
     ownText(label) {
       const span = findSpan(label);
       if (!span.length) return null;
@@ -115,7 +115,7 @@ function makeInfoReader($) {
       return t || null;
     },
 
-    /** Список ссылок после метки (Producers:, Genres:, Studios:, ...) */
+    /** Link list after the label (Producers:, Genres:, Studios:, ...) */
     links(label) {
       const span = findSpan(label);
       if (!span.length) return [];
@@ -130,7 +130,7 @@ function makeInfoReader($) {
   };
 }
 
-// ---- Отдельные поля --------------------------------------------------------
+// ---- Individual fields --------------------------------------------------------
 
 function parseApproved($) {
   const node = $('#addtolist span').filter((_, el) =>
@@ -198,9 +198,9 @@ function parseBackground($) {
   const parent = $('p[itemprop="description"]').first().parent();
   if (!parent.length) return null;
   const clone = parent.clone();
-  clone.find('p[itemprop="description"], h2, div, table').remove(); // блоки (синопсис, заголовки)
+  clone.find('p[itemprop="description"], h2, div, table').remove(); // blocks (synopsis, headings)
   clone.find('br').replaceWith(BR);
-  // inline-теги (<i>Название</i> и т.п.) разворачиваем в текст, не теряя содержимое
+  // inline-inline tags (<i>Title</i> etc.) are unwrapped into text, keeping the content
   clone.find('i, em, b, strong, a, span, sup, small').each((_, el) => {
     $(el).replaceWith($(el).text());
   });
@@ -219,7 +219,7 @@ function parseRelations($) {
     if (entry) map.get(relation).push(entry);
   };
 
-  // Формат "плитки"
+  // 'Tile' format
   $('div.related-entries div.entries-tile div.entry').each((_, el) => {
     const $el = $(el);
     const relEl = $el.find('div.content div.relation').first();
@@ -232,7 +232,7 @@ function parseRelations($) {
     });
   });
 
-  // Табличный формат
+  // Table format
   $('table.entries-table tr').each((_, tr) => {
     const $tr = $(tr);
     const relation = clean($tr.find('td').first().text().replace(/:/g, ''));
@@ -252,10 +252,10 @@ function parseThemeSongs($, kind) {
   const PLATFORM_RE = /^(?:(?:Spotify|Apple Music|Amazon Music|Youtube Music|YouTube Music)\s*)+$/i;
   rows.each((_, tr) => {
     const $tr = $(tr).clone();
-    $tr.find('.js-theme-song-buttons, button, input').remove(); // кнопки стримингов
+    $tr.find('.js-theme-song-buttons, button, input').remove(); // streaming buttons
     const text = clean($tr.text());
     if (!text || /No (opening|ending) themes have been added/i.test(text)) return;
-    if (PLATFORM_RE.test(text)) return; // строка целиком из названий платформ
+    if (PLATFORM_RE.test(text)) return; // the whole string consists of platform names
     out.push(text);
   });
   return out;
@@ -288,7 +288,7 @@ function parseStreaming($) {
   return out;
 }
 
-// ---- Даты, сезоны, трансляция ----------------------------------------------
+// ---- Dates, seasons, broadcast ----------------------------------------------
 
 function parseDate(str) {
   const s = (str || '').trim();
@@ -358,7 +358,7 @@ function parseBroadcast(str) {
   return res;
 }
 
-// ---- Мелкие хелперы ---------------------------------------------------------
+// ---- Small helpers ---------------------------------------------------------
 
 function clean(s) {
   if (s == null) return '';

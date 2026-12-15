@@ -7,10 +7,10 @@ const { ApiError } = require('../errors');
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
- * Разобранная страница студии (шапка + все тайтлы) из кэша или с MAL.
- * Агрегаты в снимок не входят — они считаются при запросе, поэтому sfw не требует нового похода на MAL.
- * Каждая свежая загрузка обновляет запись студии в индексе.
- * force — не смотреть на TTL и скачать заново (при ошибке MAL отдаётся старая копия с cache: 'STALE').
+ * Parsed studio page (header + all titles) from cache or MAL.
+ * Aggregates are not stored in the snapshot - they are computed per request, so sfw needs no new MAL trip.
+ * Every fresh load updates the studio record in the index.
+ * force — force - ignore the TTL and download again (on MAL error the old copy is served with cache: 'STALE').
  * @returns {Promise<{data: object, cache: string}>}
  */
 function getProducerSnapshot(id, { force = false } = {}) {

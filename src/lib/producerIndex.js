@@ -2,8 +2,8 @@ const db = require('../db');
 const { INDEX_MIN_TITLES } = require('../config');
 const { buildSummary, baseTitles } = require('./producerStats');
 
-// Компактная запись на студию для каталога и «похожих». Колонки — то, по чему сортируют и фильтруют;
-// *_sfw — те же цифры без тайтлов 18+. Остальное (жанры, хиты, названия) — в JSON data.
+// Compact record per studio for the catalog and "similar". Columns are what sorting and filtering use;
+// *_sfw — *_sfw - the same numbers without 18+ titles. The rest (genres, hits, names) lives in the JSON data.
 db.exec(`
   CREATE TABLE IF NOT EXISTS producers_index (
     id                    INTEGER PRIMARY KEY,
@@ -30,8 +30,8 @@ db.exec(`
   )
 `);
 
-// is_studio: у компании есть собственные тайтлы (не только лицензиар/продюсер). Для строк, записанных
-// до появления колонки, значение считается по сохранённым цифрам.
+// is_studio: is_studio: the company has its own titles (not only licensor/producer). For rows written
+// before the column existed, the value is derived from the stored numbers.
 if (!db.prepare('PRAGMA table_info(producers_index)').all().some((c) => c.name === 'is_studio')) {
   db.exec('ALTER TABLE producers_index ADD COLUMN is_studio INTEGER NOT NULL DEFAULT 1');
   const setStudio = db.prepare('UPDATE producers_index SET is_studio = ? WHERE id = ?');
@@ -60,8 +60,8 @@ const upsertStmt = db.prepare(`
 `);
 
 /**
- * Обновляет запись студии по снимку её страницы. Студии меньше порога в индекс не попадают.
- * @returns {boolean} записана ли студия
+ * Updates the studio record from its page snapshot. Studios below the threshold do not enter the index.
+ * @returns {boolean} whether the studio was written
  */
 function upsertFromSnapshot(snap, now = Date.now()) {
   const listCount = snap.nav_total || snap.titles.length;
@@ -114,7 +114,7 @@ function upsertFromSnapshot(snap, now = Date.now()) {
   return true;
 }
 
-/** Строки индекса для планировщика обновлений: id -> { list_count, fetched_at, members_total }. */
+/** Index rows for the refresh scheduler: id -> { list_count, fetched_at, members_total }. */
 function indexState() {
   const map = new Map();
   for (const r of db.prepare('SELECT id, list_count, fetched_at, members_total FROM producers_index').all()) {
@@ -127,9 +127,9 @@ function indexedCount() {
   return db.prepare('SELECT COUNT(*) AS n FROM producers_index').get().n;
 }
 
-// ---- каталог ----
+// ---- catalog ----
 
-// order_by -> [колонка, колонка без 18+, направление по умолчанию]
+// order_by -> [order_by -> [column, column without 18+, default direction]
 const ORDER_COLUMNS = {
   members: ['members_total', 'members_total_sfw', 'DESC'],
   titles: ['titles_studio', 'titles_studio_sfw', 'DESC'],
@@ -141,10 +141,10 @@ const ORDER_COLUMNS = {
 const ORDER_KEYS = Object.keys(ORDER_COLUMNS);
 
 /**
- * Каталог по индексу.
+ * Catalog from the index.
  * opts: q, order_by, sort (asc|desc), founded_from, founded_to, adult ('only'|'exclude'), sfw, role, limit, offset.
- * sfw скрывает студии 18+ и считает цифры без тайтлов 18+; adult='only' имеет приоритет над sfw.
- * По умолчанию в каталоге только студии; role='all' добавляет лицензиаров и продюсеров — после студий.
+ * sfw sfw hides 18+ studios and computes numbers without 18+ titles; adult='only' takes priority over sfw.
+ * By default the catalog contains only studios; role='all' adds licensors and producers - after studios.
  */
 function queryCatalog(opts) {
   const where = [];
@@ -183,7 +183,7 @@ function queryCatalog(opts) {
   return { total, items: rows.map((r) => catalogItem(r, sfwNumbers)) };
 }
 
-/** Элементы каталога по списку id (для обычного списка студий); только найденные в индексе. */
+/** Catalog items by id list (for the regular studio list); only those found in the index. */
 function catalogItemsByIds(ids) {
   const out = new Map();
   if (!ids.length) return out;
@@ -194,7 +194,7 @@ function catalogItemsByIds(ids) {
   return out;
 }
 
-/** Формат элемента как у Jikan /producers + цифры индекса. */
+/** Item format as in Jikan /producers + index numbers. */
 function catalogItem(row, sfw) {
   const d = JSON.parse(row.data);
   const stats = sfw
@@ -225,7 +225,7 @@ function catalogItem(row, sfw) {
   };
 }
 
-/** Студии для сравнения жанров: только 18+ или только обычные. */
+/** Studios for genre comparison: only 18+ or only regular ones. */
 function similarCandidates(isAdult) {
   return db
     .prepare('SELECT id, name, titles_studio, members_total, data FROM producers_index WHERE is_adult = ? AND is_studio = 1')

@@ -2,8 +2,8 @@ process.env.DB_PATH = require('node:path').join(
   require('node:os').tmpdir(),
   `mal-api-test-${Date.now()}.db`
 );
-process.env.CACHE_TTL_MS = '200'; // короткий TTL для теста
-process.env.CACHE_STALE_GRACE_MS = '0'; // без SWR-окна: проверяем upstream-поведение
+process.env.CACHE_TTL_MS = '200'; // short TTL for the test
+process.env.CACHE_STALE_GRACE_MS = '0'; // no SWR window: testing upstream behaviour
 
 const assert = require('node:assert');
 const { cached } = require('../src/cache');
@@ -17,24 +17,24 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     return { value: calls };
   };
 
-  // MISS: первого запроса нет в кэше
+  // MISS: MISS: the first request is not in the cache
   let r = await cached('test/key', fetcher);
   assert.strictEqual(r.cache, 'MISS');
   assert.strictEqual(r.data.value, 1);
 
-  // HIT: повтор до истечения TTL — fetcher не вызывается
+  // HIT: HIT: a repeat before TTL expiry - fetcher is not called
   r = await cached('test/key', fetcher);
   assert.strictEqual(r.cache, 'HIT');
   assert.strictEqual(r.data.value, 1);
   assert.strictEqual(calls, 1);
 
-  // UPDATED: после истечения TTL — обновление
+  // UPDATED: UPDATED: after TTL expiry - refresh
   await sleep(250);
   r = await cached('test/key', fetcher);
   assert.strictEqual(r.cache, 'UPDATED');
   assert.strictEqual(r.data.value, 2);
 
-  // STALE: TTL истёк, fetcher падает — отдаём старую копию
+  // STALE: TTL STALE: TTL expired, fetcher fails - serve the old copy
   await sleep(250);
   r = await cached('test/key', async () => {
     throw new Error('MAL down');
@@ -42,7 +42,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   assert.strictEqual(r.cache, 'STALE');
   assert.strictEqual(r.data.value, 2);
 
-  // Ошибка без кэша — пробрасывается
+  // An error without a cache entry is rethrown
   await assert.rejects(
     cached('test/other', async () => {
       throw new Error('MAL down');

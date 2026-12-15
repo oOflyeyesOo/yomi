@@ -2,9 +2,9 @@ const cheerio = require('cheerio');
 const { parseImageQuality, idFromUrl, imageSrc, commonImages } = require('../mal/utils');
 
 /**
- * Парсит результаты поиска MAL (anime.php?q=...&c[]=a...&c[]=g)
- * в формат ответа Jikan v4 /anime?q=...
- * Колонки: img | title+synopsis | type | eps | score | start | end | members | rated
+ * Parses MAL search results (anime.php?q=...&c[]=a...&c[]=g)
+ * into the Jikan v4 /anime?q=... response format.
+ * Columns: img | title+synopsis | type | eps | score | start | end | members | rated
  */
 function parseAnimeSearch(html) {
   const $ = cheerio.load(html);
@@ -12,7 +12,7 @@ function parseAnimeSearch(html) {
 
   const rows = $('div.js-categories-seasonal table tr');
   rows.each((i, tr) => {
-    if (i === 0) return; // заголовок таблицы
+    if (i === 0) return; // table header
 
     const $tr = $(tr);
     const tds = $tr.children('td');
@@ -25,7 +25,7 @@ function parseAnimeSearch(html) {
     const title = clean(link.find('strong').first().text()) || clean(link.text());
     const image = parseImageQuality(imageSrc(tds.eq(0).find('img').first()));
 
-    // Синопсис: div.pt4 без дочерних элементов (там ссылка "read more.")
+    // Synopsis: div.pt4 without child elements (there is a "read more." link there)
     const synClone = tds.eq(1).find('div.pt4').first().clone();
     synClone.children().remove();
     const synopsis = clean(synClone.text()).replace(/\.{3}$/, '...') || null;

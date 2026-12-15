@@ -8,9 +8,9 @@ const {
 } = require('../mal/utils');
 
 /**
- * Парсит страницу персонажей аниме (https://myanimelist.net/anime/:id/_/characters)
- * в формат ответа Jikan v4 /anime/:id/characters.
- * Структура: div.anime-character-container > table.js-anime-character-table
+ * Parses an anime characters page (https://myanimelist.net/anime/:id/_/characters)
+ * into the Jikan v4 /anime/:id/characters response format.
+ * Structure: div.anime-character-container > table.js-anime-character-table
  */
 function parseAnimeCharacters(html) {
   const $ = cheerio.load(html);
@@ -27,7 +27,7 @@ function parseAnimeCharacters(html) {
     const name = clean(h3.text());
     const img = parseImageQuality(imageSrc($t.find('td').first().find('img').first()));
 
-    // role: второй div.spaceit_pad во второй колонке (первый содержит ссылку с именем)
+    // role: role: the second div.spaceit_pad in the second column (the first contains the name link)
     const infoTd = $t.children('tbody').length
       ? $t.children('tbody').children('tr').first().children('td').eq(1)
       : $t.children('tr').first().children('td').eq(1);
@@ -39,7 +39,7 @@ function parseAnimeCharacters(html) {
       if (!role && text && !/Favorites/i.test(text)) role = text;
     });
 
-    // favorites: div.js-anime-character-favorites содержит чистое число
+    // favorites: div.js-anime-character-favorites favorites: div.js-anime-character-favorites contains a plain number
     let favorites = 0;
     const favEl = $t.find('div.js-anime-character-favorites').first();
     if (favEl.length) {
@@ -53,7 +53,7 @@ function parseAnimeCharacters(html) {
       favorites = Number.parseInt(favText.replace(/\D/g, ''), 10) || 0;
     }
 
-    // Сэйю: table.js-anime-character-va, строка = один актёр
+    // Voice actors: table.js-anime-character-va, one row = one actor
     const voiceActors = [];
     $t.find('table.js-anime-character-va tr').each((_, tr) => {
       const $tr = $(tr);

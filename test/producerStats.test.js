@@ -25,7 +25,7 @@ const mk = (o = {}) => ({
 });
 const hentai = (o = {}) => mk({ genres: [12], ...o });
 
-// ---- обычная студия (фикстура Pierrot) ----
+// ---- regular studio (Pierrot fixture) ----
 const pierrot = load('producer_1.html');
 const ps = buildSummary(pierrot.titles, { navTotal: pierrot.nav_total, now: NOW });
 assert.strictEqual(ps.stats.basis, 'studio');
@@ -39,27 +39,27 @@ assert.strictEqual(ps.top_titles[0].title, 'Naruto');
 assert.ok(ps.top_titles.every((t) => t.role === 'studio'));
 assert.ok(ps.top_titles[0].members >= ps.top_titles[1].members);
 assert.ok(ps.best_rated[0].score >= ps.best_rated[1].score);
-// N/A не участвует в средней оценке
+// N/A N/A does not count toward the average score
 assert.ok(ps.stats.score_count < ps.stats.titles_studio);
 
-// ---- хентай-студия: все тайтлы с ролью producer ----
+// ---- hentai studio: all titles have the producer role ----
 const pink = load('producer_45.html');
 const pk = buildSummary(pink.titles, { navTotal: pink.nav_total, now: NOW });
 assert.strictEqual(pk.stats.titles_studio, 0);
-assert.strictEqual(pk.stats.basis, 'all', 'без тайтлов роли studio считаем по всем');
+assert.strictEqual(pk.stats.basis, 'all', 'with no studio-role titles, count from all');
 assert.ok(pk.stats.members_total > 0);
 assert.strictEqual(pk.adult.is_adult_studio, true);
 assert.ok(pk.top_titles.length > 0);
 assert.ok(pk.top_titles.some((t) => t.adult));
 
-// sfw убирает 18+ из цифр, но блок adult считается по полному списку
+// sfw sfw removes 18+ from the numbers, but the adult block is computed from the full list
 const pkSfw = buildSummary(pink.titles, { sfw: true, now: NOW });
 assert.ok(pkSfw.stats.titles_all < pk.stats.titles_all);
 assert.ok(pkSfw.top_titles.every((t) => !t.adult));
 assert.ok(pkSfw.genres.every((g) => g.id !== 12));
 assert.deepStrictEqual(pkSfw.adult, pk.adult);
 
-// ---- пороги 18+ ----
+// ---- 18+ thresholds ----
 const share = (hent, total, opts) => computeAdult(
   [...Array(hent).fill(0).map(() => hentai()), ...Array(total - hent).fill(0).map(() => mk())],
   { now: NOW, ...opts }
@@ -73,14 +73,14 @@ assert.strictEqual(share(8, 10).level, 'mostly');
 assert.strictEqual(share(9, 10).level, 'exclusive');
 assert.strictEqual(share(10, 10).level, 'exclusive');
 assert.strictEqual(share(5, 10).hentai_share, 0.5);
-assert.strictEqual(share(4, 10, { mostly: 0.3 }).level, 'mostly', 'порог настраивается');
+assert.strictEqual(share(4, 10, { mostly: 0.3 }).level, 'mostly', 'the threshold is configurable');
 
-// мало тайтлов — уровень считается, но выборка помечена
+// few titles - the level is still computed, but the sample is flagged
 assert.strictEqual(share(2, 2).level, 'exclusive');
 assert.strictEqual(share(2, 2).low_sample, true);
 assert.strictEqual(share(3, 3).low_sample, false);
 
-// пустой список не падает
+// an empty list does not crash
 const empty = buildSummary([], { now: NOW });
 assert.strictEqual(empty.stats.titles_all, 0);
 assert.strictEqual(empty.stats.score_avg, null);
@@ -89,7 +89,7 @@ assert.strictEqual(empty.adult.level, 'none');
 assert.strictEqual(empty.adult.hentai_share_members, 0);
 assert.strictEqual(empty.adult.hentai_share_recent, null);
 
-// доля по участникам и за последние годы
+// share by members and over recent years
 const mixed = computeAdult([
   hentai({ members: 100, start_date: { year: 2012, month: 1, day: 1 } }),
   mk({ members: 900, start_date: { year: 2024, month: 1, day: 1 } }),
@@ -98,14 +98,14 @@ assert.strictEqual(mixed.hentai_share, 0.5);
 assert.strictEqual(mixed.hentai_share_members, 0.1);
 assert.strictEqual(mixed.hentai_share_recent, 0);
 
-// Erotica и Ecchi считаются отдельно и в долю хентая не входят
+// Erotica Erotica and Ecchi are counted separately and do not enter the hentai share
 const other = computeAdult([mk({ genres: [49] }), mk({ genres: [9] }), mk({ genres: [9, 1] })], { now: NOW });
 assert.strictEqual(other.hentai_titles, 0);
 assert.strictEqual(other.erotica_titles, 1);
 assert.strictEqual(other.ecchi_titles, 2);
 assert.strictEqual(other.level, 'none');
 
-// ---- агрегаты ----
+// ---- aggregates ----
 const list = [
   mk({ score: 8, members: 5000, start_date: { year: 2001, month: 1, day: 1 }, genres: [1, 2] }),
   mk({ score: 6, members: 3000, start_date: { year: 2004, month: 1, day: 1 }, genres: [1] }),
@@ -117,9 +117,9 @@ const agg = buildSummary(list, { now: NOW });
 assert.strictEqual(agg.stats.titles_studio, 3);
 assert.strictEqual(agg.stats.titles_producer, 1);
 assert.strictEqual(agg.stats.titles_licensor, 1);
-assert.strictEqual(agg.stats.score_avg, 7, 'среднее по тайтлам роли studio с оценкой');
+assert.strictEqual(agg.stats.score_avg, 7, 'average over rated studio-role titles');
 assert.strictEqual(agg.stats.score_count, 2);
-assert.strictEqual(agg.stats.members_total, 8100, 'producer и licensor не входят');
+assert.strictEqual(agg.stats.members_total, 8100, 'producer producer and licensor are excluded');
 assert.strictEqual(agg.stats.year_first, 2001);
 assert.strictEqual(agg.stats.year_last, 2004);
 assert.deepStrictEqual(agg.stats.types, { tv: 2, movie: 1, ova: 1, ona: 0, special: 0, other: 1 });
@@ -127,20 +127,20 @@ assert.deepStrictEqual(agg.genres, [{ id: 1, count: 2 }, { id: 2, count: 1 }]);
 assert.deepStrictEqual(agg.decades, [{ from: 2000, count: 2 }]);
 assert.deepStrictEqual(agg.top_titles.map((t) => t.members), [5000, 3000, 100]);
 
-// только licensor — не падает, считаем по всем
+// only licensor - does not crash, count from all
 const lic = buildSummary([mk({ role: 'licensor' }), mk({ role: 'licensor' })], { now: NOW });
 assert.strictEqual(lic.stats.basis, 'all');
 assert.strictEqual(lic.stats.titles_licensor, 2);
 assert.strictEqual(baseTitles([mk({ role: 'licensor' })]).list.length, 1);
 
-// студия или только лицензиар/продюсер: у 18+ студий роль producer допустима
+// studio or licensor/producer only: for 18+ studios the producer role is acceptable
 assert.strictEqual(lic.is_studio, false);
 assert.strictEqual(agg.is_studio, true);
 assert.strictEqual(buildSummary([mk({ role: 'producer' })], { now: NOW }).is_studio, false);
 assert.strictEqual(isStudioCompany([mk({ role: 'producer' })], true), true);
 assert.strictEqual(isStudioCompany([mk({ role: 'licensor' })], true), false);
 
-// лучшие по оценке: тайтлы с малым числом участников идут после популярных
+// best by score: titles with few members go after the popular ones
 const best = buildSummary([
   mk({ score: 9.9, members: 10 }),
   mk({ score: 8, members: 5000 }),
@@ -154,18 +154,18 @@ assert.strictEqual(buildSummary(many, { now: NOW }).stats.truncated, true);
 assert.strictEqual(buildSummary(many.slice(0, 999), { now: NOW }).stats.truncated, false);
 assert.strictEqual(buildSummary(many.slice(0, 5), { navTotal: 1000, now: NOW }).stats.truncated, true);
 
-// ---- анонсы ----
+// ---- upcoming ----
 const up = (start_date, score = null) => isUpcoming(mk({ start_date, score }), NOW);
-assert.strictEqual(up({ year: 2026, month: 11, day: 27 }), true, 'дата впереди, оценки нет');
-assert.strictEqual(up({ year: 2026, month: 11, day: 14 }), false, 'вышел сегодня');
-assert.strictEqual(up({ year: 2026, month: 11, day: 27 }, 7.5), false, 'есть оценка — уже вышел');
-assert.strictEqual(up({ year: 2027, month: null, day: null }), true, 'неполная дата в будущем году');
-assert.strictEqual(up({ year: 2026, month: null, day: null }), true, 'год ещё не закончился');
+assert.strictEqual(up({ year: 2026, month: 11, day: 27 }), true, 'date is ahead, no score yet');
+assert.strictEqual(up({ year: 2026, month: 11, day: 14 }), false, 'released today');
+assert.strictEqual(up({ year: 2026, month: 11, day: 27 }, 7.5), false, 'has a score - already released');
+assert.strictEqual(up({ year: 2027, month: null, day: null }), true, 'incomplete date in a future year');
+assert.strictEqual(up({ year: 2026, month: null, day: null }), true, 'the year has not ended yet');
 assert.strictEqual(up({ year: 2025, month: null, day: null }), false);
-assert.strictEqual(up({ year: 2026, month: 10, day: null }), false, 'месяц уже прошёл');
-assert.strictEqual(up(null), false, 'даты нет — не считаем');
+assert.strictEqual(up({ year: 2026, month: 10, day: null }), false, 'the month is already past');
+assert.strictEqual(up(null), false, 'no date - does not count');
 
-// ---- сходство жанров ----
+// ---- genre similarity ----
 const a = genreVector([{ id: 1, count: 5 }, { id: 2, count: 5 }], 10);
 const same = genreVector([{ id: 1, count: 1 }, { id: 2, count: 1 }], 2);
 const none = genreVector([{ id: 9, count: 3 }], 3);

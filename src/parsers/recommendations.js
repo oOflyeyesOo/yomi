@@ -2,9 +2,9 @@ const cheerio = require('cheerio');
 const { parseImageQuality, idFromUrl, imageSrc, commonImages } = require('../mal/utils');
 
 /**
- * Парсит недавние рекомендации (https://myanimelist.net/recommendations.php?s=recentrecs&t=anime)
- * в формат Jikan v4 /recommendations/anime.
- * Блок: #content div.spaceit.borderClass — пара тайтлов + текст + автор + дата.
+ * Parses recent recommendations (https://myanimelist.net/recommendations.php?s=recentrecs&t=anime)
+ * into the Jikan v4 /recommendations/anime format.
+ * Block: #content div.spaceit.borderClass - a title pair + text + author + date.
  */
 function parseRecentRecommendations(html) {
   const $ = cheerio.load(html);
@@ -13,7 +13,7 @@ function parseRecentRecommendations(html) {
   $('#content div.spaceit.borderClass').each((_, el) => {
     const $el = $(el);
 
-    // Пара тайтлов: table tr td ×2
+    // Title pair: table tr td x2
     const entry = [];
     $el.find('table tr td').each((_, td) => {
       const $td = $(td);

@@ -2,10 +2,10 @@ const cheerio = require('cheerio');
 const { parseImageQuality, idFromUrl, imageSrc, commonImages, malUrlFromLink } = require('../mal/utils');
 
 /**
- * Парсит сезонную страницу MAL (https://myanimelist.net/anime/season[/:year/:season])
- * в формат ответа Jikan v4 /seasons/:year/:season.
- * Карточка: div.seasonal-anime.js-seasonal-anime (внутри секций .seasonal-anime-list
- * с заголовком .anime-header: "TV (New)", "TV (Continuing)", "ONA", "Movie", ...)
+ * Parses a MAL seasonal page (https://myanimelist.net/anime/season[/:year/:season])
+ * into the Jikan v4 /seasons/:year/:season response format.
+ * Card: div.seasonal-anime.js-seasonal-anime (inside .seasonal-anime-list sections
+ * with the .anime-header heading: "TV (New)", "TV (Continuing)", "ONA", "Movie", ...)
  */
 function parseSeasonPage(html) {
   const $ = cheerio.load(html);
@@ -36,11 +36,11 @@ function parseSeasonPage(html) {
     const membersText = clean($el.find('.js-members').first().text());
     const members = /^\d+$/.test(membersText) ? Number.parseInt(membersText, 10) : null;
 
-    // js-start_date: "20260706" (день/месяц могут быть "00")
+    // js-start_date: "20260706" (js-start_date: "20260706" (day/month may be "00")
     const sd = clean($el.find('.js-start_date').first().text());
     const aired = parseStartDate(sd, clean($el.find('div.prodsrc div.info span.item').first().text()));
 
-    // "14 eps", "23 min" внутри второго span.item
+    // "14 eps", "23 min" "14 eps", "23 min" inside the second span.item
     let episodes = null;
     let duration = null;
     $el.find('div.prodsrc div.info span').each((_, s) => {
@@ -83,7 +83,7 @@ function parseSeasonPage(html) {
 
     const classes = ($el.attr('class') || '').split(/\s+/);
 
-    // Статус выводим только там, где он однозначен
+    // Status is derived only where it is unambiguous
     let status = null;
     let airing = null;
     if (continuing) {
@@ -127,8 +127,8 @@ function parseSeasonPage(html) {
 }
 
 /**
- * Парсит архив сезонов (https://myanimelist.net/anime/season/archive)
- * в формат Jikan v4 /seasons: [{year, seasons: ["winter", ...]}]
+ * Parses the seasons archive (https://myanimelist.net/anime/season/archive)
+ * into the Jikan v4 /seasons format: [{year, seasons: ["winter", ...]}]
  */
 function parseSeasonArchive(html) {
   const $ = cheerio.load(html);

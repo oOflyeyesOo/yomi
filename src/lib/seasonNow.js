@@ -4,7 +4,7 @@ const { parseSeasonPage } = require('../parsers/seasons');
 
 const SIX_HOURS_MS = 6 * 60 * 60 * 1000;
 
-/** Текущий сезон (кэш 6 часов); общий для /seasons/now и фонового индекса студий. */
+/** Current season (6-hour cache); shared by /seasons/now and the background studio index. */
 function getSeasonNow() {
   return cached('seasons/now', async () => parseSeasonPage(await fetchPage('/anime/season')), SIX_HOURS_MS);
 }

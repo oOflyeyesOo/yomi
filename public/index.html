@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ru">
+<html lang="en">
 
 <head>
     <meta charset="UTF-8">
@@ -77,30 +77,30 @@
 <body>
     <main>
         <div class="scene">
-            <canvas id="scene" role="img" aria-label="Чёрный котик за ноутбуком между сервером API и телефоном: над ним из сервера в телефон летят карточки аниме, котик провожает их взглядом"></canvas>
+            <canvas id="scene" role="img" aria-label="Black cat at a laptop between the API server and a phone: anime cards fly from the server to the phone above it, and the cat follows them with its gaze"></canvas>
         </div>
         <h1>Tunime API</h1>
-        <p>Котик разбирает данные и собирает из них аниме для Tunime. Смотреть здесь нечего — аниме ждёт в приложении.</p>
+        <p>The cat sorts through data and assembles anime for Tunime from it. There is nothing to watch here - the anime is waiting in the app.</p>
         <div class="actions">
             <a class="site" href="https://an0ncer.github.io">
-                Открыть Tunime
+                Open Tunime
                 <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="M5 11 11 5M6 5h5v5" />
                 </svg>
             </a>
-            <span class="pill">api работает</span>
+            <span class="pill">api is working</span>
         </div>
     </main>
 
     <script>
         (() => {
             /**
-             * v2: котик за ноутбуком. Из сервера по плёнке идут сырые кадры,
-             * котик работает за экраном, а из сервера над ним летят карточки
-             * аниме (серия, оценка, качество) и попадают на телефон с Tunime.
+             * v2: a cat at a laptop. Raw frames travel from the server across the film,
+             * the cat works behind the screen, and anime cards fly from the server above it
+             * (episode, score, quality) and land on the phone with Tunime.
              *
-             * Сцена — в координатах 800×430, «дрожание» контуров (line boil)
-             * 12 раз в секунду, движение — плавно, 60 к/с.
+             * The scene is in 800×430 coordinates, outline "wobble" (line boil)
+             * 12 times a second, motion - smooth, 60 fps.
              */
             const W = 800, H = 430;
             const BOIL_FPS = 12;
@@ -121,16 +121,16 @@
                 ledY: '#F5C842'
             };
 
-            /** Цвета «аниме»: кадры на плёнке и обложки карточек */
+            /** "Anime" colors: film frames and card covers */
             const PAL = ['#ff7aa8', '#9d7bff', '#5fbef3', '#2ECC8A', '#F5C842', '#ff9a5c'];
 
             const canvas = document.getElementById('scene');
             const ctx = canvas.getContext('2d');
             const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
-            // ─── Шум ────────────────────────────────────────────────────
+            // ─── Noise
 
-            /** Детерминированный шум 0..1: одинаковый в пределах кадра «дрожания» */
+            /** Deterministic noise 0..1: identical within a single "boil" frame */
             const hash = (n) => {
                 const x = Math.sin(n * 127.1 + 311.7) * 43758.5453;
                 return x - Math.floor(x);
@@ -143,7 +143,7 @@
 
             let boil = 0;
 
-            // ─── Геометрия ──────────────────────────────────────────────
+            // ─── Geometry
 
             const cubic = (p0, p1, p2, p3, t) => {
                 const u = 1 - t;
@@ -190,7 +190,7 @@
                 return out;
             };
 
-            /** Линия, сдвинутая на d по нормали — края плёнки и ряды перфорации */
+            /** A line offset by d along the normal - film edges and sprocket hole rows */
             const offset = (pts, d) => pts.map((p, i) => {
                 const a = pts[Math.max(i - 1, 0)], b = pts[Math.min(i + 1, pts.length - 1)];
                 const dx = b[0] - a[0], dy = b[1] - a[1];
@@ -198,7 +198,7 @@
                 return [p[0] - dy / l * d, p[1] + dx / l * d];
             });
 
-            /** Ломаная с накопленной длиной — для движения с постоянной скоростью */
+            /** A polyline with accumulated length - for constant-speed motion */
             const measure = (pts) => {
                 const len = [0];
                 for (let i = 1; i < pts.length; i++) {
@@ -222,17 +222,17 @@
 
             const easeInOut = (x) => x < .5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2;
 
-            /** Плавная кривая 0..1..0 */
+            /** A smooth 0..1..0 curve */
             const pulse = (t, at, width) => Math.max(0, 1 - Math.abs(t - at) / width);
 
-            // ─── Рисование «от руки» ────────────────────────────────────
+            // ─── Hand-drawn style
 
-            /** Общая прозрачность для всех штрихов — карточки растворяются целиком */
+            /** Overall opacity for all strokes - cards dissolve as a whole */
             let baseAlpha = 1;
 
             /**
-             * Дрожащая линия: точки смещаются шумом текущего кадра boil и
-             * соединяются через середины отрезков — изгибы мягкие, без углов
+             * Wobbling line: points are shifted by the current boil frame noise and
+             * joined through segment midpoints - soft bends, no sharp corners
              */
             function trace(pts, amp, seed) {
                 const p = pts.map(([x, y], i) => [
@@ -249,7 +249,7 @@
                 ctx.lineTo(last[0], last[1]);
             }
 
-            /** Штрих в два прохода с разным шумом — как карандаш, обведённый дважды */
+            /** A stroke in two passes with different noise - like a pencil traced twice */
             function sketch(pts, { color = C.chalk, width = 1.4, alpha = .5, amp = .9, seed = 1, passes = 2 } = {}) {
                 ctx.save();
                 ctx.strokeStyle = color;
@@ -290,9 +290,9 @@
                 ctx.restore();
             }
 
-            // ─── Свечение ───────────────────────────────────────────────
+            // ─── Glow
 
-            /** Мягкий ореол заранее, в отдельном холсте: shadowBlur на каждый кадр дорогой */
+            /** Soft halo pre-rendered on a separate canvas: shadowBlur per frame is expensive */
             const glows = new Map();
 
             function glowSprite(color) {
@@ -322,28 +322,28 @@
                 ctx.restore();
             }
 
-            // ─── Карточки аниме: состояние ──────────────────────────────
+            // ─── Anime cards: state
 
             const CARD_DUR = 4.2;
             const CARDS = [0, 1 / 3, 2 / 3];
-            const TAGS = ['★ 8.9', 'EP 12', '1080p', 'RU озвучка', 'JP → RU', 'EP 24', '★ 9.1', '720p', 'субтитры'];
+            const TAGS = ['★ 8.9', 'EP 12', '1080p', 'RU dub', 'JP → RU', 'EP 24', '★ 9.1', '720p', 'subtitles'];
 
-            /** Выход карточек — щель на правом боку сервера API, второй юнит */
+            /** Card exit - a slot on the right side of the API server, the second unit */
             const CARD_OUT = [172, 207];
             const CARD_PATH = measure(sampleCubic([CARD_OUT[0] + 6, CARD_OUT[1]], [270, 64], [560, 56], [690, 226], 48));
 
-            /** Карточка пролетает над котиком: он провожает её взглядом, глаза вспыхивают */
+            /** A card flies over the cat: it follows it with its gaze, its eyes flash */
             let catSense = 0;
-            /** Где сейчас карточка, на которую смотрит котик */
+            /** Where the card the cat is looking at is right now */
             let watchX = 400;
-            /** Карточка только что вышла из сервера: щель вспыхивает */
+            /** A card has just left the server: the slot flashes */
             let apiFlash = 0;
-            /** Карточка долетела до телефона: экран вспыхивает */
+            /** A card has just reached the phone: the screen flashes */
             let phoneFlash = 0;
-            /** Какая карточка сейчас «играет» на телефоне — последняя долетевшая */
+            /** Which card is "playing" on the phone right now - the last one to arrive */
             let nowPlaying = 0;
 
-            /** Положение карточек считается до рисования: от него зависят вспышки на котике, сервере и телефоне */
+            /** Card positions are computed before drawing: the flashes on the cat, the server and the phone depend on them */
             function cardStates(t) {
                 catSense = 0;
                 apiFlash = 0;
@@ -364,7 +364,7 @@
                     apiFlash = Math.max(apiFlash, pulse(raw, 0, .08), pulse(raw, 1, .03));
                     phoneFlash = Math.max(phoneFlash, pulse(raw, 1, .1), pulse(raw, 0, .04));
 
-                    // у кого цикл только начался, тот прошлым кругом только что долетел
+                    // whoever just started its cycle has just arrived on the previous lap
                     if (raw < fresh) { fresh = raw; nowPlaying = n - CARDS.length; }
 
                     return { raw, n, u };
@@ -372,7 +372,7 @@
                 return cards;
             }
 
-            // ─── Сервера ────────────────────────────────────────────────
+            // ─── Servers
 
             const RACK = { w: 116, h: 248, y: 112 };
             const RACK_X = 56;
@@ -394,14 +394,14 @@
                     fillShape(roundRectPts(ux, uy, uw, uh, 6, 4), C.unit, .4, seed + u * 40);
                     sketch(roundRectPts(ux, uy, uw, uh, 6, 4), { alpha: .22, width: 1.1, seed: seed + u * 40 + 7, passes: 1 });
 
-                    // щель вентиляции
+                    // vent slot
                     const slotW = u === 3 ? 60 : 44;
                     sketch(sampleLine([ux + 10, uy + uh / 2], [ux + 10 + slotW, uy + uh / 2], 6),
                         { alpha: .28, width: 3, seed: seed + u * 13, passes: 1, amp: .5 });
 
                     if (u === 3) continue;
 
-                    // индикаторы
+                    // indicators
                     for (let l = 0; l < 2; l++) {
                         const id = u * 2 + l;
                         const lx = ux + uw - 22 + l * 11;
@@ -418,7 +418,7 @@
                     }
                 }
 
-                // щель, из которой вылетают карточки
+                // the slot cards fly out of
                 const [ox, oy] = CARD_OUT;
                 fillShape(roundRectPts(ox - 3, oy - 16, 9, 32, 3, 2), '#2a3242', .4, 5400);
                 sketch(roundRectPts(ox - 3, oy - 16, 9, 32, 3, 2), { color: apiFlash > .05 ? C.data : C.chalk, alpha: .35 + apiFlash * .5, width: 1, seed: 5410, passes: 1 });
@@ -427,7 +427,7 @@
                 label('API', x + w / 2, y - 16, { spacing: 2 });
             }
 
-            // ─── Телефон с Tunime ───────────────────────────────────────
+            // ─── Phone with Tunime
 
             const PHONE = { x: 642, y: 128, w: 96, h: 196, r: 16 };
             const SCREEN = { x: PHONE.x + 7, y: PHONE.y + 9, w: PHONE.w - 14, h: PHONE.h - 18 };
@@ -439,7 +439,7 @@
                 const sway = Math.sin(t * .8) * .025;
 
                 ctx.save();
-                // подставка и лёгкое покачивание вокруг её опоры
+                // stand and a slight sway around its pivot
                 ctx.translate(x + w / 2, 362);
                 ctx.rotate(sway);
                 ctx.translate(-(x + w / 2), -362);
@@ -448,11 +448,11 @@
                 fillShape(stand, '#1b2130', .4, 9000);
                 sketch(stand, { alpha: .4, width: 1.3, amp: .6, seed: 9000, passes: 1 });
 
-                // корпус
+                // body
                 fillShape(roundRectPts(x, y, w, h, r, 5), '#121722', .5, 9100);
                 sketch(roundRectPts(x, y, w, h, r, 5), { alpha: .55, width: 1.7, seed: 9100 });
 
-                // экран: свечение от плеера
+                // screen: glow from the player
                 glow(x + w / 2, y + h * .42, 90, color, .16 + phoneFlash * .25);
 
                 ctx.save();
@@ -463,7 +463,7 @@
                 ctx.fillStyle = '#0a0d13';
                 ctx.fillRect(S.x, S.y, S.w, S.h);
 
-                // кадр «плеера»: обложка последней долетевшей карточки
+                // "player" frame: cover of the last card to arrive
                 const vy = S.y + 22, vh = 56;
                 const g = ctx.createLinearGradient(0, vy, 0, vy + vh);
                 g.addColorStop(0, color);
@@ -488,7 +488,7 @@
                 ctx.arc(S.x + 18 + hash(nowPlaying) * 40, vy + 16, 5, 0, Math.PI * 2);
                 ctx.fill();
 
-                // вспышка, когда карточка «вошла» в экран
+                // flash when a card "enters" the screen
                 if (phoneFlash > 0) {
                     ctx.fillStyle = '#ffffff';
                     ctx.globalAlpha = phoneFlash * .35;
@@ -497,7 +497,7 @@
                 }
                 ctx.restore();
 
-                // ▶ поверх кадра
+                // ▶ over the frame
                 ctx.fillStyle = '#ffffff';
                 ctx.globalAlpha = .9;
                 ctx.beginPath();
@@ -508,7 +508,7 @@
                 ctx.fill();
                 ctx.globalAlpha = 1;
 
-                // полоса просмотра
+                // viewing progress bar
                 const progress = (t / CARD_DUR * CARDS.length) % 1;
                 const by = vy + vh + 10;
                 ctx.fillStyle = '#ffffff22';
@@ -517,22 +517,22 @@
                 ctx.fillRect(S.x + 8, by, (S.w - 16) * progress, 3);
                 glow(S.x + 8 + (S.w - 16) * progress, by + 1.5, 7, color, .8);
 
-                // название и описание серии
+                // episode title and description
                 label(TAGS[mod(nowPlaying, TAGS.length)], S.x + S.w / 2, by + 18, { size: 10, color, alpha: .9 });
                 sketch(sampleLine([S.x + 10, by + 34], [S.x + S.w - 14, by + 34], 4), { alpha: .35, width: 2.2, amp: .3, seed: 9200, passes: 1 });
                 sketch(sampleLine([S.x + 10, by + 43], [S.x + S.w - 30, by + 43], 4), { alpha: .22, width: 2.2, amp: .3, seed: 9210, passes: 1 });
 
-                // список серий
+                // episode list
                 for (let i = 0; i < 2; i++) {
                     const ry = by + 50 + i * 18;
                     fillShape(roundRectPts(S.x + 8, ry, 22, 14, 3, 2), cardColor(nowPlaying - 1 - i) + '99', .3, 9300 + i);
                     sketch(sampleLine([S.x + 36, ry + 7], [S.x + S.w - 12 - i * 10, ry + 7], 3), { alpha: .25, width: 2, amp: .3, seed: 9310 + i, passes: 1 });
                 }
 
-                // вырез камеры
+                // camera cutout
                 fillShape(roundRectPts(x + w / 2 - 14, y + 12, 28, 7, 3.5, 3), '#05070a', .3, 9400);
 
-                // контур экрана
+                // screen outline
                 sketch(roundRectPts(S.x, S.y, S.w, S.h, 10, 4), { alpha: .25, width: 1, amp: .5, seed: 9500, passes: 1 });
 
                 ctx.restore();
@@ -540,7 +540,7 @@
                 label('TUNIME', x + w / 2, y - 16, { spacing: 2 });
             }
 
-            // ─── Запросы по воздуху: телефон → антенна API ──────────────
+            // ─── Requests over the air: phone → API antenna
 
             const ANTENNA = { x: RACK_X + RACK.w - 22, base: RACK.y, tip: RACK.y - 34 };
             const PHONE_TX = [PHONE.x - 4, PHONE.y + 34];
@@ -556,7 +556,7 @@
                 fillShape(sampleEllipse(x, tip, 4, 4, 10), '#2a3242', .3, 2410);
                 sketch(sampleEllipse(x, tip, 4, 4, 10), { alpha: .45, width: 1.1, amp: .3, seed: 2420, passes: 1 });
 
-                // круги приёма расходятся от антенны и от телефона
+                // reception rings spread out from the antenna and from the phone
                 for (const [cx, cy, seed, a0, a1] of [[x, tip, 2430, 1.2, 1.8], [PHONE_TX[0] + 6, PHONE_TX[1], 2460, .72, 1.28]]) {
                     for (let k = 0; k < 2; k++) {
                         const p = (t * .7 + k * .5) % 1;
@@ -569,7 +569,7 @@
             function drawRequests(t) {
                 const path = airPath(t);
 
-                // пунктир маршрута — едва заметный
+                // route dotted line - barely noticeable
                 ctx.save();
                 ctx.strokeStyle = C.req;
                 ctx.globalAlpha = .18;
@@ -583,7 +583,7 @@
                 ctx.stroke();
                 ctx.restore();
 
-                // запросы «дай серию» — от телефона к API
+                // "give me an episode" requests - from the phone to the API
                 for (const off of [0, .5]) {
                     const raw = (t / 4.4 + off) % 1;
                     const u = raw * .15 + easeInOut(raw) * .85;
@@ -608,7 +608,7 @@
                 }
             }
 
-            // ─── Плёнка: сырые кадры API → ноутбук ──────────────────────
+            // ─── Film: raw API frames → laptop
 
             const FILM_Y = 316;
             const FILM_PTS = sampleCubic([PORT_L + 4, FILM_Y], [236, FILM_Y], [280, 346], [358, 336], 40);
@@ -631,7 +631,7 @@
                 ctx.lineCap = 'butt';
                 ctx.lineJoin = 'round';
 
-                // лента: тень и основа
+                // tape: shadow and base
                 ctx.globalAlpha = .35;
                 ctx.strokeStyle = '#000';
                 ctx.lineWidth = 26;
@@ -644,7 +644,7 @@
                 polyline(FILM_PTS);
                 ctx.stroke();
 
-                // перфорация бежит вместе с кадрами
+                // sprocket holes run along with the frames
                 ctx.strokeStyle = '#06080c';
                 ctx.lineWidth = 3;
                 ctx.setLineDash([3.5, 6.5]);
@@ -655,7 +655,7 @@
                 }
                 ctx.restore();
 
-                // кадры: каждый держит свой цвет, пока едет
+                // frames: each keeps its own color while riding
                 const lead = Math.floor(shift / FRAME_GAP);
                 const frac = shift / FRAME_GAP - lead;
 
@@ -671,7 +671,7 @@
 
                     fillShape(roundRectPts(-9, -6, 18, 12, 2, 2), color + 'b0', .3, 5000 + mod(id, 50) * 7);
 
-                    // в кадре: горы и луна
+                    // inside the frame: mountains and a moon
                     ctx.globalAlpha = .6;
                     ctx.fillStyle = '#0b0e14';
                     ctx.beginPath();
@@ -686,15 +686,15 @@
                     ctx.restore();
                 }
 
-                // края ленты от руки
+                // hand-drawn tape edges
                 FILM_EDGES.forEach((edge, i) => sketch(edge, { alpha: .22, width: 1.1, amp: .8, seed: 5100 + i * 100, passes: 1 }));
 
-                // выход плёнки из сервера
+                // film exit from the server
                 fillShape(roundRectPts(PORT_L - 2, FILM_Y - 15, 9, 30, 3, 2), '#2a3242', .4, 5310);
                 sketch(roundRectPts(PORT_L - 2, FILM_Y - 15, 9, 30, 3, 2), { alpha: .35, width: 1, seed: 5320, passes: 1 });
             }
 
-            // ─── Карточки аниме: рисование ──────────────────────────────
+            // ─── Anime cards: drawing
 
             const cardColor = (n) => PAL[mod(n * 5, PAL.length)];
 
@@ -708,7 +708,7 @@
                 ctx.save();
                 ctx.globalAlpha = baseAlpha;
 
-                // обложка: градиент, горы, луна
+                // cover: gradient, mountains, moon
                 const g = ctx.createLinearGradient(0, -18, 0, 7);
                 g.addColorStop(0, color);
                 g.addColorStop(1, color + '55');
@@ -735,7 +735,7 @@
                 ctx.fill();
                 ctx.restore();
 
-                // строки названия
+                // title lines
                 sketch(sampleLine([-11, 12], [7, 12], 4), { alpha: .5, width: 2.2, amp: .3, seed: seed + 3, passes: 1 });
                 sketch(sampleLine([-11, 17], [2, 17], 3), { alpha: .3, width: 2, amp: .3, seed: seed + 5, passes: 1 });
 
@@ -768,7 +768,7 @@
 
                     baseAlpha = Math.min(raw / .06, 1) * Math.min(shrink * 2.5, 1);
 
-                    // след из искр
+                    // spark trail
                     for (let k = 1; k <= 4; k++) {
                         const [tx, ty] = pointAt(CARD_PATH, u - k * .022);
                         glow(tx, ty, 9 - k, color, .3 * (1 - k / 5));
@@ -782,7 +782,7 @@
                     drawCardShape(n);
                     ctx.restore();
 
-                    // ярлык: что котик узнал об этой серии
+                    // tag: what the cat learned about this episode
                     const tagA = Math.min(pulse(raw, .5, .3) * 2, 1);
                     if (tagA > 0) drawTag(TAGS[mod(n, TAGS.length)], x, y - 34 * s - 8, tagA, color, n);
 
@@ -790,7 +790,7 @@
                 }
             }
 
-            // ─── Символы над экраном ────────────────────────────────────
+            // ─── Symbols above the screen
 
             const GLYPHS = ['01', '{ }', '</>', '★', '▶', 'EP', 'RU', 'JP', '10', '4K', 'ass', '♪'].map((g, i) => ({
                 g,
@@ -811,7 +811,7 @@
                 }
             }
 
-            // ─── Котик ──────────────────────────────────────────────────
+            // ─── The cat
 
             const BODY = (() => {
                 const pts = sampleCubic([350, 362], [336, 318], [344, 264], [372, 238], 14);
@@ -821,10 +821,10 @@
                 return pts;
             })();
 
-            /** Ритм печати 0..1: очереди нажатий с паузами «подумать» */
+            /** Typing rhythm 0..1: bursts of keypresses with "think" pauses */
             const typingAt = (t) => Math.min(Math.max((Math.sin(t * .9) + .35) * 2.2, 0), 1);
 
-            /** Мягкая «конечность» котика: чёрная с меловым ободком */
+            /** The cat soft "limb": black with a chalk rim */
             function limb(pts, width, seed) {
                 ctx.save();
                 ctx.lineCap = 'round';
@@ -843,13 +843,13 @@
             function drawCat(t, typing) {
                 const breath = Math.sin(t * 1.65) * .9;
 
-                // ── хвост: за телом, качается и чуть закручивает кончик
+                // ── tail: behind the body, swaying and curling its tip slightly
                 const sw = Math.sin(t * 1.4) * 14 + Math.sin(t * .53) * 6;
                 const tail = sampleCubic([446, 344], [500, 352], [548 + sw * .3, 318], [540 + sw, 262 + Math.abs(sw) * .2], 22);
                 sampleCubic(tail[tail.length - 1], [536 + sw, 244], [520 + sw * 1.2, 240], [516 + sw * 1.1, 254], 8, tail);
                 limb(tail, 13, 3100);
 
-                // ── тело: дыхание — лёгкое растяжение вверх
+                // ── body: breathing - a slight upward stretch
                 ctx.save();
                 ctx.translate(400, 362);
                 ctx.scale(1 + breath * .006, 1 - breath * .008);
@@ -858,10 +858,10 @@
                 fillShape(BODY, C.cat, .7, 3200);
                 ctx.restore();
 
-                // ── голова: склонена к экрану, кивает в такт печати
+                // ── head: tilted toward the screen, nodding in time with the typing
                 const nod = Math.max(0, Math.sin(t * 11)) * typing * 1.1;
                 const hy = 4 + breath * .6 + nod;
-                const ear = pulse((t % 7.3), 6.6, .25);       // подёргивание уха
+                const ear = pulse((t % 7.3), 6.6, .25);       // ear twitch
 
                 ctx.save();
                 ctx.translate(0, hy);
@@ -875,7 +875,7 @@
                     sketch(pts, { alpha: .32, width: 2.2, amp: .7, seed: 3400 + i * 50, passes: 1 });
                     fillShape([...pts, ear3[0]], C.cat, .6, 3400 + i * 50);
 
-                    // внутренность уха
+                    // inner ear
                     const inner = [
                         [ear3[0][0] + (ear3[2][0] - ear3[0][0]) * .25, ear3[0][1] - 6],
                         [ear3[1][0] + (i ? -2 : 2), ear3[1][1] + 12],
@@ -889,15 +889,15 @@
                     { alpha: .32, width: 2.4, amp: .8, seed: 3500, passes: 1 });
                 fillShape(head, C.cat, .6, 3500);
 
-                // глаза: смотрят вниз, в экран, и «читают» строки слева направо;
-                // когда над головой пролетает карточка — поднимают взгляд и провожают её
+                // eyes: looking down at the screen, "reading" lines left to right;
+                // when a card flies overhead - they look up and follow it
                 const read = (t * .75) % 1;
                 const reading = read < .85 ? -2.4 + (read / .85) * 4.8 : 2.4 - ((read - .85) / .15) * 4.8;
                 const follow = Math.min(Math.max((watchX - 400) / 30, -3), 3);
                 const look = reading + (follow - reading) * catSense;
                 const lookY = 2.2 - catSense * 5;
                 const blink = 1 - pulse(t % 5.2, 5.0, .12) * .92;
-                const squint = .84 + catSense * .16;          // прищур, пока работает
+                const squint = .84 + catSense * .16;          // squint while working
 
                 for (const ex of [385, 415]) {
                     glow(ex + look * .4, 214, 20, C.eye, .22 + catSense * .4);
@@ -918,7 +918,7 @@
                     ctx.ellipse(look, lookY, 2.6 + catSense * 1.4, 7, 0, 0, Math.PI * 2);
                     ctx.fill();
 
-                    // в зрачке отражается экран
+                    // the screen is reflected in the pupil
                     ctx.fillStyle = C.data;
                     ctx.globalAlpha = .8;
                     ctx.fillRect(look - 1.7, lookY + 1.2, 3.4, 1.3);
@@ -931,14 +931,14 @@
                     ctx.restore();
                 }
 
-                // нос
+                // nose
                 ctx.fillStyle = '#4a3238';
                 ctx.beginPath();
                 ctx.moveTo(396.5, 227); ctx.lineTo(403.5, 227); ctx.lineTo(400, 231.5);
                 ctx.closePath();
                 ctx.fill();
 
-                // усы
+                // whiskers
                 const wh = Math.sin(t * 2.1) * .8;
                 const whiskers = [
                     [[386, 230], [358, 225 + wh]], [[386, 233], [360, 237 + wh]],
@@ -949,7 +949,7 @@
                 ctx.restore();
             }
 
-            // ─── Ноутбук и лапки ────────────────────────────────────────
+            // ─── Laptop and paws
 
             const LID = (() => {
                 const c = [[344, 282], [456, 282], [462, 352], [338, 352]];
@@ -961,15 +961,15 @@
             })();
 
             function drawLaptop(t, typing) {
-                // свет экрана на морде и груди котика
+                // screen light on the cat muzzle and chest
                 const flicker = .85 + hash(boil * 3.3) * .15;
                 glow(400, 262, 92, C.data, .13 * flicker + catSense * .1);
 
-                // крышка — к нам задней стороной
+                // lid - back side facing us
                 fillShape(LID, '#121722', .5, 8000);
                 sketch(LID, { alpha: .5, width: 1.5, amp: .7, seed: 8000 });
 
-                // кромка экрана светится сверху
+                // screen edge glows from above
                 ctx.save();
                 ctx.strokeStyle = C.data;
                 ctx.globalAlpha = .5 + catSense * .4;
@@ -980,7 +980,7 @@
                 ctx.stroke();
                 ctx.restore();
 
-                // логотип: ▶ в круге, вспыхивает на каждой готовой карточке
+                // logo: ▶ in a circle, flashes on every finished card
                 const lg = .55 + catSense * .45;
                 glow(400, 316, 30 + catSense * 12, C.data, .35 * lg);
                 sketch(sampleEllipse(400, 316, 13, 13, 20), { color: C.data, alpha: .55 * lg + .2, width: 1.4, amp: .5, seed: 8100, passes: 1 });
@@ -993,19 +993,19 @@
                 ctx.fill();
                 ctx.restore();
 
-                // основание
+                // base
                 const base = roundRectPts(316, 350, 168, 11, 4, 2);
                 fillShape(base, '#1b2130', .4, 8200);
                 sketch(base, { alpha: .45, width: 1.3, amp: .6, seed: 8200 });
 
-                // искорки клавиш из-под крышки, пока котик печатает
+                // key sparks from under the lid while the cat types
                 for (const i of [0, 1, 2]) {
                     const tap = Math.max(0, Math.sin(t * 11 + i * 2.1)) * typing;
                     if (tap > .85) glow(372 + i * 28, 351, 10, C.data, .35 * tap);
                 }
             }
 
-            // ─── Пыль в свете ───────────────────────────────────────────
+            // ─── Dust in the light
 
             const DUST = Array.from({ length: 34 }, (_, i) => ({
                 x: hash(i * 3.1) * W,
@@ -1046,7 +1046,7 @@
                 sketch(sampleLine([70, 366], [730, 366], 40), { alpha: .1, width: 1.2, amp: .8, seed: 4000, passes: 1 });
             }
 
-            // ─── Кадр ───────────────────────────────────────────────────
+            // ─── Frame
 
             let scale = 1, dpr = 1;
 
@@ -1072,8 +1072,8 @@
                 drawDust(t);
                 drawGround();
 
-                // Слои: сервер и телефон → запросы по воздуху и плёнка → котик →
-                // ноутбук → символы → карточки (летят от API к телефону поверх всего)
+                // Layers: server and phone → over-the-air requests and film → cat →
+                // laptop → symbols → cards (fly from the API to the phone above everything)
                 drawRack(t);
                 drawPhone(t);
                 drawAntenna(t);
@@ -1085,7 +1085,7 @@
                 drawCards(cards, t);
             }
 
-            // ─── Цикл ───────────────────────────────────────────────────
+            // ─── Loop
 
             let running = false;
 

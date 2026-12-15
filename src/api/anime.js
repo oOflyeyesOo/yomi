@@ -29,7 +29,7 @@ function projectShort(data) {
 }
 
 /**
- * Эндпоинты /v4/anime/*
+ * Endpoints /v4/anime/*
  * @param {import('express').Router} v4
  */
 module.exports = function register(v4) {

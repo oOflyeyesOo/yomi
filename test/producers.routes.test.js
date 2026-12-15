@@ -4,7 +4,7 @@ const os = require('node:os');
 const path = require('node:path');
 const assert = require('node:assert');
 
-// MAL подменяется локальным сервером с фикстурами; счётчик запросов проверяет кэш
+// MAL MAL is replaced by a local server with fixtures; a request counter checks the cache
 const fixtures = {
   '/anime/producer/1': 'producer_1.html',
   '/anime/producer/45': 'producer_45.html',
@@ -52,9 +52,9 @@ const NOW = new Date(Date.UTC(2026, 10, 14));
 
   r = await get('/producers/1/full');
   assert.strictEqual(r.cache, 'HIT');
-  assert.strictEqual(malHits['/anime/producer/1'], 1, 'вторая выдача — из кэша');
+  assert.strictEqual(malHits['/anime/producer/1'], 1, 'second fetch - from cache');
 
-  // sfw не требует нового похода на MAL
+  // sfw sfw needs no new MAL trip
   r = await get('/producers/45/full');
   assert.strictEqual(r.body.data.adult.is_adult_studio, true);
   const allTitles = r.body.data.stats.titles_all;
@@ -76,7 +76,7 @@ const NOW = new Date(Date.UTC(2026, 10, 14));
   assert.strictEqual(r.body.meta.role, 'studio');
   assert.ok(r.body.data.every((t) => t.role === 'studio'));
   const members = r.body.data.map((t) => t.members);
-  assert.deepStrictEqual(members, members.slice().sort((a, b) => b - a), 'по участникам, убывание');
+  assert.deepStrictEqual(members, members.slice().sort((a, b) => b - a), 'by members, descending');
   assert.strictEqual(r.body.pagination.items.total, r.body.data.length);
 
   r = await get('/producers/1/anime?role=all');
@@ -91,13 +91,13 @@ const NOW = new Date(Date.UTC(2026, 10, 14));
   r = await get('/producers/1/anime?order_by=score');
   const scores = r.body.data.map((t) => t.score);
   const firstNull = scores.indexOf(null);
-  assert.ok(firstNull === -1 || scores.slice(firstNull).every((s) => s === null), 'без оценки — в конце');
+  assert.ok(firstNull === -1 || scores.slice(firstNull).every((s) => s === null), 'no score - at the end');
   const rated = scores.filter((s) => s !== null);
   assert.deepStrictEqual(rated, rated.slice().sort((a, b) => b - a));
 
   r = await get('/producers/1/anime?order_by=title');
   const titles = r.body.data.map((t) => t.title.toLowerCase());
-  assert.deepStrictEqual(titles, titles.slice().sort(), 'по названию — по возрастанию');
+  assert.deepStrictEqual(titles, titles.slice().sort(), 'by title - ascending');
 
   r = await get('/producers/1/anime?limit=2&page=2');
   assert.strictEqual(r.body.pagination.current_page, 2);
@@ -109,17 +109,17 @@ const NOW = new Date(Date.UTC(2026, 10, 14));
   r = await get('/producers/1/anime?role=nope');
   assert.strictEqual(r.status, 400);
 
-  // у студии без роли studio список по умолчанию — все тайтлы
+  // for a studio without the studio role the default list is all titles
   r = await get('/producers/45/anime');
   assert.strictEqual(r.body.meta.role, 'all');
   assert.ok(r.body.data.length > 0);
   assert.ok(r.body.data.some((t) => t.adult));
   r = await get('/producers/45/anime?role=studio');
-  assert.strictEqual(r.body.data.length, 0, 'явно запрошенная роль не подменяется');
+  assert.strictEqual(r.body.data.length, 0, 'an explicitly requested role is not substituted');
   r = await get('/producers/45/anime?sfw=true');
   assert.ok(r.body.data.length > 0 && r.body.data.every((t) => !t.adult));
 
-  // ---- listTitles: анонсы ----
+  // ---- listTitles: listTitles: upcoming ----
   const { listTitles } = require('../src/lib/producerTitles');
   const t = (o) => ({
     mal_id: 1, title: 'A', role: 'studio', score: null, members: 1, start_date: null,

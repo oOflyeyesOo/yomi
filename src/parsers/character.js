@@ -9,9 +9,9 @@ const {
 } = require('../mal/utils');
 
 /**
- * Парсит страницу персонажа MAL (https://myanimelist.net/character/:id)
- * в формат ответа Jikan v4 /characters/:id/full.
- * Селекторы портированы с jikan-me/jikan (CharacterParser.php).
+ * Parses a MAL character page (https://myanimelist.net/character/:id)
+ * into the Jikan v4 /characters/:id/full response format.
+ * Selectors ported from jikan-me/jikan (CharacterParser.php).
  *
  * @param {string} html
  * @returns {object} data
@@ -24,7 +24,7 @@ function parseCharacterFull(html) {
   const image = $('meta[property="og:image"]').attr('content') || null;
   const malId = idFromUrl(url);
 
-  // Две колонки макета: первая tr внешней таблицы внутри #content
+  // Two layout columns: the first tr of the outer table inside #content
   const layoutTds = $('#content table').first().find('tr').first().children('td');
   const leftTd = layoutTds.eq(0);
   const rightTd = layoutTds.eq(1);
@@ -44,7 +44,7 @@ function parseCharacterFull(html) {
   };
 }
 
-/** Кандзи: <h2 class="normal_header">Emilia <span><small>(エミリア)</small></span></h2> */
+/** Kanji: <h2 class="normal_header">Emilia <span><small>(エミリア)</small></span></h2> */
 function parseKanji($, rightTd) {
   let el = $('h2.normal_header span small').first();
   if (!el.length) el = rightTd.find('h2 small').first();
@@ -52,13 +52,13 @@ function parseKanji($, rightTd) {
     const kanji = el.text().replace(/[()]/g, '').trim();
     if (kanji) return kanji;
   }
-  // Фолбэк: скобки в тексте заголовка
+  // Fallback: parentheses in the heading text
   const h2 = rightTd.find('h2').first().text();
   const m = h2.match(/\(([^)]+)\)/);
   return m ? m[1].trim() : null;
 }
 
-/** Никнеймы: в <h1> в кавычках — Emilia "Satella, Lia, ..." */
+/** Nicknames: quoted in <h1> - Emilia "Satella, Lia, ..." */
 function parseNicknames($) {
   const h1 = $('h1').first().text();
   const m = h1.match(/"(.+)"/);
@@ -69,7 +69,7 @@ function parseNicknames($) {
     .filter(Boolean);
 }
 
-/** "Member Favorites: 24,445" — текстовые узлы левой колонки. */
+/** "Member Favorites: 24,445" — "Member Favorites: 24,445" - text nodes of the left column. */
 function parseFavorites(leftTd) {
   const clone = leftTd.clone();
   clone.children().remove();
@@ -78,27 +78,27 @@ function parseFavorites(leftTd) {
   return digits ? Number.parseInt(digits, 10) : 0;
 }
 
-/** Биография: текстовые узлы правой колонки, <br> -> \n. */
+/** Biography: text nodes of the right column, <br> -> \n. */
 function parseAbout(rightTd) {
-  const BR = '@@__BR__@@'; // маркер <br>, чтобы отличать реальные переносы от переносов в исходнике HTML
+  const BR = '@@__BR__@@'; // marker for <br>, so real line breaks can be told apart from ones in the HTML source
   const clone = rightTd.clone();
   clone.find('br').replaceWith(BR);
-  clone.children().remove(); // убирает h1/h2/div/table, остаётся голый текст
+  clone.children().remove(); // removes h1/h2/div/table, leaving bare text
 
   const about = clone
     .text()
     .replace(/ /g, ' ')
     .split(BR)
-    .map((seg) => seg.replace(/\s+/g, ' ').trim()) // HTML-пробелы -> один пробел
+    .map((seg) => seg.replace(/\s+/g, ' ').trim()) // HTML-HTML whitespace -> a single space
     .join('\n')
-    .replace(/\n{3,}/g, '\n\n') // максимум одна пустая строка подряд
+    .replace(/\n{3,}/g, '\n\n') // at most one empty line in a row
     .trim();
 
   if (!about || /No biography written/i.test(about)) return null;
   return about;
 }
 
-/** Animeography / Mangaography — таблица после соответствующего заголовка. */
+/** Animeography / Mangaography — Animeography / Mangaography - table after the matching heading. */
 function parseOgraphy($, leftTd, header, key) {
   const div = leftTd
     .find('div')
@@ -135,7 +135,7 @@ function parseOgraphy($, leftTd, header, key) {
   return entries;
 }
 
-/** Сэйю: таблицы после заголовка "Voice Actors" в правой колонке. */
+/** Voice actors: tables after the "Voice Actors" heading in the right column. */
 function parseVoices($, rightTd) {
   const div = rightTd
     .find('div')

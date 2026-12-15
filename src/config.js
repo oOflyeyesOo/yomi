@@ -3,7 +3,7 @@ const path = require('path');
 module.exports = {
   PORT: Number.parseInt(process.env.PORT, 10) || 3000,
 
-  // Кэш живёт 7 дней; после истечения — обновление при следующем запросе
+  // Cache lives for 7 days; after expiry it is refreshed on the next request
   CACHE_TTL_MS: Number.parseInt(process.env.CACHE_TTL_MS, 10) || 7 * 24 * 60 * 60 * 1000,
 
   DB_PATH: process.env.DB_PATH || path.join(__dirname, '..', 'data', 'cache.db'),
@@ -16,9 +16,9 @@ module.exports = {
 
   REQUEST_TIMEOUT_MS: Number.parseInt(process.env.REQUEST_TIMEOUT_MS, 10) || 15000,
 
-  // Сайты, которым разрешено обращаться к API (через запятую в env ALLOWED_ORIGINS).
-  // Запросы без заголовка Origin (curl, адресная строка) разрешены,
-  // если не включён STRICT_ORIGIN=true.
+  // Sites allowed to call the API (comma-separated in the ALLOWED_ORIGINS env var).
+  // Requests without an Origin header (curl, address bar) are allowed,
+  // unless STRICT_ORIGIN=true is set.
   ALLOWED_ORIGINS: (process.env.ALLOWED_ORIGINS || 'https://an0ncer.github.io')
     .split(',')
     .map((s) => s.trim().replace(/\/+$/, ''))
@@ -26,24 +26,24 @@ module.exports = {
 
   STRICT_ORIGIN: process.env.STRICT_ORIGIN === 'true',
 
-  // Доля тайтлов с жанром Hentai, с которой студия считается «в основном» / «целиком» 18+
+  // Share of titles with the Hentai genre at which a studio counts as mostly / entirely 18+
   ADULT_SHARE_MOSTLY: Number.parseFloat(process.env.ADULT_SHARE_MOSTLY) || 0.5,
   ADULT_SHARE_EXCLUSIVE: Number.parseFloat(process.env.ADULT_SHARE_EXCLUSIVE) || 0.9,
 
-  // Индекс студий: фоновый обход страниц студий по одной
+  // Studio index: background crawl of studio pages, one by one
   INDEXER_ENABLED: process.env.INDEXER_ENABLED !== 'false',
-  INDEX_MIN_TITLES: Number.parseInt(process.env.INDEX_MIN_TITLES, 10) || 10, // студии меньше порога в каталог не входят
-  INDEX_DELAY_MS: process.env.INDEX_DELAY_MS === '0' ? 0 : Number.parseInt(process.env.INDEX_DELAY_MS, 10) || 2000, // пауза между запросами к MAL
-  INDEX_CYCLE_MS: Number.parseInt(process.env.INDEX_CYCLE_MS, 10) || 6 * 60 * 60 * 1000, // как часто собирается очередь
-  INDEX_LIST_CHECK_MS: Number.parseInt(process.env.INDEX_LIST_CHECK_MS, 10) || 24 * 60 * 60 * 1000, // сверка счётчиков по общему списку
-  INDEX_HOT_COUNT: Number.parseInt(process.env.INDEX_HOT_COUNT, 10) || 50, // сколько самых востребованных студий обновлять чаще
+  INDEX_MIN_TITLES: Number.parseInt(process.env.INDEX_MIN_TITLES, 10) || 10, // studios below the threshold do not enter the catalog
+  INDEX_DELAY_MS: process.env.INDEX_DELAY_MS === '0' ? 0 : Number.parseInt(process.env.INDEX_DELAY_MS, 10) || 2000, // pause between requests to MAL
+  INDEX_CYCLE_MS: Number.parseInt(process.env.INDEX_CYCLE_MS, 10) || 6 * 60 * 60 * 1000, // how often the queue is built
+  INDEX_LIST_CHECK_MS: Number.parseInt(process.env.INDEX_LIST_CHECK_MS, 10) || 24 * 60 * 60 * 1000, // reconciling counts against the overall MAL studio list
+  INDEX_HOT_COUNT: Number.parseInt(process.env.INDEX_HOT_COUNT, 10) || 50, // how many of the most in-demand studios to refresh more often
   INDEX_HOT_TTL_MS: Number.parseInt(process.env.INDEX_HOT_TTL_MS, 10) || 24 * 60 * 60 * 1000,
   INDEX_SEASON_TTL_MS: Number.parseInt(process.env.INDEX_SEASON_TTL_MS, 10) || 2 * 24 * 60 * 60 * 1000,
   INDEX_COLD_TTL_MS: Number.parseInt(process.env.INDEX_COLD_TTL_MS, 10) || 7 * 24 * 60 * 60 * 1000,
-  INDEX_MAX_FAILS: Number.parseInt(process.env.INDEX_MAX_FAILS, 10) || 3, // подряд ошибок до остановки обхода
-  INDEX_LOG_EVERY: Number.parseInt(process.env.INDEX_LOG_EVERY, 10) || 10, // как часто писать прогресс обхода (в студиях)
+  INDEX_MAX_FAILS: Number.parseInt(process.env.INDEX_MAX_FAILS, 10) || 3, // consecutive errors in a row before the crawl stops
+  INDEX_LOG_EVERY: Number.parseInt(process.env.INDEX_LOG_EVERY, 10) || 10, // how often to log crawl progress (in studios)
 
-  // Востребованность студии: запросы затухают с таким периодом полураспада
+  // Studio demand: requests decay with this half-life period
   HITS_HALF_LIFE_DAYS: Number.parseFloat(process.env.HITS_HALF_LIFE_DAYS) || 7,
 
   // ---- Yomi additions -----------------------------------------------------

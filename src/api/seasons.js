@@ -9,11 +9,11 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const TYPE_FILTERS = { tv: 'TV', movie: 'Movie', ova: 'OVA', ona: 'ONA', special: 'Special', music: 'Music', tv_special: 'TV Special' };
 
 /**
- * Эндпоинты /v4/seasons*
+ * Endpoints /v4/seasons*
  * @param {import('express').Router} v4
  */
 module.exports = function register(v4) {
-  // Список всех сезонов (архив)
+  // List of all seasons (archive)
   v4.get('/seasons', async (req, res, next) => {
     try {
       const { data, cache } = await cached('seasons/archive', async () => {
@@ -27,7 +27,7 @@ module.exports = function register(v4) {
     }
   });
 
-  // Текущий сезон — TTL 6 часов
+  // Current season - TTL 6 hours
   v4.get('/seasons/now', async (req, res, next) => {
     try {
       const { data, cache } = await getSeasonNow();
@@ -38,7 +38,7 @@ module.exports = function register(v4) {
     }
   });
 
-  // Конкретный сезон
+  // A specific season
   v4.get('/seasons/:year/:season', async (req, res, next) => {
     try {
       const year = Number.parseInt(req.params.year, 10);
@@ -60,11 +60,11 @@ module.exports = function register(v4) {
   });
 };
 
-/** Фильтры и пагинация как у Jikan: filter, sfw, continuing, unapproved, page, limit */
+/** Filters and pagination as in Jikan: filter, sfw, continuing, unapproved, page, limit */
 function buildResponse(parsed, query) {
   let list = parsed.entries;
 
-  // По умолчанию продолжающиеся тайтлы не входят (как в Jikan v4)
+  // By default continuing titles are excluded (as in Jikan v4)
   if (!isTruthy(query.continuing)) {
     list = list.filter((e) => !e.continuing);
   }
@@ -83,7 +83,7 @@ function buildResponse(parsed, query) {
   const pageItems = list.slice(start, start + limit);
   const lastPage = Math.max(Math.ceil(total / limit), 1);
 
-  // Служебные поля наружу не отдаём
+  // Internal fields are not exposed
   const data = pageItems.map(({ continuing, r18, kids, ...rest }) => rest);
 
   return {

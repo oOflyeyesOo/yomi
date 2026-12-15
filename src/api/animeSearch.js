@@ -12,8 +12,8 @@ const RATING_MAP = { g: 1, pg: 2, pg13: 3, r17: 4, r: 5, rx: 6 };
 const ORDER_MAP = { title: 1, start_date: 2, score: 3, episodes: 4, end_date: 5, type: 6, members: 7, rated: 8, rating: 8 };
 
 /**
- * GET /v4/anime — поиск (маппинг параметров Jikan v4 -> anime.php MAL).
- * Поддержано: q, page, limit, letter, type, status, rating, score/min_score,
+ * GET /v4/anime — search (Jikan v4 parameters mapped to MAL anime.php).
+ * Supported: q, page, limit, letter, type, status, rating, score/min_score,
  * genres, genres_exclude, producers, start_date, end_date, order_by, sort, sfw.
  * @param {import('express').Router} v4
  */
@@ -31,13 +31,13 @@ module.exports = function register(v4) {
       const { data: parsed, cache } = await cached(
         `search/anime?${malQuery}`,
         async () => parseAnimeSearch(await fetchPage(`/anime.php?${malQuery}`)),
-        DAY_MS // поисковая выдача меняется чаще — TTL 1 день
+        DAY_MS // search results change more often - TTL 1 day
       );
 
       let list = parsed.results;
       if (isTruthy(req.query.sfw)) list = list.filter((e) => e.rating !== 'Rx');
 
-      // MAL отдаёт 50 на страницу; limit режет сверху
+      // MAL MAL serves 50 per page; limit caps it from above
       const limit = intParam(req, 'limit', { fallback: 25, min: 1, max: 50 });
       const pageItems = list.slice(0, limit);
 
@@ -91,7 +91,7 @@ function buildMalQuery(query, page) {
 
   let qs = params.toString();
 
-  // Жанры: genre[]=1&genre[]=2 (+gx=1 для исключения)
+  // Genres: genre[]=1&genre[]=2 (+gx=1 to exclude)
   const genres = String(query.genres || query.genres_exclude || '')
     .split(',')
     .map((g) => Number.parseInt(g, 10))
@@ -101,7 +101,7 @@ function buildMalQuery(query, page) {
     for (const g of genres) qs += `&genre[]=${g}`;
   }
 
-  // Колонки результатов (как у Jikan)
+  // Result columns (as in Jikan)
   qs += '&c[]=a&c[]=b&c[]=c&c[]=f&c[]=d&c[]=e&c[]=g';
   return qs;
 }

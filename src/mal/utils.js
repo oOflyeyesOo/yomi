@@ -1,7 +1,7 @@
-/** Общие хелперы для парсинга MAL (портированы с Jikan). */
+/** Shared helpers for parsing MAL (ported from Jikan). */
 
 /**
- * Превращает URL миниатюры в URL полного изображения:
+ * Turns a thumbnail URL into a full-image URL:
  * https://cdn.myanimelist.net/r/23x32/images/anime/11/79410.webp?s=x
  *   -> https://cdn.myanimelist.net/images/anime/11/79410.webp
  */
@@ -10,14 +10,14 @@ function parseImageQuality(url) {
   return url.replace(/\/r\/\d+x\d+\//, '/').split('?')[0];
 }
 
-/** Достаёт mal_id из URL вида https://myanimelist.net/anime/31240/Title */
+/** Extracts mal_id from a URL like https://myanimelist.net/anime/31240/Title */
 function idFromUrl(url) {
   if (!url) return null;
   const m = url.match(/\/(?:anime|manga|character|people)(?:\.php)?\/(\d+)/);
   return m ? Number.parseInt(m[1], 10) : null;
 }
 
-/** Берёт src картинки, игнорируя base64-заглушки lazy-load. */
+/** Takes the image src, ignoring base64 lazy-load placeholders. */
 function imageSrc($img) {
   if (!$img || !$img.length) return null;
   const dataSrc = $img.attr('data-src') || $img.attr('data-srcset');
@@ -32,7 +32,7 @@ function suffixed(url, suffix) {
   return url.replace(/(\.[a-z]+)$/i, `${suffix}$1`);
 }
 
-/** Формат картинок персонажа (как у Jikan v4). */
+/** Character image format (as in Jikan v4). */
 function characterImages(jpgUrl) {
   if (!jpgUrl) {
     return { jpg: { image_url: null }, webp: { image_url: null, small_image_url: null } };
@@ -44,7 +44,7 @@ function characterImages(jpgUrl) {
   };
 }
 
-/** Формат картинок аниме/манги внутри ography (как у Jikan v4). */
+/** Anime/manga image format inside ography (as in Jikan v4). */
 function commonImages(url) {
   if (!url) {
     const empty = { image_url: null, small_image_url: null, large_image_url: null };
@@ -66,12 +66,12 @@ function commonImages(url) {
   };
 }
 
-/** Формат картинок человека (сэйю) — у Jikan только jpg. */
+/** Person (voice actor) image format - Jikan serves jpg only. */
 function personImages(url) {
   return { jpg: { image_url: url ? url.replace(/\.webp$/i, '.jpg') : null } };
 }
 
-/** Чистка текста: убирает \r, лишние пробелы и пустые строки. */
+/** Text cleanup: removes \r, extra spaces and blank lines. */
 function cleanse(text) {
   if (!text) return '';
   return text
@@ -95,8 +95,8 @@ module.exports = {
 };
 
 /**
- * Разбирает ссылку MAL в объект {mal_id, type, name, url} (формат MalUrl Jikan).
- * Тип — первый сегмент пути: /anime/producer/18 -> "anime", /manga/123 -> "manga".
+ * Parses a MAL link into {mal_id, type, name, url} (Jikan MalUrl format).
+ * Type is the first path segment: /anime/producer/18 -> "anime", /manga/123 -> "manga".
  */
 function malUrlFromLink(href, name) {
   if (!href) return null;

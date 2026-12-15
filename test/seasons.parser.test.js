@@ -60,7 +60,7 @@ const ona = entries[3];
 assert.strictEqual(ona.type, 'ONA');
 assert.strictEqual(ona.mal_id, 60500);
 
-// Архив
+// Archive
 const archiveHtml = `
 <html><body>
 <table class="anime-seasonal-byseason">

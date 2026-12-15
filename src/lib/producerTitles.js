@@ -15,7 +15,7 @@ function pick(value, allowed, name) {
   return v;
 }
 
-/** Ключ сортировки; null — «нет значения», такие тайтлы всегда в конце. */
+/** Sort key; null - "no value", such titles always go last. */
 function sortValue(t, order) {
   if (order === 'members') return t.members;
   if (order === 'score') return t.score;
@@ -26,12 +26,12 @@ function sortValue(t, order) {
 }
 
 /**
- * Фильтрация и сортировка тайтлов студии для /producers/:id/anime.
+ * Filtering and sorting of studio titles for /producers/:id/anime.
  *
  * query: role (studio|producer|licensor|all), type (tv|movie|ova|ona|special|other), q,
  *        order_by (members|score|start_date|title), sort (asc|desc), status=upcoming, sfw.
- * Если роль не указана: studio, а при отсутствии у студии тайтлов этой роли — all.
- * Возвращает { role, items } — items уже карточки, без пагинации.
+ * If no role is given: studio, and if the studio has no titles of that role - all.
+ * Returns { role, items } - items are already cards, without pagination.
  */
 function listTitles(titles, query = {}, now = new Date()) {
   const role = pick(query.role, ROLES, 'role')

@@ -26,8 +26,8 @@ function projectShort(data) {
 }
 
 /**
- * Эндпоинты /v4/characters/*
- * @param {import('express').Router} v4 роутер, смонтированный на /v4
+ * Endpoints /v4/characters/*
+ * @param {import('express').Router} v4 v4 router, mounted on /v4
  */
 module.exports = function register(v4) {
   // Short form: same payload as /full minus anime/manga/voices, matching Jikan

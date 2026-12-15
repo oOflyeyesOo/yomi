@@ -2,8 +2,8 @@ const cheerio = require('cheerio');
 const { parseImageQuality, imageSrc } = require('../mal/utils');
 
 /**
- * Парсит страницу картинок персонажа (https://myanimelist.net/character/:id/_/pictures)
- * в формат ответа Jikan v4 /characters/:id/pictures.
+ * Parses a MAL character pictures page (https://myanimelist.net/character/:id/_/pictures)
+ * into the Jikan v4 /characters/:id/pictures response format.
  */
 function parseCharacterPictures(html) {
   const $ = cheerio.load(html);

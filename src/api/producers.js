@@ -28,7 +28,7 @@ function badRequest(message) {
   return new ApiError(400, 'BadRequestException', message);
 }
 
-/** Параметры каталога по индексу с проверкой значений. */
+/** Catalog parameters from the index, with value validation. */
 function parseCatalogQuery(query) {
   const oneOf = (value, allowed, name) => {
     if (value === undefined || value === '') return undefined;
@@ -56,14 +56,14 @@ function parseCatalogQuery(query) {
 }
 
 /**
- * Эндпоинты /v4/producers*
+ * Endpoints /v4/producers*
  * @param {import('express').Router} v4
  */
 module.exports = function register(v4) {
-  // Список студий/продюсеров (q, page, limit).
-  // С параметрами order_by, sort, founded_from, founded_to, adult, sfw, role — каталог по индексу студий
-  // (в него входят компании от INDEX_MIN_TITLES тайтлов; по умолчанию только студии, role=all — все);
-  // без них — полный список MAL, где у компаний из индекса добавлены цифры.
+  // List of studios/producers (q, page, limit).
+  // With order_by, sort, founded_from, founded_to, adult, sfw or role parameters - catalog from the studio index
+  // ((includes companies with at least INDEX_MIN_TITLES titles; studios only by default, role=all - all);
+  // without them - the full MAL list, with stats added for companies in the index.
   v4.get('/producers', async (req, res, next) => {
     try {
       const limit = Math.min(Math.max(Number.parseInt(req.query.limit, 10) || 25, 1), 100);
@@ -115,7 +115,7 @@ module.exports = function register(v4) {
     }
   });
 
-  // Похожие студии по жанрам: у обычной студии — только обычные, у 18+ студии — только 18+
+  // Similar studios by genre: a regular studio only matches regular ones, an 18+ studio only 18+ ones
   v4.get('/producers/:id/similar', async (req, res, next) => {
     try {
       const id = parseId(req.params.id);
@@ -147,7 +147,7 @@ module.exports = function register(v4) {
     }
   });
 
-  // Страница студии: шапка, ссылки, цифры, жанры, годы, лучшие тайтлы, признак 18+ (sfw — без 18+ тайтлов)
+  // Studio page: header, links, stats, genres, years, top titles, 18+ flag (sfw - without 18+ titles)
   v4.get('/producers/:id/full', async (req, res, next) => {
     try {
       const id = parseId(req.params.id);
@@ -177,7 +177,7 @@ module.exports = function register(v4) {
     }
   });
 
-  // Тайтлы студии (role, type, q, order_by, sort, status, sfw, page, limit)
+  // Studio titles (role, type, q, order_by, sort, status, sfw, page, limit)
   v4.get('/producers/:id/anime', async (req, res, next) => {
     try {
       const id = parseId(req.params.id);
@@ -208,7 +208,7 @@ module.exports = function register(v4) {
     }
   });
 
-  // Студия/продюсер по id
+  // Studio/producer by id
   v4.get('/producers/:id', async (req, res, next) => {
     try {
       const id = parseId(req.params.id);

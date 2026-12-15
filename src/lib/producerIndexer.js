@@ -7,26 +7,26 @@ const { indexState } = require('./producerIndex');
 const { getScores } = require('./producerHits');
 const { getSeasonNow } = require('./seasonNow');
 
-// Причина обновления; при равной востребованности раньше идёт та, что выше в списке
+// Refresh reason; on equal demand, the one higher in the list goes first
 const REASON_RANK = { changed: 0, new: 1, season: 2, scheduled: 3 };
 
 /**
- * Очередь обновления студий.
+ * Studio refresh queue.
  *
- * list      — студии из общего списка MAL: [{ mal_id, count }]
- * state     — Map id -> { list_count, fetched_at, members_total } (индекс)
- * hits      — Map id -> востребованность (число запросов с затуханием)
- * seasonIds — Set id студий текущего сезона
+ * list      — studios from the overall MAL list: [{ mal_id, count }]
+ * state     — Map id -> { list_count, fetched_at, members_total } (index)
+ * hits      — Map id -> demand (decayed request count)
+ * seasonIds — Set id of current-season studios
  *
- * Обновляются: студии с изменившимся числом тайтлов, ещё не попавшие в индекс, сезонные (раз в
- * seasonTtl), самые востребованные (раз в hotTtl) и остальные (раз в coldTtl).
- * Порядок: сначала самые востребованные студии, при равенстве — по причине, потом по числу тайтлов.
+ * Refreshed: studios whose title count changed, those not yet in the index, seasonal ones (once per
+ * seasonTtl), seasonTtl), the most in-demand (once per hotTtl) and the rest (once per coldTtl).
+ * Order: most in-demand studios first; on ties - by reason, then by title count.
  */
 function planQueue({ list, state, hits, seasonIds, now, cfg }) {
   const candidates = list.filter((s) => s.count >= cfg.minTitles);
   const hitsOf = (id) => hits.get(id) || 0;
 
-  // «Горячие»: топ по востребованности, при её отсутствии — по участникам, затем по числу тайтлов
+  // "Hot" ones: top by demand; if there is no demand data - by members, then by title count
   const hot = new Set(
     candidates
       .slice()
@@ -78,7 +78,7 @@ function currentConfig() {
   };
 }
 
-/** Общий список студий; не чаще раза в INDEX_LIST_CHECK_MS скачивается заново (иначе — из кэша). */
+/** Overall studio list; re-downloaded no more often than once per INDEX_LIST_CHECK_MS (otherwise from cache). */
 async function loadList(now) {
   const due = now - listCheckedAt >= config.INDEX_LIST_CHECK_MS;
   const { data } = await cached(
@@ -90,7 +90,7 @@ async function loadList(now) {
   return data;
 }
 
-/** Студии текущего сезона; если сезон не загрузился — пустое множество (это только подсказка). */
+/** Current-season studios; if the season failed to load - an empty set (this is only a hint). */
 async function loadSeasonIds() {
   try {
     const { data } = await getSeasonNow();
@@ -104,8 +104,8 @@ async function loadSeasonIds() {
 }
 
 /**
- * Один проход: собрать очередь и обойти студии по одной с паузой.
- * При INDEX_MAX_FAILS ошибках подряд обход прекращается до следующего прохода.
+ * One pass: build the queue and walk the studios one by one with a pause.
+ * After INDEX_MAX_FAILS consecutive errors the pass stops until the next pass.
  */
 async function runCycle({ now = Date.now(), log = console.log } = {}) {
   if (running) return { skipped: true };
@@ -157,7 +157,7 @@ async function runCycle({ now = Date.now(), log = console.log } = {}) {
   return result;
 }
 
-/** Запускает обход через несколько секунд после старта и затем раз в INDEX_CYCLE_MS. */
+/** Starts the crawl a few seconds after startup and then once per INDEX_CYCLE_MS. */
 function startIndexer() {
   if (timer || !config.INDEXER_ENABLED) return;
   const tick = () => runCycle().catch((err) => console.error(`[indexer] cycle failed: ${err.message}`));

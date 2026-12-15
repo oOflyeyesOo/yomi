@@ -10,7 +10,7 @@ const html = `
 
 const data = parseAnimePictures(html);
 
-assert.strictEqual(data.length, 2); // дубликат отфильтрован
+assert.strictEqual(data.length, 2); // duplicate filtered out
 assert.strictEqual(data[0].jpg.image_url, 'https://cdn.myanimelist.net/images/anime/1522/128039.jpg');
 assert.strictEqual(data[0].jpg.small_image_url, 'https://cdn.myanimelist.net/images/anime/1522/128039t.jpg');
 assert.strictEqual(data[0].jpg.large_image_url, 'https://cdn.myanimelist.net/images/anime/1522/128039l.jpg');

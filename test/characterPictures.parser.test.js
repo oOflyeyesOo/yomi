@@ -18,7 +18,7 @@ const html = `
 
 const data = parseCharacterPictures(html);
 
-assert.strictEqual(data.length, 2); // дубликат отфильтрован
+assert.strictEqual(data.length, 2); // duplicate filtered out
 assert.strictEqual(data[0].jpg.image_url, 'https://cdn.myanimelist.net/images/characters/16/551926.jpg');
 assert.strictEqual(data[0].webp.image_url, 'https://cdn.myanimelist.net/images/characters/16/551926.webp');
 

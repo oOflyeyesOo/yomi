@@ -6,7 +6,7 @@ const { intParam } = require('../lib/query');
 const HOUR_MS = 60 * 60 * 1000;
 
 /**
- * GET /v4/recommendations/anime — недавние рекомендации пользователей.
+ * GET /v4/recommendations/anime — recent user recommendations.
  * @param {import('express').Router} v4
  */
 module.exports = function register(v4) {
@@ -21,7 +21,7 @@ module.exports = function register(v4) {
           const html = await fetchPage(`/recommendations.php?s=recentrecs&t=anime${show}`);
           return parseRecentRecommendations(html);
         },
-        6 * HOUR_MS // рекомендации обновляются часто
+        6 * HOUR_MS // recommendations change often
       );
 
       res.set('X-Cache', cache);

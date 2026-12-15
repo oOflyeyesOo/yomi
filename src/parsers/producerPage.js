@@ -8,9 +8,9 @@ const TYPES = {
 };
 
 /**
- * Парсит страницу студии (https://myanimelist.net/anime/producer/:id):
- * шапка, ссылки и все тайтлы студии в компактном виде.
- * Агрегаты здесь не считаются — они выводятся из titles отдельно.
+ * Parses a studio page (https://myanimelist.net/anime/producer/:id):
+ * header, links and all the studio titles in compact form.
+ * Aggregates are not computed here - they are derived from titles separately.
  */
 function parseProducerPage(html) {
   const $ = cheerio.load(html);
@@ -35,7 +35,7 @@ function parseProducerPage(html) {
   };
 }
 
-/** Блоки «Available At» (сайт, соцсети) и «Resources» (справочные ссылки). */
+/** "Available At" (site, socials) and "Resources" (reference links) blocks. */
 function parseLinks($) {
   const links = [];
   const seen = new Set();
@@ -89,7 +89,7 @@ function parseTitles($) {
   return out;
 }
 
-/** Класс js-anime-type-N (N = 0..9); js-anime-type-all пропускается. */
+/** Class js-anime-type-N (N = 0..9); js-anime-type-all is skipped. */
 function typeFromClasses(cls) {
   const m = cls.match(/js-anime-type-(\d+)/);
   return m ? Number.parseInt(m[1], 10) : 0;
@@ -110,7 +110,7 @@ function intOf(text) {
   return digits ? Number.parseInt(digits, 10) : null;
 }
 
-/** "20021003" -> {year, month, day}; "20270000" -> месяц и день null; пусто/0 -> null */
+/** "20021003" -> {year, month, day}; "20270000" -> month and day null; empty/0 -> null */
 function dateOf(text) {
   const m = text.match(/^(\d{4})(\d{2})(\d{2})$/);
   if (!m) return null;

@@ -1,7 +1,7 @@
 class ApiError extends Error {
   /**
-   * @param {number} status HTTP-статус
-   * @param {string} type   Тип ошибки в стиле Jikan (BadResponseException и т.п.)
+   * @param {number} status HTTP status code
+   * @param {string} type   error type in Jikan style (BadResponseException, etc.)
    * @param {string} message
    */
   constructor(status, type, message) {

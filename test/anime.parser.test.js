@@ -73,7 +73,7 @@ assert.strictEqual(d.trailer.youtube_id, 'Slp2CZ_gN4A');
 assert.strictEqual(d.trailer.url, 'https://www.youtube.com/watch?v=Slp2CZ_gN4A');
 assert.strictEqual(d.approved, true);
 
-// relations: 2 из плиток + 1 из таблицы
+// relations: 2 relations: 2 from tiles + 1 from the table
 const relNames = d.relations.map((r) => r.relation);
 assert.deepStrictEqual(relNames, ['Adaptation', 'Sequel', 'Side story']);
 assert.strictEqual(d.relations[0].entry[0].mal_id, 74697);

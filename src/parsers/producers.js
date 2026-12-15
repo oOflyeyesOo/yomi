@@ -13,9 +13,9 @@ const MONTHS = {
 };
 
 /**
- * Парсит список студий/продюсеров (https://myanimelist.net/anime/producer)
- * в формат Jikan v4 /producers.
- * Элемент: <a class="genre-name-link" href=".../anime/producer/18/Toei_Animation">Toei Animation (812)</a>
+ * Parses the studio/producer list (https://myanimelist.net/anime/producer)
+ * into the Jikan v4 /producers format.
+ * Element: <a class="genre-name-link" href=".../anime/producer/18/Toei_Animation">Toei Animation (812)</a>
  */
 function parseProducersList(html) {
   const $ = cheerio.load(html);
@@ -50,14 +50,14 @@ function parseProducersList(html) {
 }
 
 /**
- * Парсит страницу студии/продюсера (https://myanimelist.net/anime/producer/:id)
- * в формат Jikan v4 /producers/:id.
+ * Parses a studio/producer page (https://myanimelist.net/anime/producer/:id)
+ * into the Jikan v4 /producers/:id format.
  */
 function parseProducerFull(html) {
   return parseProducerHeader(cheerio.load(html));
 }
 
-/** Шапка студии из уже загруженного cheerio-документа (чтобы не парсить большую страницу дважды). */
+/** Studio header from an already-loaded cheerio document (so the big page is not parsed twice). */
 function parseProducerHeader($) {
   const url = $('meta[property="og:url"]').attr('content') || null;
   const name = clean($('h1.title-name, .title-name').first().text()) || null;
@@ -73,7 +73,7 @@ function parseProducerHeader($) {
     }
   }
 
-  // Логотип
+  // Logo
   const logo = parseImageQuality(imageSrc($('#content div.logo img').first())) ||
     parseImageQuality(imageSrc($('.content-left .logo img, .logo img').first()));
 
@@ -83,7 +83,7 @@ function parseProducerHeader($) {
   const favText = labelValue($, 'Member Favorites:');
   const favorites = favText ? Number.parseInt(favText.replace(/\D/g, ''), 10) || null : null;
 
-  // About: span в spaceit_pad без dark_text
+  // About: span About: span in spaceit_pad without dark_text
   let about = null;
   const aboutEl = $('#content div.spaceit_pad > span:not(.dark_text)').first();
   if (aboutEl.length) {
@@ -98,7 +98,7 @@ function parseProducerHeader($) {
       .trim() || null;
   }
 
-  // Количество тайтлов: вкладка "All (812)"; у старой вёрстки — первый пункт "All Anime (812)"
+  // Title count: the "All (812)" tab; in the old markup - the first "All Anime (812)" item
   let count = 0;
   const navText = clean(
     $('ul.btn-type li[data-key="all"]').first().text() || $('div.navi-seasonal li').first().text()
@@ -130,7 +130,7 @@ function labelValue($, label) {
 
 /**
  * "Oct 1, 1972" | "May, 1979" | "2011" -> { date: ISO, precision: 'day' | 'month' | 'year' }
- * Недостающие месяц и день в date заполняются единицей.
+ * Missing month and day in date are filled with one.
  */
 function parseEstablished(str) {
   if (!str) return { date: null, precision: null };
