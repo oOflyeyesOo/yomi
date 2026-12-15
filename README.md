@@ -1,23 +1,48 @@
 # Yomi
 
-Yomi is a small anime server you run yourself. It gets anime information
-from [MyAnimeList](https://myanimelist.net), saves a copy locally, and serves
-it in the same format as the well-known Jikan API - so apps that talk to
-Jikan can talk to Yomi instead.
+## Your anime API and Stremio addon, together
 
-One container does two jobs:
+Yomi is a small anime service you run on your own machine or server. It speaks
+the Jikan v4 API format, fetches MyAnimeList information when needed, and keeps
+a local SQLite cache. It also includes a Stremio anime addon, so the same
+container can power both your anime tools and your TV browsing.
 
-- an anime **API** at `/v4` (search, details, pictures, characters, seasons,
-  top lists, genres), and
-- a built-in **Stremio addon** for anime catalogs and title pages
-  (`/manifest.json`, `/catalog/...`, `/meta/...`), with `kitsu:`, `mal:`,
-  `anilist:` and `anidb:` IDs.
+Think of it as your own little anime hub: familiar API access for apps that
+already speak Jikan, plus browsable catalogs and richer title pages in Stremio.
+No separate addon service to install, and no MongoDB or Typesense sidecars to
+look after.
 
-No database server to install. One Node process, one data folder.
+### What Yomi makes possible
+
+- **Keep using the tools you already like.** If an app can use Jikan, point it
+  at your Yomi `/v4` address instead and let your own server handle the requests.
+- **Bring anime discovery into Stremio.** Add Yomi's built-in addon to see
+  catalogs such as Top Airing, Most Popular, Highest Rated, movies, search,
+  trending, and upcoming anime.
+- **Open a richer title page.** Artwork and title details can be joined with
+  episode lists, IMDb information, and a logo when matching data is available.
+- **Keep IDs connected.** Yomi's addon can resolve MAL, Kitsu, AniList, and
+  AniDB IDs, helping titles from different sources point to the same anime.
+- **Keep useful matching data nearby.** A nightly refresh updates crosswalks,
+  episode mappings, and catalog snapshots on your data volume. Those local
+  datasets reduce repeated lookups; live anime information and first-time
+  downloads still need an internet connection.
+- **Choose where your anime service lives.** Run one Node + SQLite container,
+  keep its data in a persistent volume, and use it from the apps you choose.
+
+### One service, two ways in
+
+The Jikan-compatible API lives under `/v4`. The Stremio addon is served from the
+same address at `/manifest.json`, `/catalog/...`, and `/meta/...`. Both are
+handled by one process on one port, with one data volume to keep safe.
+
+**Jump to:** [Quick start](#quick-start) · [Try it](#try-it) ·
+[Settings](#settings) · [Reference](#reference)
 
 ## Quick start
 
-The fastest way is the published Docker image:
+The quickest way to try Yomi is with Docker. This starts the published image
+and gives it a named volume for its cache and addon datasets:
 
 ```bash
 docker run -d --name yomi \
@@ -26,10 +51,11 @@ docker run -d --name yomi \
   ghcr.io/ooflyeyesoo/yomi-api:latest
 ```
 
-Then open <http://localhost:3000> in your browser. You should see the Yomi
-homepage.
+Open <http://localhost:3000> to see the Yomi homepage. Keep the `yomi-data`
+volume: it holds the local cache and the addon's matching data, and survives
+container restarts. Back up that volume to keep your local data safe.
 
-Or with Docker Compose:
+If you prefer Compose, the same setup looks like this:
 
 ```yaml
 services:
@@ -45,83 +71,114 @@ volumes:
   yomi-data:
 ```
 
-Your data (the cache and the addon's matching files) lives in the
-`yomi-data` volume at `/app/data`, so it survives container restarts.
-Backing up that volume backs up everything.
-
-> In the AIOStreams stack, Yomi is used as this published image - it is
-> pulled, not built locally.
+The AIOStreams stack uses this published Yomi image too; it pulls the image
+rather than building a second copy locally.
 
 ## Try it
 
+A few requests are enough to see the two sides of Yomi:
+
 ```bash
-curl -s localhost:3000/health
-curl -s "localhost:3000/v4/anime?q=frieren"
-curl -s localhost:3000/manifest.json
+# Is the service running?
+curl -s http://localhost:3000/health
+
+# Search anime through the Jikan-compatible API
+curl -s "http://localhost:3000/v4/anime?q=frieren"
+
+# Get a full anime record
+curl -s http://localhost:3000/v4/anime/1/full
+
+# Get the Stremio addon description
+curl -s http://localhost:3000/manifest.json
 ```
 
-The first request for any title fetches it from MyAnimeList and caches it;
-after that, answers are instant. If MyAnimeList is unreachable, Yomi serves
-the last saved copy instead of an error.
+The first time Yomi needs an anime record, it fetches it from MyAnimeList and
+stores a local copy. Later requests can use the cache; when an upstream request
+cannot refresh an entry, Yomi can still serve the saved copy.
 
-The addon refreshes its ID-matching data automatically (about once a day,
-and when missing or stale at startup). You do not need to do anything for
-this, but a fresh install needs internet access for the first download.
+In Stremio, the built-in addon offers several ways to explore: seasonal and
+popular lists, search, and catalogs from Kitsu snapshots. Open a title and its
+page can include the details Yomi knows how to match—such as alternate IDs,
+episodes, IMDb episode links, or a logo—without installing a separate
+anime-meta service.
+
+This experience draws on ideas from projects credited below: the familiar
+Jikan-shaped API inherited from Kagami, the catalog and title-page experience
+that inspired anime-kitsu, and anime-meta's cross-source metadata approach.
+Those are examples of where the ideas came from; Yomi serves the integrated
+experience itself.
 
 ## Settings
 
-Most people can ignore all settings - the defaults just work. The ones you
-might ever touch:
+Defaults are enough for most installations. These are the few settings you may
+want to change:
 
-| Setting | Default | What it does |
+| Setting | Default | When to change it |
 | --- | --- | --- |
-| `PORT` | `3000` | Port the server listens on inside the container |
-| `DB_PATH` | `/app/data/cache.db` in Docker | Where the cache database file lives |
-| `ADMIN_TOKEN` | *(not set)* | Set this to enable the admin endpoints (`/api/stats` and cache controls); without it they answer 403 |
-| `ALLOWED_ORIGINS` | `https://an0ncer.github.io` | Comma-separated list of websites allowed to call the API. `localhost` is always allowed |
-| `ANIME_META_DATA_DIR` | same folder as `DB_PATH` | Where the addon's data files live |
-| `ANIME_META_REFRESH_DISABLED` | `false` | Set to `true` to turn off the addon's automatic data refresh |
+| `PORT` | `3000` | If Yomi should listen on a different container port |
+| `DB_PATH` | `/app/data/cache.db` in Docker | If the cache database should live somewhere else |
+| `ADMIN_TOKEN` | *(not set)* | Set a private token to enable the admin endpoints |
+| `ALLOWED_ORIGINS` | `https://an0ncer.github.io` | If a browser-based app on another site needs API access |
+| `ANIME_META_DATA_DIR` | Folder containing `DB_PATH` | If addon datasets should live in a different folder |
+| `ANIME_META_REFRESH_DISABLED` | `false` | Set to `true` to pause automatic addon dataset refreshes |
+
+The Docker example already stores the database and addon datasets on the same
+persistent volume. For the complete list of configuration options, see the
+server source and changelog linked under [Reference](#reference).
 
 ## Run from source
 
-Needs Node.js 18 or newer.
+For development, install Node.js 18 or newer, then run:
 
 ```bash
 npm install
-npm start    # http://localhost:3000
-npm test     # runs the test suite
+npm start
+```
+
+Yomi listens on <http://localhost:3000> by default. While working on the code,
+`npm run dev` restarts the server when files change. Run the tests with:
+
+```bash
+npm test
 ```
 
 ## Troubleshooting
 
-- **The page will not open.** Check the container is running
-  (`docker ps`) and that nothing else uses port 3000. To use a different
-  port on your machine, publish it differently, for example `-p 3001:3000`,
-  then open <http://localhost:3001>.
-- **`403 Origin not allowed`.** The website calling Yomi is not in
-  `ALLOWED_ORIGINS`. Add its address to that setting (comma-separated).
-- **Addon catalogs are empty on a fresh install.** The addon downloads its
-  matching data when it starts (it needs internet for this). Give it a few
-  minutes, then check `crosswalkEntries` at `/health` - it should be
-  greater than 0 once the download has finished.
-- **Admin endpoints answer 403.** Set `ADMIN_TOKEN` and send it as
-  `Authorization: Bearer <token>`.
-- **Start over.** Stop the container and delete the `yomi-data` volume.
-  Yomi will rebuild everything on the next start. This also deletes your
-  cache, so only do it if you meant to.
+- **The page will not open:** check `docker ps` to see whether the container is
+  running. If another app already uses port 3000 on your computer, change the
+  left side of the port mapping to `-p 3001:3000`, then open
+  <http://localhost:3001>.
+- **The API says `403 Origin not allowed`:** add the browser app's exact site
+  address to `ALLOWED_ORIGINS`. Separate multiple addresses with commas.
+  Requests from tools such as `curl` do not normally send an Origin header.
+- **Stremio catalogs are empty after first start:** Yomi needs internet access
+  to download its initial matching datasets. Give the refresh some time, then
+  check `crosswalkEntries` in `/health` for progress.
+- **The addon's episode details or logos are missing:** these enrichments depend
+  on matching data being available. A title can still have its regular Yomi
+  details even when an optional match is unavailable.
+- **Admin endpoints return 403:** they are disabled until you set `ADMIN_TOKEN`.
+  When enabled, send it as `Authorization: Bearer <token>`.
+- **You want to start fresh:** remove the `yomi-data` volume after stopping the
+  container. This also deletes the cache and downloaded addon data; Yomi will
+  need to build them again.
 
 ## Reference
 
-- [CHANGELOG.md](CHANGELOG.md) - what changed in each version.
-- [jikan-rest-slim/README.md](jikan-rest-slim/README.md) - separate,
-  experimental full-Jikan PHP images kept in this repo. The Node server
-  described above is the normal one.
-- [LICENSE](LICENSE) - MIT license text.
-- Source layout: `src/api/` holds the `/v4` endpoints (one file each),
-  `src/addon/` is the Stremio addon, and `src/server.js` wires everything
-  together.
-- Russian translation: [README.ru.md](README.ru.md) (an older translation; this
-  English version is the current one).
+The README is the quick tour. For deeper details, start with the material that
+already lives in this repository:
+
+- [CHANGELOG.md](CHANGELOG.md) — notable changes by version.
+- [jikan-rest-slim/README.md](jikan-rest-slim/README.md) — the separate,
+  experimental PHP-based full-Jikan track; it is not required for the Node
+  Yomi service described here.
+- [LICENSE](LICENSE) — MIT license text.
+- [README.ru.md](README.ru.md) — Russian translation; it may not yet describe
+  the newer built-in addon.
+
+For implementation details, browse the [API routes](src/api/),
+[Stremio addon](src/addon/), [configuration defaults](src/config.js), and
+[service wiring](src/server.js).
 
 ## License
 
