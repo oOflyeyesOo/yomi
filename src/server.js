@@ -16,6 +16,7 @@ const { clearCache, pruneCache, cacheStats } = require('./cache');
 const db = require('./db');
 const { startIndexer } = require('./lib/producerIndexer');
 const { startFlushing, flush: flushHits } = require('./lib/producerHits');
+const { createAddonRouter, getAddonState, startAddonRefresh } = require('./addon/router');
 const pkg = require('../package.json');
 
 const STARTED_AT = Date.now();
@@ -40,25 +41,46 @@ app.get('/health', (req, res) => {
   res.set('Cache-Control', 'no-store');
   try {
     const stats = cacheStats();
+    const addon = getAddonState();
     res.json({
       status: 'ok',
       name: 'Yomi',
       version: pkg.version,
       uptime_seconds: Math.round((Date.now() - STARTED_AT) / 1000),
       cache: { entries: stats.entries, pending: stats.pending },
+      // Anime-meta (merged add-on) dataset state - additive fields only;
+      // the Yomi shape above is unchanged for existing /health consumers.
+      crosswalkEntries: addon.crosswalkEntries,
+      anibridgeLoaded: addon.anibridgeLoaded,
+      datasetUpdatedAt: addon.datasetUpdatedAt,
+      animeMeta: { kitsuSnapshots: addon.kitsuSnapshots },
     });
   } catch (err) {
     console.error('[health] probe failed:', err.message);
+    let addon = { crosswalkEntries: 0, anibridgeLoaded: false, datasetUpdatedAt: null, kitsuSnapshots: null };
+    try { addon = getAddonState(); } catch { /* keep defaults */ }
     res.status(503).json({
       status: 'degraded',
       name: 'Yomi',
       version: pkg.version,
+      crosswalkEntries: addon.crosswalkEntries,
+      anibridgeLoaded: addon.anibridgeLoaded,
+      datasetUpdatedAt: addon.datasetUpdatedAt,
+      animeMeta: { kitsuSnapshots: addon.kitsuSnapshots },
     });
   }
 });
 
+// Anime-meta addon paths (mounted at the app root below) are called by
+// server-side addon clients: no-Origin requests and AIOMetadata's origin
+// must pass here. The bypass is scoped to those paths only - the /v4
+// Origin gating below is unchanged.
+const ADDON_PATH = /^\/(manifest\.json|catalog\/|meta\/)/;
+
 // ---- Access limited to allowed sites (CORS + Origin check) ----------------
 app.use((req, res, next) => {
+  if (ADDON_PATH.test(req.path)) return next();
+
   const origin = req.headers.origin;
   const isLocal = origin && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
   const allowed = origin && (ALLOWED_ORIGINS.includes(origin) || isLocal);
@@ -264,6 +286,13 @@ for (const file of fs.readdirSync(apiDir)) {
   }
 }
 
+// ---- Anime-meta Stremio addon (same process, mounted at app root) --------
+// Registered before /v4 so /manifest.json, /catalog/* and /meta/* resolve
+// at the root exactly as the standalone addon served them. Addon responses
+// set their own Cache-Control (see src/addon/router.js); the header pass
+// above only overrides /api/ and /v4 paths, so addon semantics survive.
+app.use(createAddonRouter());
+
 app.use('/v4', v4);
 
 // ---- 404 + Jikan-style error handler --------------------------------------
@@ -296,6 +325,7 @@ if (require.main === module) {
     console.log(`Yomi API listening on http://localhost:${PORT}`);
     startFlushing();
     startIndexer();
+    startAddonRefresh(); // nightly anime-meta dataset refresh (soft-fails offline)
   });
 
   let shuttingDown = false;

@@ -76,4 +76,21 @@ module.exports = {
   // the header is client-supplied, so trusting it lets anyone mint a new
   // rate-limit bucket per request.
   TRUST_PROXY: process.env.TRUST_PROXY === 'true',
+
+  // ---- Anime-meta addon (merged into this process, see src/addon/) ----
+
+  // Dataset dir for the addon crosswalk/episode-index/kitsu snapshots.
+  // Defaults to the DB_PATH directory so both share the /app/data volume.
+  ANIME_META_DATA_DIR:
+    process.env.ANIME_META_DATA_DIR ||
+    path.dirname(process.env.DB_PATH && process.env.DB_PATH !== ':memory:'
+      ? process.env.DB_PATH
+      : path.join(__dirname, '..', 'data', 'cache.db')),
+
+  // Nightly addon dataset refresh opt-out (tests/offline boots).
+  ANIME_META_REFRESH_DISABLED: process.env.ANIME_META_REFRESH_DISABLED === 'true',
+
+  // Addon -> own /v4 base URL. Empty = loopback default derived in
+  // src/addon/router.js from PORT (http://127.0.0.1:<PORT>/v4).
+  YOMI_BASE_URL: (process.env.YOMI_BASE_URL || '').replace(/\/+$/, ''),
 };

@@ -8,6 +8,8 @@
 Yomi scrapes MyAnimeList directly, caches every response in a local SQLite file,
 and serves Jikan-v4-shaped JSON. One Node process, one database file, no
 MongoDB, no Redis, no Typesense, no scheduler indexers.
+The same process also serves the merged anime-meta Stremio addon
+(`/manifest.json`, `/catalog/*`, `/meta/*`) from `src/addon/`.
 
 **Fork notice.** Yomi is a fork of
 [`AN0NCER/kagami-api`](https://github.com/AN0NCER/kagami-api) (MIT). The scrapers,
@@ -101,7 +103,7 @@ The image runs as the unprivileged `node` user and keeps the cache in
 
 | Endpoint | TTL | Notes |
 | --- | --- | --- |
-| `GET /health` | — | liveness + cache summary, no Origin required |
+| `GET /health` | — | liveness + cache summary + anime-meta dataset state, no Origin required |
 | `GET /v4` | — | service descriptor (name, version, docs) |
 | `GET /v4/anime?q=` | 1 d | search; `page`, `limit` (≤50), `type`, `status`, `rating`, `order_by`, `sort`, `sfw` |
 | `GET /v4/anime/:id` | 7 d | short record: `/full` minus `relations`/`theme`/`external`/`streaming` (same cache entry) |
@@ -121,6 +123,9 @@ The image runs as the unprivileged `node` user and keeps the cache in
 | `GET /v4/seasons/:year/:season` | 7 d | a specific season |
 | `GET /v4/top/anime` | 6 h | **fork addition**; `page`, `limit` (≤25), `type`, `filter` |
 | `GET /v4/genres/anime` | 7 d | **fork addition**; `?filter=genres\|themes\|demographics\|explicit_genres` |
+| `GET /manifest.json` | — | anime-meta Stremio addon manifest (merged in-process) |
+| `GET /catalog/:type/:id` | — | anime-meta catalogs (Stremio addon) |
+| `GET /meta/:type/:id` | — | anime-meta rich meta (Stremio addon) |
 
 Response headers:
 
@@ -164,6 +169,9 @@ curl -s -H "Authorization: Bearer $ADMIN_TOKEN" localhost:3000/api/stats
 | `INDEX_DELAY_MS` | `2000` | delay between background MAL fetches (`0` allowed) |
 | `INDEX_CYCLE_MS` | 6 h | producer cycle interval |
 | `HITS_HALF_LIFE_DAYS` | `7` | popularity decay for producer ordering |
+| `ANIME_META_DATA_DIR` | `<DB_PATH dir>` | anime-meta crosswalk/episode-index/snapshot datasets |
+| `ANIME_META_REFRESH_DISABLED` | `false` | disable the nightly anime-meta dataset refresh |
+| `YOMI_BASE_URL` | `http://127.0.0.1:<PORT>/v4` | merged addon's base URL for its own /v4 calls (loopback by default) |
 
 Rate limiting is *off by default on purpose*: behind Docker NAT every client
 shares one source address, so enforcement would throttle the whole household.
