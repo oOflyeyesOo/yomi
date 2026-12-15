@@ -228,3 +228,14 @@ layout, Origin allowlist semantics, `X-Cache` contract.
 
 MIT, inherited from [`AN0NCER/kagami-api`](https://github.com/AN0NCER/kagami-api).
 See [LICENSE](LICENSE).
+
+## Credits
+
+- **AN0NCER/kagami-api** — upstream fork base this project descends from: the scrapers,
+  cache design and endpoint layout (MIT; see the fork notice and License above).
+- **anime-kitsu** — Stremio addon whose catalog/meta features were absorbed into the
+  sibling anime-meta addon; an idea and feature source for this stack's anime
+  metadata work.
+- **anime-meta** — the internal adapter design the sibling service is built on.
+- **Nightly-refresh dataset sources** — Fribb anime-lists crosswalk data,
+  Otaku-Mappings, and AniBridge.
