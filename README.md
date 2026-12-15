@@ -212,47 +212,7 @@ environment variables and the parity checklist:
   slim packaging, its own Dockerfile. Labelled experimental until it passes the
   parity checklist; Node Yomi remains the default.
 
-Both images need MongoDB (jikan's data store). Redis and Typesense are optional
-on v5: `CACHE_DRIVER=file` and `SCOUT_DRIVER=null` are the defaults.
-
-**What the v5 track actually changes.** Verified on the built image: the HTTP
-surface is the familiar v4 API plus `/v4/docs`, `/v4/ai/manifest.json` and
-Swagger UI at `/v4/api/documentation`, and `GET /v4` reports
-`"version": "4.3.0"` with `"parser_version": "v5.0.0"`.
-
-Be aware of one trap: jikan core 5.0.0 adds eleven news/article methods
-(`getNews*`, `getArticle*`, `getPinnedArticles`, …), but jikan-rest's
-`laravel-12` branch exposes **no** `/v4/news` or `/v4/articles` routes — only
-the per-title `/{id}/news` routes that already existed. So the v5 win today is
-the parser fixes (UTC-midnight dates instead of JST-shifted ones, `null`
-instead of placeholder MAL images, no cross-request parser DOM mutation,
-two-digit-year and empty-list/pagination fixes, no unbounded browser-history
-growth in the HTTP client), not new endpoints.
-
-Search is MongoDB `$text`-based on both builds, so a fresh container needs two
-one-time steps before it behaves — both were measured, and neither is automated
-by the upstream entrypoint:
-
-1. Set **`APP_URL` to the container's own reachable URL, port included**
-   (`APP_URL=http://127.0.0.1:8080`). The indexers fetch the API through
-   `config('app.url')`; with the Laravel default `http://localhost` every entry
-   is skipped with `Failed to fetch` while the command still exits `0`.
-2. Run **`php artisan migrate --force`** before the first search. The text
-   indexes live in `database/migrations/2022_12_04_210448_squash`; without them
-   `/v4/anime?q=…` answers `500 text index required for $text query`. After
-   migrating, search on a seeded slice returned Cowboy Bebop normally, and
-   `php artisan indexer:genres` produced 78 genres with `1 Action 5077` — the
-   same numbers the Node build and live MAL report.
-
-Typesense is only needed if you set `SCOUT_DRIVER=typesense`; the indexer's
-default `--source=auto` pulls the ~30k MAL id list from
-`purarue/mal-id-cache` on GitHub, so the first run needs outbound HTTPS.
-Measured: 437 MiB image, `/up` green in about 2 seconds.
-
-The original RoadRunner worker leak (queries accumulating on a shared builder)
-was fixed upstream on `laravel-12` by cloning the memoised builder; our
-`RepositoryQuery.php` patch forces `queryable(true)` and is compatible with
-both branches, so it stays as belt-and-braces.
+Both images need MongoDB (jikan's data store). Build commands, the two one-time search steps, the v5 endpoint differences, and measurements are documented in [`jikan-rest-slim/README.md`](jikan-rest-slim/README.md).
 
 ## Differences from upstream kagami-api
 
