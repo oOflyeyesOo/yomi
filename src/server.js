@@ -322,7 +322,7 @@ app.use((err, req, res, _next) => {
 
 if (require.main === module) {
   const server = app.listen(PORT, () => {
-    console.log(`Yomi API listening on http://localhost:${PORT}`);
+    console.log(`Yomi listening on http://localhost:${PORT}`);
     startFlushing();
     startIndexer();
     startAddonRefresh(); // nightly anime-meta dataset refresh (soft-fails offline)

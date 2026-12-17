@@ -6,7 +6,6 @@ data
 test
 jikan-rest-slim
 README.md
-README.ru.md
 CHANGELOG.md
 LICENSE
 Dockerfile

@@ -16,7 +16,7 @@ RUN --mount=type=cache,target=/root/.npm \
     npm ci --omit=dev --omit=optional --ignore-scripts
 
 FROM alpine:3.22
-LABEL org.opencontainers.image.title="yomi-api" \
+LABEL org.opencontainers.image.title="Yomi" \
       org.opencontainers.image.description="Self-hosted Jikan v4-compatible MyAnimeList API (Node + SQLite)" \
       org.opencontainers.image.source="https://github.com/oOflyeyesOo/yomi-api" \
       org.opencontainers.image.licenses="MIT"

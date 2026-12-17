@@ -171,8 +171,8 @@ const CATALOGS = [
 const MANIFEST = {
   id: 'yomi.anime-meta',
   version: '0.6.0',
-  name: 'Yomi Anime (Local)',
-  description: 'Self-hosted anime catalogs and rich per-title metadata from the local Yomi API (Jikan-compatible), with Kitsu/AniList/AniDB ID resolution.',
+  name: 'Yomi',
+  description: 'Self-hosted anime catalogs and metadata with Kitsu, AniList and AniDB ID support.',
   resources: ['catalog', 'meta'],
   types: ['anime', 'series', 'movie'],
   idPrefixes: ['kitsu:', 'mal:', 'anilist:', 'anidb:'],
