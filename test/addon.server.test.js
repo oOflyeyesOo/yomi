@@ -337,7 +337,7 @@ const app = require('../src/server');
   const homeText = await home.text();
   // Yomi identity and the two equal actions: API link + copyable manifest.
   assert.ok(homeText.includes('<title>Yomi') && homeText.includes('anime-kitsu'));
-  assert.ok(homeText.includes('Yomi is a fork of'), 'homepage uses Yomi as the product name');
+  assert.ok(homeText.includes('Yomi stands on the work of'), 'homepage uses Yomi as the product name');
   assert.ok(homeText.includes('href="/v4/anime/5114"'), 'homepage links the API starter');
   assert.ok(homeText.includes('id="manifest-url"') && homeText.includes('/manifest.json'));
   assert.ok(homeText.includes('id="copy-manifest"') && homeText.includes('>Copy</button>'));

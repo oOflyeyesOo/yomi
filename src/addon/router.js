@@ -170,7 +170,7 @@ const CATALOGS = [
 
 const MANIFEST = {
   id: 'yomi.anime-meta',
-  version: '0.6.0',
+  version: require('../../package.json').version,
   name: 'Yomi',
   description: 'Self-hosted anime catalogs and metadata with Kitsu, AniList and AniDB ID support.',
   resources: ['catalog', 'meta'],

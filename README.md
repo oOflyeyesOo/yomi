@@ -2,25 +2,27 @@
 
 ![Yomi banner: a black cat at a laptop between a server rack and a phone, with anime cards travelling along a film strip](public/yomi-banner.svg)
 
-## Your anime API and Stremio addon, together
+## Anime catalogs for AIOStreams, and a Jikan-compatible API
 
-Yomi is a small anime service you run on your own machine or server. It speaks
-the Jikan v4 API format, fetches MyAnimeList information when needed, and keeps
-a local SQLite cache. It also includes a Stremio anime addon, so the same
-container can power both your anime tools and your TV browsing.
+Yomi is a small anime service you run on your own machine or server. Add its
+manifest to AIOStreams for browsable catalogs and richer title pages, and use
+the same instance as a Jikan v4-compatible API. One Node + SQLite container
+serves both, with one data volume to back up.
 
-Think of it as your own anime hub: familiar API access for apps that already
-speak Jikan, plus browsable catalogs and richer title pages in Stremio. No
-separate addon service to install, and no MongoDB or Typesense sidecars to
-look after.
+It is a standalone project: familiar API access for apps that already speak
+Jikan, plus Stremio-format metadata that AIOStreams, Stremio, and Nuvio can
+consume. No separate addon service to install, and no MongoDB or Typesense
+sidecars to look after.
 
 ### What Yomi makes possible
 
+- **Add anime to AIOStreams.** Paste the manifest URL into AIOStreams
+  (Addons → Add by URL) for seasonal picks, popular and highly rated shows,
+  movies, search, trends, and upcoming titles. The same manifest works in
+  Stremio or Nuvio if you connect those apps directly.
 - **Keep using Jikan-based tools.** Point an app that already supports Jikan at
   your Yomi `/v4` address. Yomi fetches and caches MyAnimeList data for your
   instance instead of making every tool use a shared endpoint.
-- **Browse anime in Stremio.** Add the built-in addon for seasonal picks,
-  popular and highly rated shows, movies, search, trends, and upcoming titles.
 - **Open richer title pages.** Alongside the title and artwork, pages can show
   a synopsis, genres, year, cast, trailer, and episode list. IMDb references
   and a logo appear when matching information is available.
@@ -36,13 +38,13 @@ look after.
 
 ### One service, two ways in
 
-The Jikan-compatible API lives under `/v4`. The Stremio addon is at the root:
-`/manifest.json`, `/catalog/...`, and `/meta/...`. Both use one process, one
-port, and the same persistent data folder.
+The addon manifest is at the root: `/manifest.json`, with `/catalog/...` and
+`/meta/...` behind it. The Jikan-compatible API lives under `/v4`. Both use one
+process, one port, and the same persistent data folder.
 
-**Jump to:** [Quick start](#quick-start) · [What the API does](#what-the-api-does) ·
-[Stremio features](#the-stremio-addon) · [How Yomi compares](#how-yomi-compares) ·
-[Settings](#settings) · [Reference](#reference)
+**Jump to:** [Quick start](#quick-start) · [Add to AIOStreams](#add-yomi-to-aiostreams) ·
+[What the API does](#what-the-api-does) · [The addon](#the-addon) ·
+[How Yomi compares](#how-yomi-compares) · [Settings](#settings) · [Reference](#reference)
 
 ## Quick start
 
@@ -76,8 +78,19 @@ volumes:
   yomi-data:
 ```
 
-The AIOStreams stack uses this published image too: it pulls Yomi rather than
-building a second copy locally.
+### Add Yomi to AIOStreams
+
+AIOStreams accepts any Stremio-format manifest as a custom addon:
+
+1. Open your AIOStreams configuration page.
+2. Under **Addons**, choose **Add by URL** (called **Custom addon** in
+   Configure Options).
+3. Paste `http://<your-host>:3000/manifest.json` and choose **Save changes**.
+
+A `localhost` manifest only works from a self-hosted AIOStreams on the same
+machine; a public AIOStreams instance needs a Yomi address it can reach. To
+connect an app directly instead, use the same manifest in Stremio (Add-ons →
+Install from URL) or Nuvio.
 
 ## What the API does
 
@@ -131,11 +144,12 @@ pauses 2 seconds between MyAnimeList requests (`INDEX_DELAY_MS`), and rebuilds
 its queue every 6 hours (`INDEX_CYCLE_MS`). Set `INDEXER_ENABLED=false` to turn
 the crawl off.
 
-## The Stremio addon
+## The addon
 
-Yomi includes its own Stremio addon. Install the addon from the same host and
-port as the API; there is no second anime service to configure or keep running.
-The addon offers catalog browsing and a title page for anime and movies.
+Yomi includes its own Stremio-format addon. Point AIOStreams, Stremio, or Nuvio
+at the manifest from the same host and port as the API; there is no second
+anime service to configure or keep running. The addon offers catalog browsing
+and a title page for anime and movies.
 
 ### Catalogs for different kinds of browsing
 
@@ -144,7 +158,7 @@ The addon offers catalog browsing and a title page for anime and movies.
 | What's airing now | **Top Airing**, based on the current MAL season |
 | Popular or highly rated picks | **Most Popular** and **Highest Rated** |
 | Films | **Top Movies** |
-| Something specific | **Anime Search** inside Stremio |
+| Something specific | **Anime Search** in the addon |
 | What's catching on or coming soon | **Yomi Trending**, **Yomi Upcoming**, and **AniList Trending** / **AniList Most Popular** |
 | Shorter or special releases | **Yomi OVAs** and **Yomi Specials** |
 | Continue browsing from recent activity | **Last videos**, a resume-style catalog based on the IDs Stremio provides |
@@ -235,9 +249,6 @@ who runs the service and how many pieces you want to manage:
 - **Separate anime-kitsu / anime-meta components:** running addons or services
   separately means more pieces to configure and look after. Yomi folds its
   Stremio addon into the Yomi service, sharing the image, port, and data volume.
-- **Upstream Kagami API:** Kagami is the API foundation Yomi forked. Yomi keeps
-  the Jikan-compatible API and adds the built-in Stremio addon and cross-source
-  metadata experience described here.
 
 Yomi's tradeoff is straightforward: more control and a combined API-plus-addon
 setup in exchange for looking after one self-hosted service. It is a fit if you
@@ -248,13 +259,14 @@ you do not want to run a server at all.
 
 The homepage at <http://localhost:3000> puts both entries side by side.
 
+- **AIOStreams addon:** copy `http://localhost:3000/manifest.json` (the
+  homepage Copy button fills in this instance's address) and add it in
+  AIOStreams under **Addons → Add by URL** (Custom addon). The same manifest
+  works directly in Stremio or Nuvio. The addon runs on the same host and
+  calls Yomi's own `/v4` API behind the scenes.
 - **API:** open <http://localhost:3000/v4/anime/5114> (Fullmetal Alchemist:
   Brotherhood) to see the Jikan v4 shape, or check from a shell with
   `curl -s http://localhost:3000/v4/anime/5114`.
-- **Stremio addon:** copy `http://localhost:3000/manifest.json` (the homepage
-  Copy button fills in this instance's address) and paste it into Stremio's
-  add-on field, then browse a catalog or open a title. The addon runs on the
-  same host and calls Yomi's own `/v4` API behind the scenes.
 
 Check service status with `curl -s http://localhost:3000/health`.
 
@@ -267,6 +279,8 @@ want to change:
 | --- | --- | --- |
 | `PORT` | `3000` | If Yomi should listen on a different container port |
 | `DB_PATH` | `/app/data/cache.db` in Docker | If the cache database should live somewhere else |
+| `CACHE_TTL_MS` | `604800000` (7 days) | How long a cached item stays fresh before it is refreshed |
+| `CACHE_STALE_GRACE_MS` | `3600000` (1 hour) | How long a stale copy is still served while a refresh runs or fails |
 | `ADMIN_TOKEN` | *(not set)* | Set a private token to enable the admin endpoints |
 | `ALLOWED_ORIGINS` | `https://an0ncer.github.io` | If a browser-based app on another site needs API access |
 | `STRICT_ORIGIN` | `false` | Set to `true` to reject API requests that send no `Origin` header |
@@ -289,7 +303,8 @@ persistent volume. For the complete configuration list, see
 
 ## Run from source
 
-For development, install Node.js 22.13 or newer (Node 24 recommended), then run:
+For development, install Node.js 22.13 or newer (the Docker image uses Node
+24), then run:
 
 ```bash
 npm install
@@ -312,7 +327,7 @@ npm test
 - **The API says `403 Origin not allowed`:** add the browser app's exact site
   address to `ALLOWED_ORIGINS`. Separate multiple addresses with commas.
   Requests from tools such as `curl` do not normally send an Origin header.
-- **Stremio catalogs are empty after first start:** Yomi needs internet access
+- **Addon catalogs are empty after first start:** Yomi needs internet access
   to download its initial matching datasets. Give the refresh some time, then
   check `crosswalkEntries` in `/health` for progress.
 - **An episode list, IMDb match, or logo is missing:** these enrichments depend
@@ -334,18 +349,17 @@ in this repository:
   experimental PHP-based full-Jikan track; it is not required for the Node
   Yomi service described here.
 - [LICENSE](LICENSE) — MIT license text.
-- [API routes](src/api/), [Stremio addon](src/addon/),
+- [API routes](src/api/), [addon](src/addon/),
   [configuration defaults](src/config.js), and [service wiring](src/server.js).
 
 ## License
 
-MIT, inherited from [`AN0NCER/kagami-api`](https://github.com/AN0NCER/kagami-api).
-See [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE).
 
 ## Credits
 
-- **AN0NCER/kagami-api** - upstream fork base this project descends from: the scrapers,
-  cache design and endpoint layout (MIT; see License above).
+- **AN0NCER/kagami-api** - the original scrapers, cache design, and endpoint
+  layout that seeded Yomi (MIT; see License above).
   <https://github.com/AN0NCER/kagami-api>
 - **Jikan** - parser selectors follow the Jikan project.
   <https://github.com/jikan-me/jikan>

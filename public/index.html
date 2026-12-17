@@ -5,8 +5,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="robots" content="noindex">
-    <meta name="description" content="Yomi: a self-hosted anime API in the Jikan v4 format and a Stremio catalog and metadata addon, on one port.">
-    <title>Yomi - anime API and Stremio addon</title>
+    <meta name="description" content="Yomi: a self-hosted anime addon for AIOStreams, Stremio and Nuvio, plus a Jikan v4-compatible API, on one port.">
+    <title>Yomi - anime addon for AIOStreams and Jikan API</title>
     <style>
         :root {
             --bg: #0c0f15;
@@ -352,27 +352,27 @@
 
         <header class="intro">
             <h1>Yomi</h1>
-            <p class="tagline">Anime API and Stremio addon, on one port.</p>
-            <p class="lede">Yomi answers Jikan v4 requests from a local SQLite cache and serves a Stremio catalog and metadata addon from the same process.</p>
+            <p class="tagline">Anime catalogs for AIOStreams, and a Jikan API, on one port.</p>
+            <p class="lede">Yomi serves a Stremio-format catalog and metadata addon and answers Jikan v4 requests from a local SQLite cache in the same process.</p>
         </header>
 
         <section class="paths" aria-label="Two ways to use this instance">
             <article class="path">
-                <h2>Use the API</h2>
-                <p>Requests keep the Jikan v4 shape, so clients that already speak Jikan work without changes.</p>
-                <a class="action" href="/v4/anime/5114">Open /v4/anime/5114</a>
-                <p class="note">Returns the anime record for Fullmetal Alchemist: Brotherhood.</p>
-                <p class="note">Also available: <a href="/v4/top/anime">/v4/top/anime</a>, <a href="/v4/seasons/now">/v4/seasons/now</a>, <a href="/v4/producers">/v4/producers</a>.</p>
-            </article>
-            <article class="path">
-                <h2>Add the Stremio addon</h2>
-                <p>Install this instance in Stremio with its manifest URL.</p>
+                <h2>Add to AIOStreams</h2>
+                <p>Paste this manifest URL under Addons → Add by URL in AIOStreams. The same manifest works directly in Stremio or Nuvio.</p>
                 <div class="copy">
                     <code id="manifest-url" class="url" tabindex="0" aria-label="Manifest URL for this instance">/manifest.json</code>
                     <button id="copy-manifest" class="action" type="button">Copy</button>
                 </div>
                 <p class="note" id="copy-status" role="status"></p>
                 <p class="note"><a href="/manifest.json">Open /manifest.json</a> to check the addon description.</p>
+            </article>
+            <article class="path">
+                <h2>Use the API</h2>
+                <p>Requests keep the Jikan v4 shape, so clients that already speak Jikan work without changes.</p>
+                <a class="action" href="/v4/anime/5114">Open /v4/anime/5114</a>
+                <p class="note">Returns the anime record for Fullmetal Alchemist: Brotherhood.</p>
+                <p class="note">Also available: <a href="/v4/top/anime">/v4/top/anime</a>, <a href="/v4/seasons/now">/v4/seasons/now</a>, <a href="/v4/producers">/v4/producers</a>.</p>
             </article>
         </section>
         <section class="status" aria-labelledby="status-title">
@@ -398,7 +398,7 @@
         </section>
 
         <footer>
-            <p>Yomi is a fork of <a href="https://github.com/AN0NCER/kagami-api">AN0NCER/kagami-api</a> (MIT). Parser selectors follow <a href="https://github.com/jikan-me/jikan">Jikan</a>. The Stremio addon is adapted from the standalone anime-meta service, with <a href="https://github.com/TheBeastLT/stremio-kitsu-anime">anime-kitsu</a> as its feature reference. Datasets: <a href="https://github.com/Fribb/anime-lists">Fribb anime-lists</a>, <a href="https://github.com/Goldenfreddy0703/Otaku-Mappings">Otaku-Mappings</a>, <a href="https://github.com/anibridge/anibridge-mappings">AniBridge</a>, and Kitsu snapshots.</p>
+            <p>Yomi stands on the work of <a href="https://github.com/AN0NCER/kagami-api">AN0NCER/kagami-api</a> (MIT). Parser selectors follow <a href="https://github.com/jikan-me/jikan">Jikan</a>. The addon draws on the anime-meta design, with <a href="https://github.com/TheBeastLT/stremio-kitsu-anime">anime-kitsu</a> as its feature reference. Datasets: <a href="https://github.com/Fribb/anime-lists">Fribb anime-lists</a>, <a href="https://github.com/Goldenfreddy0703/Otaku-Mappings">Otaku-Mappings</a>, <a href="https://github.com/anibridge/anibridge-mappings">AniBridge</a>, and Kitsu snapshots.</p>
         </footer>
     </main>
 
@@ -422,7 +422,7 @@
             };
 
             const markCopied = () => {
-                copyStatus.textContent = 'Manifest URL copied. Paste it into Stremio’s addon field.';
+                copyStatus.textContent = 'Manifest URL copied. Paste it into AIOStreams under Addons → Add by URL.';
                 button.textContent = 'Copied';
                 clearTimeout(resetTimer);
                 resetTimer = setTimeout(() => { button.textContent = 'Copy'; }, 2000);

@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 360" width="1320" height="360" role="img" aria-label="Yomi: a black cat at a laptop between an API server rack and a phone. Anime cards travel along a film strip from the server to the phone.">
-  <title>Yomi — anime API and Stremio addon</title>
+  <title>Yomi — anime API and AIOStreams addon</title>
   <defs>
     <radialGradient id="yomi-bg" cx="58%" cy="44%" r="62%">
       <stop offset="0" stop-color="#5fbef3" stop-opacity=".12"/>
@@ -34,7 +34,7 @@
   <g font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif">
     <text x="56" y="158" font-size="88" font-weight="700" letter-spacing="2" fill="#e8eaed">Yomi</text>
     <path d="M58 180 C 112 175, 182 184, 238 177" fill="none" stroke="#5fbef3" stroke-width="3" stroke-linecap="round" opacity=".8"/>
-    <text x="58" y="216" font-size="20" fill="#8b93a1">anime API + Stremio addon</text>
+    <text x="58" y="216" font-size="20" fill="#8b93a1">anime API + AIOStreams addon</text>
 
     <g>
       <rect x="56" y="246" width="218" height="34" rx="17" fill="#151a24" stroke="#d9e1ee" stroke-opacity=".14"/>

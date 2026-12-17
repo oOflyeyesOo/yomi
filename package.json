@@ -1,7 +1,7 @@
 {
   "name": "yomi",
   "version": "1.1.0",
-  "description": "Yomi — a lean self-hosted MyAnimeList API (Jikan v4 compatible) with a SQLite cache. Fork of AN0NCER/kagami-api.",
+  "description": "Yomi — a self-hosted anime API (Jikan v4 compatible) and Stremio-format addon for AIOStreams, Stremio and Nuvio, with a SQLite cache.",
   "main": "src/server.js",
   "scripts": {
     "start": "node src/server.js",
