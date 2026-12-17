@@ -1,5 +1,7 @@
 # Yomi
 
+![Yomi banner: a black cat at a laptop between a server rack and a phone, with anime cards travelling along a film strip](public/yomi-banner.svg)
+
 ## Your anime API and Stremio addon, together
 
 Yomi is a small anime service you run on your own machine or server. It speaks
@@ -109,6 +111,26 @@ it is not a promise that every title is already stored. A title Yomi has never
 seen, or a cache that has aged beyond its grace period, may still need a live
 upstream request.
 
+### Studio discovery
+
+Yomi also covers studios (producers). The routes are:
+
+- `GET /v4/producers` - the MyAnimeList studio list with pagination, plus a
+  studio catalog when you pass any of `order_by`, `sort`, `founded_from`,
+  `founded_to`, `adult`, `sfw`, or `role`. The catalog includes companies with
+  at least `INDEX_MIN_TITLES` titles (10 by default) and lists studios only
+  unless `role=all`.
+- `GET /v4/producers/:id` and `GET /v4/producers/:id/full` - a studio record and
+  a richer page with stats, genres, years, and top titles.
+- `GET /v4/producers/:id/anime` - the studio's titles with filters.
+- `GET /v4/producers/:id/similar` - studios with a similar genre mix.
+
+A background indexer walks studio pages one at a time so the catalog fills in
+without blocking requests. It is on by default, starts a few seconds after boot,
+pauses 2 seconds between MyAnimeList requests (`INDEX_DELAY_MS`), and rebuilds
+its queue every 6 hours (`INDEX_CYCLE_MS`). Set `INDEXER_ENABLED=false` to turn
+the crawl off.
+
 ## The Stremio addon
 
 Yomi includes its own Stremio addon. Install the addon from the same host and
@@ -165,6 +187,22 @@ A missing logo or episode match does not prevent the main anime details from
 being shown. The addon is designed to add useful context where sources line up,
 not to hide a title when an optional enrichment is missing.
 
+### Metadata only
+
+The addon declares only the `catalog` and `meta` resources; it does not serve
+streams or subtitles. Subtitles are left to a dedicated add-on such as
+BttrSubs. Episode entries are built from Kitsu data when a match exists, or
+synthesized from the MyAnimeList episode count, so they are metadata rather
+than playable links.
+
+Some enrichment is optional and off unless you configure it:
+
+- A logo is added only when the episode mapping reaches a TVDB ID and
+  `FANART_APIKEY` is set.
+- An IMDb ID gap can be filled from a local Lumiere-style index only when
+  `LUMIERE_API_BASE` is set. Matching is exact normalized title plus year; a
+  near miss is left blank rather than guessed.
+
 ### Local datasets and refreshes
 
 Yomi refreshes its addon datasets when they are missing or stale at startup,
@@ -207,10 +245,17 @@ you do not want to run a server at all.
 
 ## Try both sides
 
-Check the service and addon description with `curl -s http://localhost:3000/health`
-and `curl -s http://localhost:3000/manifest.json`. In Stremio, add the addon
-using that `/manifest.json` URL, then browse a catalog or open a title. It uses
-the same host and calls Yomi's own `/v4` API behind the scenes.
+The homepage at <http://localhost:3000> puts both entries side by side.
+
+- **API:** open <http://localhost:3000/v4/anime/5114> (Fullmetal Alchemist:
+  Brotherhood) to see the Jikan v4 shape, or check from a shell with
+  `curl -s http://localhost:3000/v4/anime/5114`.
+- **Stremio addon:** copy `http://localhost:3000/manifest.json` (the homepage
+  Copy button fills in this instance's address) and paste it into Stremio's
+  add-on field, then browse a catalog or open a title. The addon runs on the
+  same host and calls Yomi's own `/v4` API behind the scenes.
+
+Check service status with `curl -s http://localhost:3000/health`.
 
 ## Settings
 
@@ -223,8 +268,19 @@ want to change:
 | `DB_PATH` | `/app/data/cache.db` in Docker | If the cache database should live somewhere else |
 | `ADMIN_TOKEN` | *(not set)* | Set a private token to enable the admin endpoints |
 | `ALLOWED_ORIGINS` | `https://an0ncer.github.io` | If a browser-based app on another site needs API access |
+| `STRICT_ORIGIN` | `false` | Set to `true` to reject API requests that send no `Origin` header |
+| `RATE_LIMIT_PER_MIN` | `180` | Per-IP request budget reported in `X-RateLimit-*` headers; `0` turns the headers off |
+| `RATE_LIMIT_ENFORCE` | `false` | Set to `true` to return HTTP 429 when the budget is exceeded |
+| `TRUST_PROXY` | `false` | Set to `true` only behind a proxy you control, so `X-Forwarded-For` sets the client address |
+| `YOMI_BASE_URL` | `http://127.0.0.1:<PORT>/v4` | Override the `/v4` base the addon calls, for example behind a reverse proxy |
 | `ANIME_META_DATA_DIR` | Folder containing `DB_PATH` | If addon datasets should live in a different folder |
 | `ANIME_META_REFRESH_DISABLED` | `false` | Set to `true` to pause automatic addon dataset refreshes |
+| `INDEXER_ENABLED` | `true` | Set to `false` to stop the background studio crawl |
+| `INDEX_DELAY_MS` | `2000` | Pause between studio requests to MyAnimeList |
+| `INDEX_CYCLE_MS` | `21600000` (6 hours) | How often the studio queue is rebuilt |
+| `INDEX_MIN_TITLES` | `10` | Studios with fewer titles stay out of the catalog |
+| `FANART_APIKEY` | *(not set)* | Set to enable logo lookups on FanArt.tv |
+| `LUMIERE_API_BASE` | *(not set)* | Set to a local LumiereDB base URL to fill missing IMDb IDs |
 
 The Docker example already stores the database and addon datasets on the same
 persistent volume. For the complete configuration list, see
@@ -232,7 +288,7 @@ persistent volume. For the complete configuration list, see
 
 ## Run from source
 
-For development, install Node.js 18 or newer, then run:
+For development, install Node.js 22.13 or newer (Node 24 recommended), then run:
 
 ```bash
 npm install
@@ -277,8 +333,6 @@ in this repository:
   experimental PHP-based full-Jikan track; it is not required for the Node
   Yomi service described here.
 - [LICENSE](LICENSE) — MIT license text.
-- [README.ru.md](README.ru.md) — Russian translation; it may not yet describe
-  the newer built-in addon.
 - [API routes](src/api/), [Stremio addon](src/addon/),
   [configuration defaults](src/config.js), and [service wiring](src/server.js).
 
@@ -291,9 +345,16 @@ See [LICENSE](LICENSE).
 
 - **AN0NCER/kagami-api** - upstream fork base this project descends from: the scrapers,
   cache design and endpoint layout (MIT; see License above).
-- **anime-kitsu** - Stremio addon whose catalog/meta features were absorbed into the
-  sibling anime-meta addon; an idea and feature source for this stack's anime
-  metadata work.
-- **anime-meta** - the internal adapter design the sibling service is built on.
-- **Nightly-refresh dataset sources** - Fribb anime-lists crosswalk data,
-  Otaku-Mappings, and AniBridge.
+  <https://github.com/AN0NCER/kagami-api>
+- **Jikan** - parser selectors follow the Jikan project.
+  <https://github.com/jikan-me/jikan>
+- **anime-meta** - standalone Stremio metadata service whose design was
+  incorporated into Yomi's built-in addon. (No public repository is linked.)
+- **anime-kitsu** - Stremio addon whose catalog and metadata features influenced
+  Yomi's addon. <https://github.com/TheBeastLT/stremio-kitsu-anime> (checked at
+  commit `1420ccb`).
+- **Fribb anime-lists** - crosswalk data. <https://github.com/Fribb/anime-lists>
+- **Otaku-Mappings** - gap-fill cross-source links.
+  <https://github.com/Goldenfreddy0703/Otaku-Mappings>
+- **AniBridge** - episode mappings. <https://github.com/anibridge/anibridge-mappings>
+- **Kitsu** - selected catalog snapshots (trending, upcoming, OVA, specials).

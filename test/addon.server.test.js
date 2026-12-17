@@ -242,6 +242,7 @@ const app = require('../src/server');
   // Manifest parity surface
   r = await get('/manifest.json');
   assert.strictEqual(r.status, 200);
+  assert.strictEqual(r.body.name, 'Yomi');
   assert.deepStrictEqual(r.body.idPrefixes, ['kitsu:', 'mal:', 'anilist:', 'anidb:']);
   const catalogIds = r.body.catalogs.map((c) => c.id);
   assert.ok(catalogIds.includes('yomi-search') && catalogIds.includes('yomi-last-videos'));
@@ -334,7 +335,16 @@ const app = require('../src/server');
   const home = await fetch(base + '/');
   assert.strictEqual(home.status, 200);
   const homeText = await home.text();
-  assert.ok(homeText.includes('Tunime API') && homeText.includes('anime-kitsu'));
+  // Yomi identity and the two equal actions: API link + copyable manifest.
+  assert.ok(homeText.includes('<title>Yomi') && homeText.includes('anime-kitsu'));
+  assert.ok(homeText.includes('Yomi is a fork of'), 'homepage uses Yomi as the product name');
+  assert.ok(homeText.includes('href="/v4/anime/5114"'), 'homepage links the API starter');
+  assert.ok(homeText.includes('id="manifest-url"') && homeText.includes('/manifest.json'));
+  assert.ok(homeText.includes('id="copy-manifest"') && homeText.includes('>Copy</button>'));
+  // Credits name the fork base and the mapped datasets.
+  assert.ok(homeText.includes('AN0NCER/kagami-api') && homeText.includes('jikan-me/jikan'));
+  assert.ok(homeText.includes('Fribb/anime-lists') && homeText.includes('Otaku-Mappings'));
+  assert.ok(homeText.includes('anibridge/anibridge-mappings') && homeText.includes('stremio-kitsu-anime'));
 
   const getWithOrigin = (p) => new Promise((resolve, reject) => {
     http.get(base + p, { headers: { origin: 'https://evil.example' } }, (res) => {

@@ -1,0 +1,188 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 360" width="1320" height="360" role="img" aria-label="Yomi: a black cat at a laptop between an API server rack and a phone. Anime cards travel along a film strip from the server to the phone.">
+  <title>Yomi — anime API and Stremio addon</title>
+  <defs>
+    <radialGradient id="yomi-bg" cx="58%" cy="44%" r="62%">
+      <stop offset="0" stop-color="#5fbef3" stop-opacity=".12"/>
+      <stop offset="1" stop-color="#5fbef3" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="yomi-screen" cx="50%" cy="50%" r="50%">
+      <stop offset="0" stop-color="#5fbef3" stop-opacity=".28"/>
+      <stop offset="1" stop-color="#5fbef3" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="yomi-soft" x="-60%" y="-60%" width="220%" height="220%">
+      <feGaussianBlur stdDeviation="12"/>
+    </filter>
+    <style>
+      .yomi-led { animation: yomi-led 3.4s ease-in-out infinite; }
+      .yomi-led:nth-of-type(2n) { animation-delay: .9s; }
+      .yomi-led:nth-of-type(3n) { animation-delay: 1.7s; }
+      .yomi-card { animation: yomi-bob 6s ease-in-out infinite; }
+      .yomi-card:nth-of-type(2) { animation-delay: 1.2s; }
+      .yomi-card:nth-of-type(3) { animation-delay: 2.4s; }
+      .yomi-glow { animation: yomi-glow 5s ease-in-out infinite; }
+      @keyframes yomi-led { 50% { opacity: .25; } }
+      @keyframes yomi-bob { 50% { translate: 0 -3px; } }
+      @keyframes yomi-glow { 50% { opacity: .7; } }
+      @media (prefers-reduced-motion: reduce) {
+        .yomi-led, .yomi-card, .yomi-glow { animation: none; }
+      }
+    </style>
+  </defs>
+
+  <rect width="1320" height="360" fill="#0c0f15"/>
+  <rect width="1320" height="360" fill="url(#yomi-bg)"/>
+
+  <!-- wordmark -->
+  <g font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif">
+    <text x="56" y="158" font-size="88" font-weight="700" letter-spacing="2" fill="#e8eaed">Yomi</text>
+    <path d="M58 180 C 112 175, 182 184, 238 177" fill="none" stroke="#5fbef3" stroke-width="3" stroke-linecap="round" opacity=".8"/>
+    <text x="58" y="216" font-size="20" fill="#8b93a1">anime API + Stremio addon</text>
+
+    <g>
+      <rect x="56" y="246" width="218" height="34" rx="17" fill="#151a24" stroke="#d9e1ee" stroke-opacity=".14"/>
+      <circle cx="76" cy="263" r="4" fill="#5fbef3"/>
+      <text x="90" y="268" font-size="14" fill="#e8eaed" font-family="ui-monospace, 'Cascadia Mono', Consolas, monospace">/v4/anime/5114</text>
+    </g>
+    <g>
+      <rect x="56" y="290" width="218" height="34" rx="17" fill="#151a24" stroke="#d9e1ee" stroke-opacity=".14"/>
+      <circle cx="76" cy="307" r="4" fill="#2ECC8A"/>
+      <text x="90" y="312" font-size="14" fill="#e8eaed" font-family="ui-monospace, 'Cascadia Mono', Consolas, monospace">/manifest.json</text>
+    </g>
+  </g>
+
+  <!-- scene -->
+  <g transform="translate(320 0)">
+    <ellipse cx="500" cy="250" rx="120" ry="70" fill="url(#yomi-screen)" class="yomi-glow"/>
+    <ellipse cx="833" cy="238" rx="52" ry="66" fill="url(#yomi-screen)" opacity=".5"/>
+
+    <!-- dust -->
+    <g fill="#d9e1ee">
+      <circle cx="140" cy="86" r="1.2" opacity=".1"/>
+      <circle cx="262" cy="58" r="1" opacity=".08"/>
+      <circle cx="598" cy="66" r="1.4" opacity=".09"/>
+      <circle cx="706" cy="48" r="1" opacity=".07"/>
+      <circle cx="884" cy="86" r="1.2" opacity=".1"/>
+      <circle cx="942" cy="204" r="1" opacity=".06"/>
+      <circle cx="356" cy="238" r="1" opacity=".06"/>
+      <circle cx="758" cy="262" r="1.2" opacity=".07"/>
+    </g>
+
+    <!-- ground -->
+    <ellipse cx="500" cy="314" rx="98" ry="7" fill="#000" opacity=".45" filter="url(#yomi-soft)"/>
+    <path d="M40 312 C 220 307, 380 316, 520 311 S 820 307, 960 312" fill="none" stroke="#d9e1ee" stroke-opacity=".14" stroke-width="1.4" stroke-linecap="round"/>
+
+    <!-- film strip -->
+    <path d="M208 200 C 320 122, 640 108, 790 182" fill="none" stroke="#1a202c" stroke-width="38" stroke-linecap="round"/>
+    <g fill="none" stroke="#d9e1ee" stroke-linecap="round">
+      <path d="M208 200 C 320 122, 640 108, 790 182" transform="translate(0 -19)" stroke-opacity=".2" stroke-width="1"/>
+      <path d="M208 200 C 320 122, 640 108, 790 182" transform="translate(0 19)" stroke-opacity=".2" stroke-width="1"/>
+      <path d="M208 200 C 320 122, 640 108, 790 182" transform="translate(0 -13)" stroke-opacity=".28" stroke-width="2.2" stroke-dasharray="3 11" stroke-linecap="butt"/>
+      <path d="M208 200 C 320 122, 640 108, 790 182" transform="translate(0 13)" stroke-opacity=".28" stroke-width="2.2" stroke-dasharray="3 11" stroke-linecap="butt"/>
+    </g>
+
+    <!-- cards on the strip -->
+    <g class="yomi-card" transform="translate(297 161) rotate(-16)">
+      <rect x="-17" y="-23" width="34" height="46" rx="4" fill="#10141c" stroke="#d9e1ee" stroke-opacity=".28"/>
+      <path d="M-17 -19 a4 4 0 0 1 4 -4 h26 a4 4 0 0 1 4 4 v7 h-34 z" fill="#9d7bff" opacity=".8"/>
+      <line x1="-11" y1="-2" x2="9" y2="-2" stroke="#d9e1ee" stroke-opacity=".28" stroke-width="1.6"/>
+      <line x1="-11" y1="4" x2="4" y2="4" stroke="#d9e1ee" stroke-opacity=".28" stroke-width="1.6"/>
+      <circle cx="10" cy="14" r="1.6" fill="#5fbef3" opacity=".9"/>
+    </g>
+    <g class="yomi-card" transform="translate(485 134) rotate(-2)">
+      <rect x="-17" y="-23" width="34" height="46" rx="4" fill="#10141c" stroke="#d9e1ee" stroke-opacity=".28"/>
+      <path d="M-17 -19 a4 4 0 0 1 4 -4 h26 a4 4 0 0 1 4 4 v7 h-34 z" fill="#ff7aa8" opacity=".8"/>
+      <line x1="-11" y1="-2" x2="9" y2="-2" stroke="#d9e1ee" stroke-opacity=".28" stroke-width="1.6"/>
+      <line x1="-11" y1="4" x2="4" y2="4" stroke="#d9e1ee" stroke-opacity=".28" stroke-width="1.6"/>
+      <circle cx="10" cy="14" r="1.6" fill="#F5C842" opacity=".9"/>
+    </g>
+    <g class="yomi-card" transform="translate(683 148) rotate(11)">
+      <rect x="-17" y="-23" width="34" height="46" rx="4" fill="#10141c" stroke="#d9e1ee" stroke-opacity=".28"/>
+      <path d="M-17 -19 a4 4 0 0 1 4 -4 h26 a4 4 0 0 1 4 4 v7 h-34 z" fill="#5fbef3" opacity=".8"/>
+      <line x1="-11" y1="-2" x2="9" y2="-2" stroke="#d9e1ee" stroke-opacity=".28" stroke-width="1.6"/>
+      <line x1="-11" y1="4" x2="4" y2="4" stroke="#d9e1ee" stroke-opacity=".28" stroke-width="1.6"/>
+      <circle cx="10" cy="14" r="1.6" fill="#2ECC8A" opacity=".9"/>
+    </g>
+
+    <!-- server rack -->
+    <g>
+      <rect x="96" y="150" width="100" height="162" rx="10" fill="#151a24" stroke="#d9e1ee" stroke-opacity=".35" stroke-width="1.6"/>
+      <g fill="#10141c" stroke="#d9e1ee" stroke-opacity=".16">
+        <rect x="108" y="162" width="76" height="32" rx="5"/>
+        <rect x="108" y="198" width="76" height="32" rx="5"/>
+        <rect x="108" y="234" width="76" height="32" rx="5"/>
+        <rect x="108" y="270" width="76" height="32" rx="5"/>
+      </g>
+      <g class="yomi-led">
+        <circle cx="120" cy="172" r="2.6" fill="#5fbef3"/>
+        <circle cx="120" cy="208" r="2.6" fill="#2ECC8A"/>
+        <circle cx="120" cy="244" r="2.6" fill="#F5C842"/>
+        <circle cx="120" cy="280" r="2.6" fill="#5fbef3"/>
+      </g>
+      <g stroke="#d9e1ee" stroke-opacity=".14" stroke-width="1" stroke-linecap="round">
+        <path d="M164 172 h12"/><path d="M164 208 h12"/><path d="M164 244 h12"/><path d="M164 280 h12"/>
+      </g>
+    </g>
+
+    <!-- cat -->
+    <g>
+      <path d="M546 296 C 592 302, 626 280, 620 254 C 616 238, 602 234, 596 244" fill="none" stroke="#d9e1ee" stroke-opacity=".16" stroke-width="16" stroke-linecap="round"/>
+      <path d="M546 296 C 592 302, 626 280, 620 254 C 616 238, 602 234, 596 244" fill="none" stroke="#050507" stroke-width="12" stroke-linecap="round"/>
+
+      <path d="M452 312 C 448 286, 456 262, 474 252 C 486 246, 514 246, 526 252 C 544 262, 552 286, 548 312 Z" fill="#050507" stroke="#d9e1ee" stroke-opacity=".28" stroke-width="2.2"/>
+
+      <path d="M472 186 L462 146 L498 170 Z" fill="#050507" stroke="#d9e1ee" stroke-opacity=".3" stroke-width="2"/>
+      <path d="M528 186 L538 146 L502 170 Z" fill="#050507" stroke="#d9e1ee" stroke-opacity=".3" stroke-width="2"/>
+      <path d="M476 182 L469 155 L493 172 Z" fill="#1a1216"/>
+      <path d="M524 182 L531 155 L507 172 Z" fill="#1a1216"/>
+
+      <circle cx="500" cy="205" r="35" fill="#050507" stroke="#d9e1ee" stroke-opacity=".3" stroke-width="2.2"/>
+
+      <g>
+        <ellipse cx="487" cy="206" rx="8.5" ry="9.5" fill="#c6f36b" opacity=".9"/>
+        <ellipse cx="513" cy="206" rx="8.5" ry="9.5" fill="#c6f36b" opacity=".9"/>
+        <ellipse cx="488" cy="208" rx="2.6" ry="6.8" fill="#0a0c05"/>
+        <ellipse cx="514" cy="208" rx="2.6" ry="6.8" fill="#0a0c05"/>
+        <circle cx="490.5" cy="202" r="1.4" fill="#fff" opacity=".85"/>
+        <circle cx="516.5" cy="202" r="1.4" fill="#fff" opacity=".85"/>
+      </g>
+
+      <path d="M497 218 L503 218 L500 222 Z" fill="#4a3238"/>
+      <path d="M500 222 q -4 4 -8 3 M500 222 q 4 4 8 3" fill="none" stroke="#d9e1ee" stroke-opacity=".22" stroke-width="1" stroke-linecap="round"/>
+
+      <g stroke="#d9e1ee" stroke-opacity=".28" stroke-width="1" stroke-linecap="round">
+        <path d="M480 215 L454 211"/>
+        <path d="M480 219 L456 224"/>
+        <path d="M520 215 L546 211"/>
+        <path d="M520 219 L544 224"/>
+      </g>
+    </g>
+
+    <!-- laptop -->
+    <g>
+      <path d="M458 262 L542 262 L554 306 L446 306 Z" fill="#121722" stroke="#d9e1ee" stroke-opacity=".35" stroke-width="1.6"/>
+      <path d="M462 262 L538 262" stroke="#5fbef3" stroke-opacity=".55" stroke-width="1.8" stroke-linecap="round"/>
+      <circle cx="500" cy="288" r="10" fill="none" stroke="#5fbef3" stroke-opacity=".5" stroke-width="1.4"/>
+      <path d="M496.5 283 L507 288 L496.5 293 Z" fill="#5fbef3" opacity=".75"/>
+      <rect x="440" y="302" width="120" height="10" rx="3" fill="#1b2130" stroke="#d9e1ee" stroke-opacity=".22"/>
+    </g>
+
+    <!-- phone -->
+    <g>
+      <path d="M816 168 A 22 22 0 0 1 850 168" fill="none" stroke="#2ECC8A" stroke-opacity=".38" stroke-width="1.6" stroke-linecap="round"/>
+      <path d="M808 159 A 32 32 0 0 1 858 159" fill="none" stroke="#2ECC8A" stroke-opacity=".24" stroke-width="1.6" stroke-linecap="round"/>
+      <g transform="rotate(-7 833 238)">
+        <rect x="800" y="176" width="66" height="124" rx="12" fill="#0d1119" stroke="#d9e1ee" stroke-opacity=".38" stroke-width="1.6"/>
+        <rect x="806" y="186" width="54" height="100" rx="6" fill="#0e1520"/>
+        <path d="M826 182 h14" stroke="#d9e1ee" stroke-opacity=".3" stroke-width="2" stroke-linecap="round"/>
+        <rect x="812" y="194" width="42" height="58" rx="4" fill="#151a24" stroke="#d9e1ee" stroke-opacity=".3"/>
+        <path d="M812 198 a4 4 0 0 1 4 -4 h34 a4 4 0 0 1 4 4 v10 h-42 z" fill="#ff7aa8" opacity=".85"/>
+        <line x1="816" y1="218" x2="850" y2="218" stroke="#d9e1ee" stroke-opacity=".3" stroke-width="1.6"/>
+        <line x1="816" y1="226" x2="842" y2="226" stroke="#d9e1ee" stroke-opacity=".3" stroke-width="1.6"/>
+        <circle cx="848" cy="202" r="1.6" fill="#F5C842"/>
+        <circle cx="833" cy="270" r="9" fill="#5fbef3" fill-opacity=".18" stroke="#5fbef3" stroke-opacity=".6"/>
+        <path d="M830 265 L838 270 L830 275 Z" fill="#5fbef3"/>
+        <path d="M823 280 h20" stroke="#d9e1ee" stroke-opacity=".25" stroke-width="2" stroke-linecap="round"/>
+      </g>
+    </g>
+  </g>
+</svg>

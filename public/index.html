@@ -5,1115 +5,537 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="robots" content="noindex">
-    <title>Tunime API</title>
+    <meta name="description" content="Yomi: a self-hosted anime API in the Jikan v4 format and a Stremio catalog and metadata addon, on one port.">
+    <title>Yomi - anime API and Stremio addon</title>
     <style>
         :root {
             --bg: #0c0f15;
             --bg-2: #151a24;
+            --panel: #121722;
+            --line: rgba(217, 225, 238, .12);
             --text: #e8eaed;
-            --muted: #8b93a1;
-            --ok: #22C55E;
+            --muted: #9aa3b2;
+            --faint: #79818f;
+            --blue: #5fbef3;
+            --ok: #2ECC8A;
+            --warn: #F5C842;
+            --bad: #ff8a8a;
+            --mono: ui-monospace, "Cascadia Mono", Consolas, "Liberation Mono", monospace;
         }
 
         * { box-sizing: border-box; }
 
-        html, body { height: 100%; }
+        html { -webkit-text-size-adjust: 100%; }
 
         body {
             margin: 0;
-            display: grid;
-            place-items: center;
-            padding: 16px;
+            min-height: 100dvh;
+            padding: 36px 20px 28px;
+            display: flex;
+            justify-content: center;
             background:
-                radial-gradient(70% 60% at 50% 42%, rgba(95, 190, 243, .07), transparent 70%),
-                radial-gradient(120% 100% at 50% 40%, var(--bg-2), var(--bg));
+                radial-gradient(70% 55% at 50% 24%, rgba(95, 190, 243, .08), transparent 70%),
+                radial-gradient(120% 100% at 50% 0%, var(--bg-2), var(--bg));
             color: var(--text);
-            font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+            font: 16px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
         }
 
-        main { width: min(920px, 100%); text-align: center; }
+        main { width: min(880px, 100%); }
 
-        .scene { position: relative; width: 100%; aspect-ratio: 800 / 430; }
-        canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+        a { color: var(--blue); text-decoration-thickness: 1px; text-underline-offset: 3px; }
+        a:hover { color: #8fd3f8; }
+        :focus-visible { outline: 2px solid var(--blue); outline-offset: 3px; border-radius: 4px; }
 
-        h1 { margin: 6px 0 4px; font-size: 22px; font-weight: 700; letter-spacing: .02em; }
-        p { margin: 0 auto; max-width: 520px; color: var(--muted); }
+        .hero { margin: 0 0 2px; }
+        .hero svg { display: block; width: 100%; height: auto; }
 
-        .pill {
-            display: inline-flex; align-items: center; gap: 8px; margin-top: 14px;
-            padding: 6px 12px; border-radius: 999px; background: rgba(34, 197, 94, .1);
-            color: var(--ok); font-size: 13px; font-weight: 600;
-        }
-        .pill::before {
-            content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor;
-            box-shadow: 0 0 10px currentColor;
-            animation: pulse 2s ease-in-out infinite;
+        h1 {
+            margin: 8px 0 4px;
+            font-size: clamp(2.1rem, 7vw, 2.8rem);
+            line-height: 1.05;
+            letter-spacing: -.02em;
+            font-weight: 700;
         }
 
-        .actions { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 12px; margin-top: 16px; }
-        .actions .pill { margin-top: 0; }
+        .tagline { margin: 0; font-size: 1.0625rem; color: var(--muted); }
+        .lede { margin: 10px 0 0; max-width: 62ch; color: #b7c0cd; }
 
-        .site {
-            display: inline-flex; align-items: center; gap: 8px;
-            padding: 9px 16px; border-radius: 999px;
-            background: linear-gradient(180deg, #2296f0 0%, #287bf1 100%);
-            box-shadow: inset 0 2px 4px rgba(255, 255, 255, .35), 0 6px 18px rgba(40, 123, 241, .3);
-            color: #fff; font-size: 14px; font-weight: 600; text-decoration: none;
-            transition: transform .15s ease, box-shadow .15s ease;
+        .paths {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 14px;
+            margin-top: 26px;
         }
-        .site:hover { transform: translateY(-1px); box-shadow: inset 0 2px 4px rgba(255, 255, 255, .35), 0 10px 24px rgba(40, 123, 241, .4); }
-        .site:active { transform: translateY(0); }
-        .site:focus-visible { outline: 2px solid #5fbef3; outline-offset: 3px; }
-        .site svg { width: 14px; height: 14px; }
 
-        footer { margin-top: 22px; font-size: 12px; color: var(--muted); }
+        .path {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            padding: 18px;
+            background: var(--panel);
+            border: 1px solid var(--line);
+            border-radius: 14px;
+        }
 
-        @keyframes pulse { 50% { opacity: .35; } }
+        .path h2 { margin: 0; font-size: 1rem; font-weight: 600; }
+        .path p { margin: 0; font-size: .9375rem; color: var(--muted); }
+        .path .note { font-size: .8125rem; color: var(--faint); }
+
+        .action {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            width: 100%;
+            min-height: 44px;
+            padding: 0 14px;
+            border: 0;
+            border-radius: 10px;
+            background: var(--blue);
+            color: #06131c;
+            font: inherit;
+            font-size: .9375rem;
+            font-weight: 600;
+            text-decoration: none;
+            cursor: pointer;
+        }
+        .action:hover { background: #82cff8; color: #06131c; }
+        .action:active { transform: translateY(1px); }
+
+        .copy { display: flex; flex-direction: column; gap: 8px; }
+        .copy .url {
+            display: block;
+            padding: 11px 12px;
+            border: 1px solid rgba(217, 225, 238, .2);
+            border-radius: 10px;
+            background: #0a0d13;
+            color: var(--text);
+            font: 12.5px/1.5 var(--mono);
+            overflow-wrap: anywhere;
+            user-select: text;
+        }
+        .copy .url:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+
+        .status {
+            margin-top: 22px;
+            padding: 18px;
+            background: rgba(18, 23, 34, .8);
+            border: 1px solid var(--line);
+            border-radius: 14px;
+        }
+
+        .status-head {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: baseline;
+            justify-content: space-between;
+            gap: 8px;
+        }
+
+        .status h2 { margin: 0; font-size: 1rem; font-weight: 600; }
+
+        .state { display: inline-flex; align-items: center; gap: 8px; margin: 0; font-size: .9375rem; }
+
+        .dot {
+            width: 8px;
+            height: 8px;
+            flex: none;
+            border-radius: 50%;
+            background: var(--faint);
+        }
+        [data-state="ok"] .dot { background: var(--ok); box-shadow: 0 0 10px rgba(46, 204, 138, .45); }
+        [data-state="pending"] .dot { background: var(--warn); }
+        [data-state="degraded"] .dot { background: var(--warn); }
+        [data-state="unreadable"] .dot { background: var(--warn); }
+        [data-state="offline"] .dot { background: var(--bad); }
+
+        .datasets {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 12px;
+            margin: 16px 0 0;
+            padding: 0;
+        }
+
+        .dataset {
+            margin: 0;
+            padding: 12px;
+            background: #0f131b;
+            border: 1px solid var(--line);
+            border-radius: 10px;
+        }
+        .dataset dt { margin: 0 0 6px; font-size: .75rem; color: var(--faint); }
+        .dataset dd { display: flex; align-items: center; gap: 8px; margin: 0; font-size: .875rem; }
+
+        .status .note { margin: 12px 0 0; font-size: .8125rem; color: var(--faint); }
+        .status .note a { color: var(--faint); }
+
+        footer {
+            margin-top: 26px;
+            padding-top: 16px;
+            border-top: 1px solid rgba(217, 225, 238, .08);
+            font-size: .8125rem;
+            line-height: 1.65;
+            color: var(--faint);
+        }
+        footer p { margin: 0; max-width: 78ch; }
+
+        .sr-only {
+            position: absolute;
+            width: 1px;
+            height: 1px;
+            margin: -1px;
+            padding: 0;
+            overflow: hidden;
+            clip: rect(0 0 0 0);
+            white-space: nowrap;
+            border: 0;
+        }
+
+        @keyframes yomi-led { 50% { opacity: .25; } }
+        @keyframes yomi-bob { 50% { translate: 0 -3px; } }
+        @keyframes yomi-glow { 50% { opacity: .7; } }
+
+        .yomi-led { animation: yomi-led 3.4s ease-in-out infinite; }
+        .yomi-card { animation: yomi-bob 6s ease-in-out infinite; }
+        .yomi-glow { animation: yomi-glow 5s ease-in-out infinite; }
+
+        @media (max-width: 720px) {
+            body { padding: 22px 16px 24px; }
+            .paths { grid-template-columns: 1fr; }
+            .datasets { grid-template-columns: 1fr; }
+        }
 
         @media (prefers-reduced-motion: reduce) {
-            .pill::before { animation: none; }
+            .yomi-led, .yomi-card, .yomi-glow { animation: none !important; }
         }
     </style>
 </head>
-
 <body>
     <main>
-        <div class="scene">
-            <canvas id="scene" role="img" aria-label="Black cat at a laptop between the API server and a phone: anime cards fly from the server to the phone above it, and the cat follows them with its gaze"></canvas>
+        <div class="hero">
+            <svg viewBox="0 0 1000 360" role="img" aria-labelledby="hero-art-title">
+                <title id="hero-art-title">A black cat at a laptop between a server rack and a phone. Anime cards travel along a film strip from the server to the phone.</title>
+                <defs>
+                    <radialGradient id="yomi-screen" cx="50%" cy="50%" r="50%">
+                        <stop offset="0" stop-color="#5fbef3" stop-opacity=".28"/>
+                        <stop offset="1" stop-color="#5fbef3" stop-opacity="0"/>
+                    </radialGradient>
+                    <filter id="yomi-soft" x="-60%" y="-60%" width="220%" height="220%">
+                        <feGaussianBlur stdDeviation="12"/>
+                    </filter>
+                </defs>
+
+                <ellipse cx="500" cy="250" rx="120" ry="70" fill="url(#yomi-screen)" class="yomi-glow"/>
+                <ellipse cx="833" cy="238" rx="52" ry="66" fill="url(#yomi-screen)" opacity=".5"/>
+
+                <g fill="#d9e1ee">
+                    <circle cx="140" cy="86" r="1.2" opacity=".1"/>
+                    <circle cx="262" cy="58" r="1" opacity=".08"/>
+                    <circle cx="598" cy="66" r="1.4" opacity=".09"/>
+                    <circle cx="706" cy="48" r="1" opacity=".07"/>
+                    <circle cx="884" cy="86" r="1.2" opacity=".1"/>
+                    <circle cx="942" cy="204" r="1" opacity=".06"/>
+                    <circle cx="356" cy="238" r="1" opacity=".06"/>
+                    <circle cx="758" cy="262" r="1.2" opacity=".07"/>
+                </g>
+
+                <ellipse cx="500" cy="314" rx="98" ry="7" fill="#000" opacity=".45" filter="url(#yomi-soft)"/>
+                <path d="M40 312 C 220 307, 380 316, 520 311 S 820 307, 960 312" fill="none" stroke="#d9e1ee" stroke-opacity=".14" stroke-width="1.4" stroke-linecap="round"/>
+
+                <path d="M208 200 C 320 122, 640 108, 790 182" fill="none" stroke="#1a202c" stroke-width="38" stroke-linecap="round"/>
+                <g fill="none" stroke="#d9e1ee" stroke-linecap="round">
+                    <path d="M208 200 C 320 122, 640 108, 790 182" transform="translate(0 -19)" stroke-opacity=".2" stroke-width="1"/>
+                    <path d="M208 200 C 320 122, 640 108, 790 182" transform="translate(0 19)" stroke-opacity=".2" stroke-width="1"/>
+                    <path d="M208 200 C 320 122, 640 108, 790 182" transform="translate(0 -13)" stroke-opacity=".28" stroke-width="2.2" stroke-dasharray="3 11" stroke-linecap="butt"/>
+                    <path d="M208 200 C 320 122, 640 108, 790 182" transform="translate(0 13)" stroke-opacity=".28" stroke-width="2.2" stroke-dasharray="3 11" stroke-linecap="butt"/>
+                </g>
+
+                <g class="yomi-card" transform="translate(297 161) rotate(-16)">
+                    <rect x="-17" y="-23" width="34" height="46" rx="4" fill="#10141c" stroke="#d9e1ee" stroke-opacity=".28"/>
+                    <path d="M-17 -19 a4 4 0 0 1 4 -4 h26 a4 4 0 0 1 4 4 v7 h-34 z" fill="#9d7bff" opacity=".8"/>
+                    <line x1="-11" y1="-2" x2="9" y2="-2" stroke="#d9e1ee" stroke-opacity=".28" stroke-width="1.6"/>
+                    <line x1="-11" y1="4" x2="4" y2="4" stroke="#d9e1ee" stroke-opacity=".28" stroke-width="1.6"/>
+                    <circle cx="10" cy="14" r="1.6" fill="#5fbef3" opacity=".9"/>
+                </g>
+                <g class="yomi-card" transform="translate(485 134) rotate(-2)" style="animation-delay: 1.2s">
+                    <rect x="-17" y="-23" width="34" height="46" rx="4" fill="#10141c" stroke="#d9e1ee" stroke-opacity=".28"/>
+                    <path d="M-17 -19 a4 4 0 0 1 4 -4 h26 a4 4 0 0 1 4 4 v7 h-34 z" fill="#ff7aa8" opacity=".8"/>
+                    <line x1="-11" y1="-2" x2="9" y2="-2" stroke="#d9e1ee" stroke-opacity=".28" stroke-width="1.6"/>
+                    <line x1="-11" y1="4" x2="4" y2="4" stroke="#d9e1ee" stroke-opacity=".28" stroke-width="1.6"/>
+                    <circle cx="10" cy="14" r="1.6" fill="#F5C842" opacity=".9"/>
+                </g>
+                <g class="yomi-card" transform="translate(683 148) rotate(11)" style="animation-delay: 2.4s">
+                    <rect x="-17" y="-23" width="34" height="46" rx="4" fill="#10141c" stroke="#d9e1ee" stroke-opacity=".28"/>
+                    <path d="M-17 -19 a4 4 0 0 1 4 -4 h26 a4 4 0 0 1 4 4 v7 h-34 z" fill="#5fbef3" opacity=".8"/>
+                    <line x1="-11" y1="-2" x2="9" y2="-2" stroke="#d9e1ee" stroke-opacity=".28" stroke-width="1.6"/>
+                    <line x1="-11" y1="4" x2="4" y2="4" stroke="#d9e1ee" stroke-opacity=".28" stroke-width="1.6"/>
+                    <circle cx="10" cy="14" r="1.6" fill="#2ECC8A" opacity=".9"/>
+                </g>
+
+                <g>
+                    <rect x="96" y="150" width="100" height="162" rx="10" fill="#151a24" stroke="#d9e1ee" stroke-opacity=".35" stroke-width="1.6"/>
+                    <g fill="#10141c" stroke="#d9e1ee" stroke-opacity=".16">
+                        <rect x="108" y="162" width="76" height="32" rx="5"/>
+                        <rect x="108" y="198" width="76" height="32" rx="5"/>
+                        <rect x="108" y="234" width="76" height="32" rx="5"/>
+                        <rect x="108" y="270" width="76" height="32" rx="5"/>
+                    </g>
+                    <circle class="yomi-led" cx="120" cy="172" r="2.6" fill="#5fbef3"/>
+                    <circle class="yomi-led" cx="120" cy="208" r="2.6" fill="#2ECC8A" style="animation-delay: .9s"/>
+                    <circle class="yomi-led" cx="120" cy="244" r="2.6" fill="#F5C842" style="animation-delay: 1.7s"/>
+                    <circle class="yomi-led" cx="120" cy="280" r="2.6" fill="#5fbef3" style="animation-delay: 2.5s"/>
+                    <g stroke="#d9e1ee" stroke-opacity=".14" stroke-width="1" stroke-linecap="round">
+                        <path d="M164 172 h12"/><path d="M164 208 h12"/><path d="M164 244 h12"/><path d="M164 280 h12"/>
+                    </g>
+                </g>
+
+                <g>
+                    <path d="M546 296 C 592 302, 626 280, 620 254 C 616 238, 602 234, 596 244" fill="none" stroke="#d9e1ee" stroke-opacity=".16" stroke-width="16" stroke-linecap="round"/>
+                    <path d="M546 296 C 592 302, 626 280, 620 254 C 616 238, 602 234, 596 244" fill="none" stroke="#050507" stroke-width="12" stroke-linecap="round"/>
+
+                    <path d="M452 312 C 448 286, 456 262, 474 252 C 486 246, 514 246, 526 252 C 544 262, 552 286, 548 312 Z" fill="#050507" stroke="#d9e1ee" stroke-opacity=".28" stroke-width="2.2"/>
+
+                    <path d="M472 186 L462 146 L498 170 Z" fill="#050507" stroke="#d9e1ee" stroke-opacity=".3" stroke-width="2"/>
+                    <path d="M528 186 L538 146 L502 170 Z" fill="#050507" stroke="#d9e1ee" stroke-opacity=".3" stroke-width="2"/>
+                    <path d="M476 182 L469 155 L493 172 Z" fill="#1a1216"/>
+                    <path d="M524 182 L531 155 L507 172 Z" fill="#1a1216"/>
+
+                    <circle cx="500" cy="205" r="35" fill="#050507" stroke="#d9e1ee" stroke-opacity=".3" stroke-width="2.2"/>
+
+                    <ellipse cx="487" cy="206" rx="8.5" ry="9.5" fill="#c6f36b" opacity=".9"/>
+                    <ellipse cx="513" cy="206" rx="8.5" ry="9.5" fill="#c6f36b" opacity=".9"/>
+                    <ellipse cx="488" cy="208" rx="2.6" ry="6.8" fill="#0a0c05"/>
+                    <ellipse cx="514" cy="208" rx="2.6" ry="6.8" fill="#0a0c05"/>
+                    <circle cx="490.5" cy="202" r="1.4" fill="#fff" opacity=".85"/>
+                    <circle cx="516.5" cy="202" r="1.4" fill="#fff" opacity=".85"/>
+
+                    <path d="M497 218 L503 218 L500 222 Z" fill="#4a3238"/>
+                    <path d="M500 222 q -4 4 -8 3 M500 222 q 4 4 8 3" fill="none" stroke="#d9e1ee" stroke-opacity=".22" stroke-width="1" stroke-linecap="round"/>
+
+                    <g stroke="#d9e1ee" stroke-opacity=".28" stroke-width="1" stroke-linecap="round">
+                        <path d="M480 215 L454 211"/>
+                        <path d="M480 219 L456 224"/>
+                        <path d="M520 215 L546 211"/>
+                        <path d="M520 219 L544 224"/>
+                    </g>
+                </g>
+
+                <g>
+                    <path d="M458 262 L542 262 L554 306 L446 306 Z" fill="#121722" stroke="#d9e1ee" stroke-opacity=".35" stroke-width="1.6"/>
+                    <path d="M462 262 L538 262" stroke="#5fbef3" stroke-opacity=".55" stroke-width="1.8" stroke-linecap="round"/>
+                    <circle cx="500" cy="288" r="10" fill="none" stroke="#5fbef3" stroke-opacity=".5" stroke-width="1.4"/>
+                    <path d="M496.5 283 L507 288 L496.5 293 Z" fill="#5fbef3" opacity=".75"/>
+                    <rect x="440" y="302" width="120" height="10" rx="3" fill="#1b2130" stroke="#d9e1ee" stroke-opacity=".22"/>
+                </g>
+
+                <g>
+                    <path d="M816 168 A 22 22 0 0 1 850 168" fill="none" stroke="#2ECC8A" stroke-opacity=".38" stroke-width="1.6" stroke-linecap="round"/>
+                    <path d="M808 159 A 32 32 0 0 1 858 159" fill="none" stroke="#2ECC8A" stroke-opacity=".24" stroke-width="1.6" stroke-linecap="round"/>
+                    <g transform="rotate(-7 833 238)">
+                        <rect x="800" y="176" width="66" height="124" rx="12" fill="#0d1119" stroke="#d9e1ee" stroke-opacity=".38" stroke-width="1.6"/>
+                        <rect x="806" y="186" width="54" height="100" rx="6" fill="#0e1520"/>
+                        <path d="M826 182 h14" stroke="#d9e1ee" stroke-opacity=".3" stroke-width="2" stroke-linecap="round"/>
+                        <rect x="812" y="194" width="42" height="58" rx="4" fill="#151a24" stroke="#d9e1ee" stroke-opacity=".3"/>
+                        <path d="M812 198 a4 4 0 0 1 4 -4 h34 a4 4 0 0 1 4 4 v10 h-42 z" fill="#ff7aa8" opacity=".85"/>
+                        <line x1="816" y1="218" x2="850" y2="218" stroke="#d9e1ee" stroke-opacity=".3" stroke-width="1.6"/>
+                        <line x1="816" y1="226" x2="842" y2="226" stroke="#d9e1ee" stroke-opacity=".3" stroke-width="1.6"/>
+                        <circle cx="848" cy="202" r="1.6" fill="#F5C842"/>
+                        <circle cx="833" cy="270" r="9" fill="#5fbef3" fill-opacity=".18" stroke="#5fbef3" stroke-opacity=".6"/>
+                        <path d="M830 265 L838 270 L830 275 Z" fill="#5fbef3"/>
+                        <path d="M823 280 h20" stroke="#d9e1ee" stroke-opacity=".25" stroke-width="2" stroke-linecap="round"/>
+                    </g>
+                </g>
+            </svg>
         </div>
-        <h1>Tunime API</h1>
-        <p>The cat sorts through data and assembles anime for Tunime from it. There is nothing to watch here - the anime is waiting in the app.</p>
-        <div class="actions">
-            <a class="site" href="https://an0ncer.github.io">
-                Open Tunime
-                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="M5 11 11 5M6 5h5v5" />
-                </svg>
-            </a>
-            <span class="pill">api is working</span>
-        </div>
-        <footer>Forked from AN0NCER/kagami-api (MIT) - ideas: anime-kitsu, anime-meta - data: Fribb anime-lists, Otaku-Mappings, AniBridge.</footer>
+
+        <header class="intro">
+            <h1>Yomi</h1>
+            <p class="tagline">Anime API and Stremio addon, on one port.</p>
+            <p class="lede">Yomi answers Jikan v4 requests from a local SQLite cache and serves a Stremio catalog and metadata addon from the same process.</p>
+        </header>
+
+        <section class="paths" aria-label="Two ways to use this instance">
+            <article class="path">
+                <h2>Use the API</h2>
+                <p>Requests keep the Jikan v4 shape, so clients that already speak Jikan work without changes.</p>
+                <a class="action" href="/v4/anime/5114">Open /v4/anime/5114</a>
+                <p class="note">Returns the anime record for Fullmetal Alchemist: Brotherhood.</p>
+                <p class="note">Also available: <a href="/v4/top/anime">/v4/top/anime</a>, <a href="/v4/seasons/now">/v4/seasons/now</a>, <a href="/v4/producers">/v4/producers</a>.</p>
+            </article>
+            <article class="path">
+                <h2>Add the Stremio addon</h2>
+                <p>Install this instance in Stremio with its manifest URL.</p>
+                <div class="copy">
+                    <code id="manifest-url" class="url" tabindex="0" aria-label="Manifest URL for this instance">/manifest.json</code>
+                    <button id="copy-manifest" class="action" type="button">Copy</button>
+                </div>
+                <p class="note" id="copy-status" role="status"></p>
+                <p class="note"><a href="/manifest.json">Open /manifest.json</a> to check the addon description.</p>
+            </article>
+        </section>
+        <section class="status" aria-labelledby="status-title">
+            <div class="status-head">
+                <h2 id="status-title">Service status</h2>
+                <p class="state" id="health-state"><span class="dot" aria-hidden="true"></span><span id="health-summary" role="status">Checking /health…</span></p>
+            </div>
+            <dl class="datasets">
+                <div class="dataset" id="dataset-crosswalk">
+                    <dt>Crosswalk links</dt>
+                    <dd><span class="dot" aria-hidden="true"></span><span class="value">checking</span></dd>
+                </div>
+                <div class="dataset" id="dataset-episodes">
+                    <dt>Episode mappings</dt>
+                    <dd><span class="dot" aria-hidden="true"></span><span class="value">checking</span></dd>
+                </div>
+                <div class="dataset" id="dataset-kitsu">
+                    <dt>Kitsu snapshots</dt>
+                    <dd><span class="dot" aria-hidden="true"></span><span class="value">checking</span></dd>
+                </div>
+            </dl>
+            <p class="note" id="health-detail">Reading <a href="/health">/health</a> for this instance.</p>
+        </section>
+
+        <footer>
+            <p>Yomi is a fork of <a href="https://github.com/AN0NCER/kagami-api">AN0NCER/kagami-api</a> (MIT). Parser selectors follow <a href="https://github.com/jikan-me/jikan">Jikan</a>. The Stremio addon is adapted from the standalone anime-meta service, with <a href="https://github.com/TheBeastLT/stremio-kitsu-anime">anime-kitsu</a> as its feature reference. Datasets: <a href="https://github.com/Fribb/anime-lists">Fribb anime-lists</a>, <a href="https://github.com/Goldenfreddy0703/Otaku-Mappings">Otaku-Mappings</a>, <a href="https://github.com/anibridge/anibridge-mappings">AniBridge</a>, and Kitsu snapshots.</p>
+        </footer>
     </main>
 
     <script>
         (() => {
-            /**
-             * v2: a cat at a laptop. Raw frames travel from the server across the film,
-             * the cat works behind the screen, and anime cards fly from the server above it
-             * (episode, score, quality) and land on the phone with Tunime.
-             *
-             * The scene is in 800×430 coordinates, outline "wobble" (line boil)
-             * 12 times a second, motion - smooth, 60 fps.
-             */
-            const W = 800, H = 430;
-            const BOIL_FPS = 12;
+            const manifestUrl = location.origin + '/manifest.json';
+            const urlField = document.getElementById('manifest-url');
+            const button = document.getElementById('copy-manifest');
+            const copyStatus = document.getElementById('copy-status');
+            let resetTimer = 0;
 
-            const C = {
-                chalk: '#d9e1ee',
-                rack: '#161b25',
-                unit: '#10141c',
-                cable: '#252e3c',
-                film: '#1a202c',
-                cat: '#050507',
-                eye: '#c6f36b',
-                data: '#5fbef3',
-                data2: '#2ECC8A',
-                req: '#F5C842',
-                ledG: '#2ECC8A',
-                ledB: '#5fbef3',
-                ledY: '#F5C842'
+            urlField.textContent = manifestUrl;
+
+            const selectManifest = () => {
+                const range = document.createRange();
+                range.selectNodeContents(urlField);
+                const selection = window.getSelection();
+                selection.removeAllRanges();
+                selection.addRange(range);
+                urlField.focus();
             };
 
-            /** "Anime" colors: film frames and card covers */
-            const PAL = ['#ff7aa8', '#9d7bff', '#5fbef3', '#2ECC8A', '#F5C842', '#ff9a5c'];
-
-            const canvas = document.getElementById('scene');
-            const ctx = canvas.getContext('2d');
-            const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
-
-            // ─── Noise
-
-            /** Deterministic noise 0..1: identical within a single "boil" frame */
-            const hash = (n) => {
-                const x = Math.sin(n * 127.1 + 311.7) * 43758.5453;
-                return x - Math.floor(x);
+            const markCopied = () => {
+                copyStatus.textContent = 'Manifest URL copied. Paste it into Stremio’s addon field.';
+                button.textContent = 'Copied';
+                clearTimeout(resetTimer);
+                resetTimer = setTimeout(() => { button.textContent = 'Copy'; }, 2000);
             };
 
-            /** -1..1 */
-            const jit = (n) => hash(n) * 2 - 1;
-
-            const mod = (a, n) => ((a % n) + n) % n;
-
-            let boil = 0;
-
-            // ─── Geometry
-
-            const cubic = (p0, p1, p2, p3, t) => {
-                const u = 1 - t;
-                return [
-                    u * u * u * p0[0] + 3 * u * u * t * p1[0] + 3 * u * t * t * p2[0] + t * t * t * p3[0],
-                    u * u * u * p0[1] + 3 * u * u * t * p1[1] + 3 * u * t * t * p2[1] + t * t * t * p3[1]
-                ];
+            const offerSelection = () => {
+                selectManifest();
+                copyStatus.textContent = 'Copying is blocked here. The URL is selected - press Ctrl+C (Cmd+C on a Mac).';
             };
 
-            const sampleCubic = (p0, p1, p2, p3, n, out = []) => {
-                for (let i = out.length ? 1 : 0; i <= n; i++) out.push(cubic(p0, p1, p2, p3, i / n));
-                return out;
-            };
-
-            const sampleLine = (a, b, n, out = []) => {
-                for (let i = out.length ? 1 : 0; i <= n; i++) {
-                    out.push([a[0] + (b[0] - a[0]) * i / n, a[1] + (b[1] - a[1]) * i / n]);
-                }
-                return out;
-            };
-
-            const sampleEllipse = (cx, cy, rx, ry, n, a0 = 0, a1 = Math.PI * 2) => {
-                const out = [];
-                for (let i = 0; i <= n; i++) {
-                    const a = a0 + (a1 - a0) * i / n;
-                    out.push([cx + Math.cos(a) * rx, cy + Math.sin(a) * ry]);
-                }
-                return out;
-            };
-
-            const roundRectPts = (x, y, w, h, r, n = 6) => {
-                const out = [];
-                const arc = (cx, cy, a0) => {
-                    for (let i = 0; i <= n; i++) {
-                        const a = a0 + (Math.PI / 2) * i / n;
-                        out.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r]);
-                    }
-                };
-                arc(x + w - r, y + r, -Math.PI / 2);
-                arc(x + w - r, y + h - r, 0);
-                arc(x + r, y + h - r, Math.PI / 2);
-                arc(x + r, y + r, Math.PI);
-                out.push(out[0]);
-                return out;
-            };
-
-            /** A line offset by d along the normal - film edges and sprocket hole rows */
-            const offset = (pts, d) => pts.map((p, i) => {
-                const a = pts[Math.max(i - 1, 0)], b = pts[Math.min(i + 1, pts.length - 1)];
-                const dx = b[0] - a[0], dy = b[1] - a[1];
-                const l = Math.hypot(dx, dy) || 1;
-                return [p[0] - dy / l * d, p[1] + dx / l * d];
-            });
-
-            /** A polyline with accumulated length - for constant-speed motion */
-            const measure = (pts) => {
-                const len = [0];
-                for (let i = 1; i < pts.length; i++) {
-                    len.push(len[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
-                }
-                return { pts, len, total: len[len.length - 1] };
-            };
-
-            const pointAt = ({ pts, len, total }, u) => {
-                const d = Math.min(Math.max(u, 0), 1) * total;
-                let i = 1;
-                while (i < len.length - 1 && len[i] < d) i++;
-                const k = (d - len[i - 1]) / ((len[i] - len[i - 1]) || 1);
-                return [pts[i - 1][0] + (pts[i][0] - pts[i - 1][0]) * k, pts[i - 1][1] + (pts[i][1] - pts[i - 1][1]) * k];
-            };
-
-            const angleAt = (path, u) => {
-                const a = pointAt(path, u - .004), b = pointAt(path, u + .004);
-                return Math.atan2(b[1] - a[1], b[0] - a[0]);
-            };
-
-            const easeInOut = (x) => x < .5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2;
-
-            /** A smooth 0..1..0 curve */
-            const pulse = (t, at, width) => Math.max(0, 1 - Math.abs(t - at) / width);
-
-            // ─── Hand-drawn style
-
-            /** Overall opacity for all strokes - cards dissolve as a whole */
-            let baseAlpha = 1;
-
-            /**
-             * Wobbling line: points are shifted by the current boil frame noise and
-             * joined through segment midpoints - soft bends, no sharp corners
-             */
-            function trace(pts, amp, seed) {
-                const p = pts.map(([x, y], i) => [
-                    x + jit(seed + i * 3.17 + boil * 19.3) * amp,
-                    y + jit(seed + i * 5.71 + boil * 23.9) * amp
-                ]);
-
-                ctx.moveTo(p[0][0], p[0][1]);
-                for (let i = 1; i < p.length - 1; i++) {
-                    const mx = (p[i][0] + p[i + 1][0]) / 2, my = (p[i][1] + p[i + 1][1]) / 2;
-                    ctx.quadraticCurveTo(p[i][0], p[i][1], mx, my);
-                }
-                const last = p[p.length - 1];
-                ctx.lineTo(last[0], last[1]);
-            }
-
-            /** A stroke in two passes with different noise - like a pencil traced twice */
-            function sketch(pts, { color = C.chalk, width = 1.4, alpha = .5, amp = .9, seed = 1, passes = 2 } = {}) {
-                ctx.save();
-                ctx.strokeStyle = color;
-                ctx.lineWidth = width;
-                ctx.lineCap = 'round';
-                ctx.lineJoin = 'round';
-                for (let k = 0; k < passes; k++) {
-                    ctx.globalAlpha = alpha * (k ? .55 : 1) * baseAlpha;
-                    ctx.beginPath();
-                    trace(pts, amp * (k ? 1.4 : 1), seed + k * 1000);
-                    ctx.stroke();
-                }
-                ctx.restore();
-            }
-
-            function fillShape(pts, color, amp = .6, seed = 1) {
-                ctx.save();
-                ctx.fillStyle = color;
-                ctx.globalAlpha = baseAlpha;
-                ctx.beginPath();
-                trace(pts, amp, seed);
-                ctx.closePath();
-                ctx.fill();
-                ctx.restore();
-            }
-
-            function label(text, x, y, { size = 13, color = C.chalk, alpha = .55, mono = false, spacing = 0 } = {}) {
-                ctx.save();
-                ctx.fillStyle = color;
-                ctx.globalAlpha = alpha * baseAlpha;
-                ctx.font = mono
-                    ? `600 ${size}px ui-monospace, "Cascadia Mono", Consolas, monospace`
-                    : `600 ${size}px system-ui, -apple-system, "Segoe UI", sans-serif`;
-                ctx.textAlign = 'center';
-                ctx.textBaseline = 'middle';
-                if (spacing && 'letterSpacing' in ctx) ctx.letterSpacing = `${spacing}px`;
-                ctx.fillText(text, x, y);
-                ctx.restore();
-            }
-
-            // ─── Glow
-
-            /** Soft halo pre-rendered on a separate canvas: shadowBlur per frame is expensive */
-            const glows = new Map();
-
-            function glowSprite(color) {
-                if (glows.has(color)) return glows.get(color);
-
-                const s = 128;
-                const c = document.createElement('canvas');
-                c.width = c.height = s;
-                const g = c.getContext('2d');
-                const grad = g.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s / 2);
-                grad.addColorStop(0, color);
-                grad.addColorStop(.25, color + 'aa');
-                grad.addColorStop(.6, color + '22');
-                grad.addColorStop(1, color + '00');
-                g.fillStyle = grad;
-                g.fillRect(0, 0, s, s);
-
-                glows.set(color, c);
-                return c;
-            }
-
-            function glow(x, y, r, color, alpha = 1) {
-                ctx.save();
-                ctx.globalAlpha = alpha * baseAlpha;
-                ctx.globalCompositeOperation = 'lighter';
-                ctx.drawImage(glowSprite(color), x - r, y - r, r * 2, r * 2);
-                ctx.restore();
-            }
-
-            // ─── Anime cards: state
-
-            const CARD_DUR = 4.2;
-            const CARDS = [0, 1 / 3, 2 / 3];
-            const TAGS = ['★ 8.9', 'EP 12', '1080p', 'RU dub', 'JP → RU', 'EP 24', '★ 9.1', '720p', 'subtitles'];
-
-            /** Card exit - a slot on the right side of the API server, the second unit */
-            const CARD_OUT = [172, 207];
-            const CARD_PATH = measure(sampleCubic([CARD_OUT[0] + 6, CARD_OUT[1]], [270, 64], [560, 56], [690, 226], 48));
-
-            /** A card flies over the cat: it follows it with its gaze, its eyes flash */
-            let catSense = 0;
-            /** Where the card the cat is looking at is right now */
-            let watchX = 400;
-            /** A card has just left the server: the slot flashes */
-            let apiFlash = 0;
-            /** A card has just reached the phone: the screen flashes */
-            let phoneFlash = 0;
-            /** Which card is "playing" on the phone right now - the last one to arrive */
-            let nowPlaying = 0;
-
-            /** Card positions are computed before drawing: the flashes on the cat, the server and the phone depend on them */
-            function cardStates(t) {
-                catSense = 0;
-                apiFlash = 0;
-                phoneFlash = 0;
-
-                let fresh = Infinity;
-                const cards = CARDS.map((off, i) => {
-                    const cycle = t / CARD_DUR + off;
-                    const raw = cycle % 1;
-                    const n = Math.floor(cycle) * CARDS.length + i;
-                    const u = raw * .12 + easeInOut(raw) * .88;
-
-                    const near = pulse(u, .48, .22);
-                    if (near > catSense) {
-                        catSense = near;
-                        watchX = pointAt(CARD_PATH, u)[0];
-                    }
-                    apiFlash = Math.max(apiFlash, pulse(raw, 0, .08), pulse(raw, 1, .03));
-                    phoneFlash = Math.max(phoneFlash, pulse(raw, 1, .1), pulse(raw, 0, .04));
-
-                    // whoever just started its cycle has just arrived on the previous lap
-                    if (raw < fresh) { fresh = raw; nowPlaying = n - CARDS.length; }
-
-                    return { raw, n, u };
-                });
-                return cards;
-            }
-
-            // ─── Servers
-
-            const RACK = { w: 116, h: 248, y: 112 };
-            const RACK_X = 56;
-
-            const LEDS = [C.ledG, C.ledB, C.ledY, C.ledG, C.ledB, C.ledG, C.ledY, C.ledB];
-
-            const PORT_L = RACK_X + RACK.w;
-
-            function drawRack(t) {
-                const x = RACK_X, { y, w, h } = RACK;
-                const seed = 100;
-
-                fillShape(roundRectPts(x, y, w, h, 12), C.rack, .5, seed);
-                sketch(roundRectPts(x, y, w, h, 12), { alpha: .5, width: 1.6, seed });
-
-                for (let u = 0; u < 4; u++) {
-                    const ux = x + 12, uy = y + 16 + u * 56, uw = w - 24, uh = u === 3 ? 40 : 46;
-
-                    fillShape(roundRectPts(ux, uy, uw, uh, 6, 4), C.unit, .4, seed + u * 40);
-                    sketch(roundRectPts(ux, uy, uw, uh, 6, 4), { alpha: .22, width: 1.1, seed: seed + u * 40 + 7, passes: 1 });
-
-                    // vent slot
-                    const slotW = u === 3 ? 60 : 44;
-                    sketch(sampleLine([ux + 10, uy + uh / 2], [ux + 10 + slotW, uy + uh / 2], 6),
-                        { alpha: .28, width: 3, seed: seed + u * 13, passes: 1, amp: .5 });
-
-                    if (u === 3) continue;
-
-                    // indicators
-                    for (let l = 0; l < 2; l++) {
-                        const id = u * 2 + l;
-                        const lx = ux + uw - 22 + l * 11;
-                        const ly = uy + uh / 2;
-                        const rate = 2 + hash(id) * 5;
-                        const on = hash(id * 7.7 + Math.floor(t * rate)) > .28;
-                        const color = LEDS[id % LEDS.length];
-
-                        ctx.fillStyle = on ? color : color + '33';
-                        ctx.beginPath();
-                        ctx.arc(lx, ly, 3.6, 0, Math.PI * 2);
-                        ctx.fill();
-                        if (on) glow(lx, ly, 13, color, .55);
-                    }
-                }
-
-                // the slot cards fly out of
-                const [ox, oy] = CARD_OUT;
-                fillShape(roundRectPts(ox - 3, oy - 16, 9, 32, 3, 2), '#2a3242', .4, 5400);
-                sketch(roundRectPts(ox - 3, oy - 16, 9, 32, 3, 2), { color: apiFlash > .05 ? C.data : C.chalk, alpha: .35 + apiFlash * .5, width: 1, seed: 5410, passes: 1 });
-                if (apiFlash > 0) glow(ox + 2, oy, 30, C.data, apiFlash * .8);
-
-                label('API', x + w / 2, y - 16, { spacing: 2 });
-            }
-
-            // ─── Phone with Tunime
-
-            const PHONE = { x: 642, y: 128, w: 96, h: 196, r: 16 };
-            const SCREEN = { x: PHONE.x + 7, y: PHONE.y + 9, w: PHONE.w - 14, h: PHONE.h - 18 };
-
-            function drawPhone(t) {
-                const { x, y, w, h, r } = PHONE;
-                const S = SCREEN;
-                const color = cardColor(nowPlaying);
-                const sway = Math.sin(t * .8) * .025;
-
-                ctx.save();
-                // stand and a slight sway around its pivot
-                ctx.translate(x + w / 2, 362);
-                ctx.rotate(sway);
-                ctx.translate(-(x + w / 2), -362);
-
-                const stand = [[x + w / 2 - 30, 362], [x + w / 2 - 14, y + h - 10], [x + w / 2 + 14, y + h - 10], [x + w / 2 + 30, 362]];
-                fillShape(stand, '#1b2130', .4, 9000);
-                sketch(stand, { alpha: .4, width: 1.3, amp: .6, seed: 9000, passes: 1 });
-
-                // body
-                fillShape(roundRectPts(x, y, w, h, r, 5), '#121722', .5, 9100);
-                sketch(roundRectPts(x, y, w, h, r, 5), { alpha: .55, width: 1.7, seed: 9100 });
-
-                // screen: glow from the player
-                glow(x + w / 2, y + h * .42, 90, color, .16 + phoneFlash * .25);
-
-                ctx.save();
-                ctx.beginPath();
-                ctx.roundRect ? ctx.roundRect(S.x, S.y, S.w, S.h, 10) : ctx.rect(S.x, S.y, S.w, S.h);
-                ctx.clip();
-
-                ctx.fillStyle = '#0a0d13';
-                ctx.fillRect(S.x, S.y, S.w, S.h);
-
-                // "player" frame: cover of the last card to arrive
-                const vy = S.y + 22, vh = 56;
-                const g = ctx.createLinearGradient(0, vy, 0, vy + vh);
-                g.addColorStop(0, color);
-                g.addColorStop(1, color + '44');
-                ctx.fillStyle = g;
-                ctx.fillRect(S.x, vy, S.w, vh);
-
-                ctx.fillStyle = '#0b0e14cc';
-                ctx.beginPath();
-                ctx.moveTo(S.x, vy + vh);
-                ctx.lineTo(S.x, vy + vh - 20);
-                ctx.lineTo(S.x + 22, vy + vh - 38);
-                ctx.lineTo(S.x + 40, vy + vh - 22);
-                ctx.lineTo(S.x + 58, vy + vh - 42);
-                ctx.lineTo(S.x + S.w, vy + vh - 18);
-                ctx.lineTo(S.x + S.w, vy + vh);
-                ctx.closePath();
-                ctx.fill();
-
-                ctx.fillStyle = '#ffffffcc';
-                ctx.beginPath();
-                ctx.arc(S.x + 18 + hash(nowPlaying) * 40, vy + 16, 5, 0, Math.PI * 2);
-                ctx.fill();
-
-                // flash when a card "enters" the screen
-                if (phoneFlash > 0) {
-                    ctx.fillStyle = '#ffffff';
-                    ctx.globalAlpha = phoneFlash * .35;
-                    ctx.fillRect(S.x, S.y, S.w, S.h);
-                    ctx.globalAlpha = 1;
-                }
-                ctx.restore();
-
-                // ▶ over the frame
-                ctx.fillStyle = '#ffffff';
-                ctx.globalAlpha = .9;
-                ctx.beginPath();
-                ctx.moveTo(S.x + S.w / 2 - 6, vy + vh / 2 - 8);
-                ctx.lineTo(S.x + S.w / 2 + 8, vy + vh / 2);
-                ctx.lineTo(S.x + S.w / 2 - 6, vy + vh / 2 + 8);
-                ctx.closePath();
-                ctx.fill();
-                ctx.globalAlpha = 1;
-
-                // viewing progress bar
-                const progress = (t / CARD_DUR * CARDS.length) % 1;
-                const by = vy + vh + 10;
-                ctx.fillStyle = '#ffffff22';
-                ctx.fillRect(S.x + 8, by, S.w - 16, 3);
-                ctx.fillStyle = color;
-                ctx.fillRect(S.x + 8, by, (S.w - 16) * progress, 3);
-                glow(S.x + 8 + (S.w - 16) * progress, by + 1.5, 7, color, .8);
-
-                // episode title and description
-                label(TAGS[mod(nowPlaying, TAGS.length)], S.x + S.w / 2, by + 18, { size: 10, color, alpha: .9 });
-                sketch(sampleLine([S.x + 10, by + 34], [S.x + S.w - 14, by + 34], 4), { alpha: .35, width: 2.2, amp: .3, seed: 9200, passes: 1 });
-                sketch(sampleLine([S.x + 10, by + 43], [S.x + S.w - 30, by + 43], 4), { alpha: .22, width: 2.2, amp: .3, seed: 9210, passes: 1 });
-
-                // episode list
-                for (let i = 0; i < 2; i++) {
-                    const ry = by + 50 + i * 18;
-                    fillShape(roundRectPts(S.x + 8, ry, 22, 14, 3, 2), cardColor(nowPlaying - 1 - i) + '99', .3, 9300 + i);
-                    sketch(sampleLine([S.x + 36, ry + 7], [S.x + S.w - 12 - i * 10, ry + 7], 3), { alpha: .25, width: 2, amp: .3, seed: 9310 + i, passes: 1 });
-                }
-
-                // camera cutout
-                fillShape(roundRectPts(x + w / 2 - 14, y + 12, 28, 7, 3.5, 3), '#05070a', .3, 9400);
-
-                // screen outline
-                sketch(roundRectPts(S.x, S.y, S.w, S.h, 10, 4), { alpha: .25, width: 1, amp: .5, seed: 9500, passes: 1 });
-
-                ctx.restore();
-
-                label('TUNIME', x + w / 2, y - 16, { spacing: 2 });
-            }
-
-            // ─── Requests over the air: phone → API antenna
-
-            const ANTENNA = { x: RACK_X + RACK.w - 22, base: RACK.y, tip: RACK.y - 34 };
-            const PHONE_TX = [PHONE.x - 4, PHONE.y + 34];
-
-            function airPath(t) {
-                const s = Math.sin(t * .8) * 4;
-                return measure(sampleCubic(PHONE_TX, [560, 30 + s], [260, 30 - s], [ANTENNA.x, ANTENNA.tip], 48));
-            }
-
-            function drawAntenna(t) {
-                const { x, base, tip } = ANTENNA;
-                sketch(sampleLine([x, base], [x, tip], 6), { alpha: .5, width: 2, amp: .5, seed: 2400 });
-                fillShape(sampleEllipse(x, tip, 4, 4, 10), '#2a3242', .3, 2410);
-                sketch(sampleEllipse(x, tip, 4, 4, 10), { alpha: .45, width: 1.1, amp: .3, seed: 2420, passes: 1 });
-
-                // reception rings spread out from the antenna and from the phone
-                for (const [cx, cy, seed, a0, a1] of [[x, tip, 2430, 1.2, 1.8], [PHONE_TX[0] + 6, PHONE_TX[1], 2460, .72, 1.28]]) {
-                    for (let k = 0; k < 2; k++) {
-                        const p = (t * .7 + k * .5) % 1;
-                        sketch(sampleEllipse(cx, cy, 8 + p * 22, 8 + p * 22, 14, Math.PI * a0, Math.PI * a1),
-                            { color: C.req, alpha: (1 - p) * .45, width: 1.2, amp: .4, seed: seed + k, passes: 1 });
-                    }
-                }
-            }
-
-            function drawRequests(t) {
-                const path = airPath(t);
-
-                // route dotted line - barely noticeable
-                ctx.save();
-                ctx.strokeStyle = C.req;
-                ctx.globalAlpha = .18;
-                ctx.lineWidth = 1.4;
-                ctx.lineCap = 'round';
-                ctx.setLineDash([1, 12]);
-                ctx.lineDashOffset = t * 30;
-                ctx.beginPath();
-                ctx.moveTo(path.pts[0][0], path.pts[0][1]);
-                for (const p of path.pts) ctx.lineTo(p[0], p[1]);
-                ctx.stroke();
-                ctx.restore();
-
-                // "give me an episode" requests - from the phone to the API
-                for (const off of [0, .5]) {
-                    const raw = (t / 4.4 + off) % 1;
-                    const u = raw * .15 + easeInOut(raw) * .85;
-                    const fade = Math.min(raw / .08, 1, (1 - raw) / .08);
-                    for (let k = 5; k >= 1; k--) {
-                        const [x, y] = pointAt(path, u - k * .009);
-                        ctx.globalAlpha = (1 - k / 6) * .5 * fade;
-                        ctx.fillStyle = C.req;
-                        ctx.beginPath();
-                        ctx.arc(x, y, 3.4 * (1 - k / 8), 0, Math.PI * 2);
-                        ctx.fill();
-                    }
-                    ctx.globalAlpha = 1;
-                    const [x, y] = pointAt(path, u);
-                    glow(x, y, 17, C.req, .9 * fade);
-                    ctx.globalAlpha = fade;
-                    ctx.fillStyle = '#ffffff';
-                    ctx.beginPath();
-                    ctx.arc(x, y, 1.9, 0, Math.PI * 2);
-                    ctx.fill();
-                    ctx.globalAlpha = 1;
-                }
-            }
-
-            // ─── Film: raw API frames → laptop
-
-            const FILM_Y = 316;
-            const FILM_PTS = sampleCubic([PORT_L + 4, FILM_Y], [236, FILM_Y], [280, 346], [358, 336], 40);
-            const FILM = measure(FILM_PTS);
-            const FILM_EDGES = [offset(FILM_PTS, -12), offset(FILM_PTS, 12)];
-            const FILM_HOLES = [offset(FILM_PTS, -8.5), offset(FILM_PTS, 8.5)];
-
-            const FRAME_GAP = 30, FILM_SPEED = 40;
-
-            function polyline(pts, dy = 0) {
-                ctx.beginPath();
-                ctx.moveTo(pts[0][0], pts[0][1] + dy);
-                for (const p of pts) ctx.lineTo(p[0], p[1] + dy);
-            }
-
-            function drawFilm(t) {
-                const shift = t * FILM_SPEED;
-
-                ctx.save();
-                ctx.lineCap = 'butt';
-                ctx.lineJoin = 'round';
-
-                // tape: shadow and base
-                ctx.globalAlpha = .35;
-                ctx.strokeStyle = '#000';
-                ctx.lineWidth = 26;
-                polyline(FILM_PTS, 3);
-                ctx.stroke();
-
-                ctx.globalAlpha = 1;
-                ctx.strokeStyle = C.film;
-                ctx.lineWidth = 24;
-                polyline(FILM_PTS);
-                ctx.stroke();
-
-                // sprocket holes run along with the frames
-                ctx.strokeStyle = '#06080c';
-                ctx.lineWidth = 3;
-                ctx.setLineDash([3.5, 6.5]);
-                ctx.lineDashOffset = -shift;
-                for (const row of FILM_HOLES) {
-                    polyline(row);
-                    ctx.stroke();
-                }
-                ctx.restore();
-
-                // frames: each keeps its own color while riding
-                const lead = Math.floor(shift / FRAME_GAP);
-                const frac = shift / FRAME_GAP - lead;
-
-                for (let j = 0; (j + frac) * FRAME_GAP <= FILM.total; j++) {
-                    const u = (j + frac) * FRAME_GAP / FILM.total;
-                    const [x, y] = pointAt(FILM, u);
-                    const id = j - lead;
-                    const color = PAL[mod(id, PAL.length)];
-
-                    ctx.save();
-                    ctx.translate(x, y);
-                    ctx.rotate(angleAt(FILM, u));
-
-                    fillShape(roundRectPts(-9, -6, 18, 12, 2, 2), color + 'b0', .3, 5000 + mod(id, 50) * 7);
-
-                    // inside the frame: mountains and a moon
-                    ctx.globalAlpha = .6;
-                    ctx.fillStyle = '#0b0e14';
-                    ctx.beginPath();
-                    ctx.moveTo(-9, 6); ctx.lineTo(-9, 2); ctx.lineTo(-3, -1.5); ctx.lineTo(2, 2.5); ctx.lineTo(9, -1.5); ctx.lineTo(9, 6);
-                    ctx.closePath();
-                    ctx.fill();
-                    ctx.globalAlpha = .75;
-                    ctx.fillStyle = '#ffffff';
-                    ctx.beginPath();
-                    ctx.arc(jit(id) * 4, -2.6, 1.7, 0, Math.PI * 2);
-                    ctx.fill();
-                    ctx.restore();
-                }
-
-                // hand-drawn tape edges
-                FILM_EDGES.forEach((edge, i) => sketch(edge, { alpha: .22, width: 1.1, amp: .8, seed: 5100 + i * 100, passes: 1 }));
-
-                // film exit from the server
-                fillShape(roundRectPts(PORT_L - 2, FILM_Y - 15, 9, 30, 3, 2), '#2a3242', .4, 5310);
-                sketch(roundRectPts(PORT_L - 2, FILM_Y - 15, 9, 30, 3, 2), { alpha: .35, width: 1, seed: 5320, passes: 1 });
-            }
-
-            // ─── Anime cards: drawing
-
-            const cardColor = (n) => PAL[mod(n * 5, PAL.length)];
-
-            function drawCardShape(n) {
-                const color = cardColor(n);
-                const seed = 6000 + mod(n, 40) * 31;
-                const card = roundRectPts(-15, -21, 30, 42, 4, 3);
-
-                fillShape(card, '#10141c', .4, seed);
-
-                ctx.save();
-                ctx.globalAlpha = baseAlpha;
-
-                // cover: gradient, mountains, moon
-                const g = ctx.createLinearGradient(0, -18, 0, 7);
-                g.addColorStop(0, color);
-                g.addColorStop(1, color + '55');
-                ctx.fillStyle = g;
-                ctx.fillRect(-12, -18, 24, 25);
-
-                ctx.fillStyle = '#0b0e14cc';
-                ctx.beginPath();
-                ctx.moveTo(-12, 7); ctx.lineTo(-12, 0); ctx.lineTo(-5, -6); ctx.lineTo(0, -1); ctx.lineTo(5, -7); ctx.lineTo(12, 1); ctx.lineTo(12, 7);
-                ctx.closePath();
-                ctx.fill();
-
-                ctx.fillStyle = '#ffffffcc';
-                ctx.beginPath();
-                ctx.arc(-5 + hash(n) * 10, -12.5, 2.6, 0, Math.PI * 2);
-                ctx.fill();
-
-                // ▶
-                ctx.fillStyle = '#ffffff';
-                ctx.globalAlpha = .9 * baseAlpha;
-                ctx.beginPath();
-                ctx.moveTo(-3, -6); ctx.lineTo(4.5, -2); ctx.lineTo(-3, 2);
-                ctx.closePath();
-                ctx.fill();
-                ctx.restore();
-
-                // title lines
-                sketch(sampleLine([-11, 12], [7, 12], 4), { alpha: .5, width: 2.2, amp: .3, seed: seed + 3, passes: 1 });
-                sketch(sampleLine([-11, 17], [2, 17], 3), { alpha: .3, width: 2, amp: .3, seed: seed + 5, passes: 1 });
-
-                sketch(card, { alpha: .55, width: 1.3, amp: .6, seed: seed + 9 });
-            }
-
-            function drawTag(text, x, y, a, color, n) {
-                ctx.save();
-                ctx.font = '600 11px system-ui, -apple-system, "Segoe UI", sans-serif';
-                const w = ctx.measureText(text).width + 14;
-                ctx.restore();
-
-                const prev = baseAlpha;
-                baseAlpha = prev * a;
-                const pill = roundRectPts(x - w / 2, y - 9, w, 18, 9, 4);
-                fillShape(pill, '#0d1119', .4, 7000 + mod(n, 30));
-                sketch(pill, { color, alpha: .6, width: 1.1, amp: .5, seed: 7100 + mod(n, 30), passes: 1 });
-                label(text, x, y + .5, { size: 11, color, alpha: .95 });
-                baseAlpha = prev;
-            }
-
-            function drawCards(cards, t) {
-                for (const { raw, n, u } of cards) {
-                    const color = cardColor(n);
-                    const [x, y] = pointAt(CARD_PATH, u);
-                    const grow = Math.sin(Math.min(raw / .3, 1) * Math.PI / 2);
-                    const shrink = raw > .82 ? 1 - (raw - .82) / .18 : 1;
-                    const s = (.3 + grow * .7) * (.3 + shrink * .7);
-                    const rot = -Math.sin(u * Math.PI) * .22 + Math.sin(t * 2 + n) * .05;
-
-                    baseAlpha = Math.min(raw / .06, 1) * Math.min(shrink * 2.5, 1);
-
-                    // spark trail
-                    for (let k = 1; k <= 4; k++) {
-                        const [tx, ty] = pointAt(CARD_PATH, u - k * .022);
-                        glow(tx, ty, 9 - k, color, .3 * (1 - k / 5));
-                    }
-                    glow(x, y, 34 * s, color, .3);
-
-                    ctx.save();
-                    ctx.translate(x, y);
-                    ctx.rotate(rot);
-                    ctx.scale(s, s);
-                    drawCardShape(n);
-                    ctx.restore();
-
-                    // tag: what the cat learned about this episode
-                    const tagA = Math.min(pulse(raw, .5, .3) * 2, 1);
-                    if (tagA > 0) drawTag(TAGS[mod(n, TAGS.length)], x, y - 34 * s - 8, tagA, color, n);
-
-                    baseAlpha = 1;
-                }
-            }
-
-            // ─── Symbols above the screen
-
-            const GLYPHS = ['01', '{ }', '</>', '★', '▶', 'EP', 'RU', 'JP', '10', '4K', 'ass', '♪'].map((g, i) => ({
-                g,
-                x: 400 + jit(i * 4.3) * 56,
-                dur: 2.6 + hash(i * 2.9) * 1.8,
-                off: hash(i * 6.1),
-                drift: jit(i * 8.7) * 36,
-                color: [C.data, C.data2, C.chalk, PAL[0], PAL[1]][i % 5]
-            }));
-
-            function drawGlyphs(t, typing) {
-                for (const p of GLYPHS) {
-                    const k = (t / p.dur + p.off) % 1;
-                    const x = p.x + p.drift * k + Math.sin(t * 1.3 + p.off * 6) * 3;
-                    const y = 280 - k * 70;
-                    const a = Math.sin(k * Math.PI) * (.16 + typing * .24);
-                    label(p.g, x, y, { size: 10, color: p.color, alpha: a, mono: true });
-                }
-            }
-
-            // ─── The cat
-
-            const BODY = (() => {
-                const pts = sampleCubic([350, 362], [336, 318], [344, 264], [372, 238], 14);
-                sampleCubic([372, 238], [386, 225], [414, 225], [428, 238], 8, pts);
-                sampleCubic([428, 238], [458, 266], [466, 320], [452, 362], 14, pts);
-                sampleLine([452, 362], [350, 362], 8, pts);
-                return pts;
-            })();
-
-            /** Typing rhythm 0..1: bursts of keypresses with "think" pauses */
-            const typingAt = (t) => Math.min(Math.max((Math.sin(t * .9) + .35) * 2.2, 0), 1);
-
-            /** The cat soft "limb": black with a chalk rim */
-            function limb(pts, width, seed) {
-                ctx.save();
-                ctx.lineCap = 'round';
-                ctx.lineJoin = 'round';
-                ctx.strokeStyle = C.chalk;
-                ctx.globalAlpha = .15;
-                ctx.lineWidth = width + 3;
-                ctx.beginPath(); trace(pts, .6, seed); ctx.stroke();
-                ctx.globalAlpha = 1;
-                ctx.strokeStyle = C.cat;
-                ctx.lineWidth = width;
-                ctx.beginPath(); trace(pts, .6, seed); ctx.stroke();
-                ctx.restore();
-            }
-
-            function drawCat(t, typing) {
-                const breath = Math.sin(t * 1.65) * .9;
-
-                // ── tail: behind the body, swaying and curling its tip slightly
-                const sw = Math.sin(t * 1.4) * 14 + Math.sin(t * .53) * 6;
-                const tail = sampleCubic([446, 344], [500, 352], [548 + sw * .3, 318], [540 + sw, 262 + Math.abs(sw) * .2], 22);
-                sampleCubic(tail[tail.length - 1], [536 + sw, 244], [520 + sw * 1.2, 240], [516 + sw * 1.1, 254], 8, tail);
-                limb(tail, 13, 3100);
-
-                // ── body: breathing - a slight upward stretch
-                ctx.save();
-                ctx.translate(400, 362);
-                ctx.scale(1 + breath * .006, 1 - breath * .008);
-                ctx.translate(-400, -362);
-                sketch(BODY.slice(0, -9), { alpha: .3, width: 2.6, amp: .9, seed: 3200, passes: 1 });
-                fillShape(BODY, C.cat, .7, 3200);
-                ctx.restore();
-
-                // ── head: tilted toward the screen, nodding in time with the typing
-                const nod = Math.max(0, Math.sin(t * 11)) * typing * 1.1;
-                const hy = 4 + breath * .6 + nod;
-                const ear = pulse((t % 7.3), 6.6, .25);       // ear twitch
-
-                ctx.save();
-                ctx.translate(0, hy);
-
-                const earL = [[364, 202], [368 - ear * 6, 158 + ear * 6], [397, 184]];
-                const earR = [[436, 202], [432, 158], [403, 184]];
-
-                for (const [i, ear3] of [earL, earR].entries()) {
-                    const pts = sampleLine(ear3[0], ear3[1], 6);
-                    sampleLine(ear3[1], ear3[2], 6, pts);
-                    sketch(pts, { alpha: .32, width: 2.2, amp: .7, seed: 3400 + i * 50, passes: 1 });
-                    fillShape([...pts, ear3[0]], C.cat, .6, 3400 + i * 50);
-
-                    // inner ear
-                    const inner = [
-                        [ear3[0][0] + (ear3[2][0] - ear3[0][0]) * .25, ear3[0][1] - 6],
-                        [ear3[1][0] + (i ? -2 : 2), ear3[1][1] + 12],
-                        [ear3[2][0] + (i ? 4 : -4), ear3[2][1] - 2]
-                    ];
-                    fillShape(inner, '#1a1216', .5, 3450 + i);
-                }
-
-                const head = sampleEllipse(400, 212, 41, 34, 40);
-                sketch(sampleEllipse(400, 212, 41, 34, 24, Math.PI * 1.02, Math.PI * 1.98),
-                    { alpha: .32, width: 2.4, amp: .8, seed: 3500, passes: 1 });
-                fillShape(head, C.cat, .6, 3500);
-
-                // eyes: looking down at the screen, "reading" lines left to right;
-                // when a card flies overhead - they look up and follow it
-                const read = (t * .75) % 1;
-                const reading = read < .85 ? -2.4 + (read / .85) * 4.8 : 2.4 - ((read - .85) / .15) * 4.8;
-                const follow = Math.min(Math.max((watchX - 400) / 30, -3), 3);
-                const look = reading + (follow - reading) * catSense;
-                const lookY = 2.2 - catSense * 5;
-                const blink = 1 - pulse(t % 5.2, 5.0, .12) * .92;
-                const squint = .84 + catSense * .16;          // squint while working
-
-                for (const ex of [385, 415]) {
-                    glow(ex + look * .4, 214, 20, C.eye, .22 + catSense * .4);
-
-                    ctx.save();
-                    ctx.translate(ex, 214);
-                    ctx.scale(1, blink * squint);
-
-                    ctx.fillStyle = C.eye;
-                    ctx.globalAlpha = .85 + catSense * .15;
-                    ctx.beginPath();
-                    ctx.ellipse(0, 0, 8.5, 9.5, 0, 0, Math.PI * 2);
-                    ctx.fill();
-
-                    ctx.globalAlpha = 1;
-                    ctx.fillStyle = '#0a0c05';
-                    ctx.beginPath();
-                    ctx.ellipse(look, lookY, 2.6 + catSense * 1.4, 7, 0, 0, Math.PI * 2);
-                    ctx.fill();
-
-                    // the screen is reflected in the pupil
-                    ctx.fillStyle = C.data;
-                    ctx.globalAlpha = .8;
-                    ctx.fillRect(look - 1.7, lookY + 1.2, 3.4, 1.3);
-
-                    ctx.fillStyle = '#ffffff';
-                    ctx.globalAlpha = .85;
-                    ctx.beginPath();
-                    ctx.arc(look + 3, -3.5, 1.5, 0, Math.PI * 2);
-                    ctx.fill();
-                    ctx.restore();
-                }
-
-                // nose
-                ctx.fillStyle = '#4a3238';
-                ctx.beginPath();
-                ctx.moveTo(396.5, 227); ctx.lineTo(403.5, 227); ctx.lineTo(400, 231.5);
-                ctx.closePath();
-                ctx.fill();
-
-                // whiskers
-                const wh = Math.sin(t * 2.1) * .8;
-                const whiskers = [
-                    [[386, 230], [358, 225 + wh]], [[386, 233], [360, 237 + wh]],
-                    [[414, 230], [442, 225 - wh]], [[414, 233], [440, 237 - wh]]
-                ];
-                whiskers.forEach(([a, b], i) => sketch(sampleLine(a, b, 5), { alpha: .3, width: 1, amp: .45, seed: 3600 + i * 20, passes: 1 }));
-
-                ctx.restore();
-            }
-
-            // ─── Laptop and paws
-
-            const LID = (() => {
-                const c = [[344, 282], [456, 282], [462, 352], [338, 352]];
-                const pts = sampleLine(c[0], c[1], 8);
-                sampleLine(c[1], c[2], 6, pts);
-                sampleLine(c[2], c[3], 8, pts);
-                sampleLine(c[3], c[0], 6, pts);
-                return pts;
-            })();
-
-            function drawLaptop(t, typing) {
-                // screen light on the cat muzzle and chest
-                const flicker = .85 + hash(boil * 3.3) * .15;
-                glow(400, 262, 92, C.data, .13 * flicker + catSense * .1);
-
-                // lid - back side facing us
-                fillShape(LID, '#121722', .5, 8000);
-                sketch(LID, { alpha: .5, width: 1.5, amp: .7, seed: 8000 });
-
-                // screen edge glows from above
-                ctx.save();
-                ctx.strokeStyle = C.data;
-                ctx.globalAlpha = .5 + catSense * .4;
-                ctx.lineWidth = 1.6;
-                ctx.lineCap = 'round';
-                ctx.beginPath();
-                ctx.moveTo(349, 281); ctx.lineTo(451, 281);
-                ctx.stroke();
-                ctx.restore();
-
-                // logo: ▶ in a circle, flashes on every finished card
-                const lg = .55 + catSense * .45;
-                glow(400, 316, 30 + catSense * 12, C.data, .35 * lg);
-                sketch(sampleEllipse(400, 316, 13, 13, 20), { color: C.data, alpha: .55 * lg + .2, width: 1.4, amp: .5, seed: 8100, passes: 1 });
-                ctx.save();
-                ctx.fillStyle = C.data;
-                ctx.globalAlpha = .6 * lg + .3;
-                ctx.beginPath();
-                ctx.moveTo(396, 309.5); ctx.lineTo(406.5, 316); ctx.lineTo(396, 322.5);
-                ctx.closePath();
-                ctx.fill();
-                ctx.restore();
-
-                // base
-                const base = roundRectPts(316, 350, 168, 11, 4, 2);
-                fillShape(base, '#1b2130', .4, 8200);
-                sketch(base, { alpha: .45, width: 1.3, amp: .6, seed: 8200 });
-
-                // key sparks from under the lid while the cat types
-                for (const i of [0, 1, 2]) {
-                    const tap = Math.max(0, Math.sin(t * 11 + i * 2.1)) * typing;
-                    if (tap > .85) glow(372 + i * 28, 351, 10, C.data, .35 * tap);
-                }
-            }
-
-            // ─── Dust in the light
-
-            const DUST = Array.from({ length: 34 }, (_, i) => ({
-                x: hash(i * 3.1) * W,
-                y: hash(i * 7.3) * H,
-                r: .6 + hash(i * 1.7) * 1.3,
-                v: 3 + hash(i * 9.1) * 7,
-                ph: hash(i * 5.5) * 6.28
-            }));
-
-            function drawDust(t) {
-                ctx.save();
-                ctx.fillStyle = C.chalk;
-                for (const d of DUST) {
-                    const y = ((d.y - t * d.v) % H + H) % H;
-                    const x = d.x + Math.sin(t * .4 + d.ph) * 8;
-                    ctx.globalAlpha = .06 + (Math.sin(t * .9 + d.ph) * .5 + .5) * .12;
-                    ctx.beginPath();
-                    ctx.arc(x, y, d.r, 0, Math.PI * 2);
-                    ctx.fill();
-                }
-                ctx.restore();
-            }
-
-            function drawGround() {
-                const g = ctx.createRadialGradient(400, 366, 10, 400, 366, 330);
-                g.addColorStop(0, 'rgba(0,0,0,.45)');
-                g.addColorStop(1, 'rgba(0,0,0,0)');
-                ctx.save();
-                ctx.fillStyle = g;
-                ctx.translate(400, 366);
-                ctx.scale(1, .06);
-                ctx.translate(-400, -366);
-                ctx.beginPath();
-                ctx.arc(400, 366, 330, 0, Math.PI * 2);
-                ctx.fill();
-                ctx.restore();
-
-                sketch(sampleLine([70, 366], [730, 366], 40), { alpha: .1, width: 1.2, amp: .8, seed: 4000, passes: 1 });
-            }
-
-            // ─── Frame
-
-            let scale = 1, dpr = 1;
-
-            function resize() {
-                const rect = canvas.getBoundingClientRect();
-                dpr = Math.min(window.devicePixelRatio || 1, 3);
-                scale = rect.width / W;
-                canvas.width = Math.round(rect.width * dpr);
-                canvas.height = Math.round(rect.height * dpr);
-                if (!running) frame(performance.now());
-            }
-
-            function frame(now) {
-                const t = motion.matches ? 3.3 : now / 1000;
-                boil = motion.matches ? 0 : Math.floor(t * BOIL_FPS);
-                const typing = typingAt(t);
-                const cards = cardStates(t);
-
-                ctx.setTransform(1, 0, 0, 1, 0, 0);
-                ctx.clearRect(0, 0, canvas.width, canvas.height);
-                ctx.setTransform(dpr * scale, 0, 0, dpr * scale, 0, 0);
-
-                drawDust(t);
-                drawGround();
-
-                // Layers: server and phone → over-the-air requests and film → cat →
-                // laptop → symbols → cards (fly from the API to the phone above everything)
-                drawRack(t);
-                drawPhone(t);
-                drawAntenna(t);
-                drawRequests(t);
-                drawFilm(t);
-                drawCat(t, typing);
-                drawLaptop(t, typing);
-                drawGlyphs(t, typing);
-                drawCards(cards, t);
-            }
-
-            // ─── Loop
-
-            let running = false;
-
-            function loop(now) {
-                if (!running) return;
-                frame(now);
-                requestAnimationFrame(loop);
-            }
-
-            function start() {
-                if (motion.matches) {
-                    running = false;
-                    frame(performance.now());
+            button.addEventListener('click', () => {
+                if (!navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') {
+                    offerSelection();
                     return;
                 }
-                if (running) return;
-                running = true;
-                requestAnimationFrame(loop);
-            }
+                navigator.clipboard.writeText(manifestUrl).then(markCopied, offerSelection);
+            });
 
-            new ResizeObserver(resize).observe(canvas);
-            motion.addEventListener?.('change', () => { running = false; start(); });
+            const health = {
+                state: document.getElementById('health-state'),
+                summary: document.getElementById('health-summary'),
+                detail: document.getElementById('health-detail'),
+                crosswalk: document.getElementById('dataset-crosswalk'),
+                episodes: document.getElementById('dataset-episodes'),
+                kitsu: document.getElementById('dataset-kitsu'),
+            };
 
-            resize();
-            start();
+            const numberFormat = new Intl.NumberFormat();
+            const setDataset = (row, state, value) => {
+                row.dataset.state = state;
+                row.querySelector('.value').textContent = value;
+            };
+            const count = (value) => {
+                const n = Number(value);
+                return Number.isFinite(n) && n > 0 ? n : 0;
+            };
+            const kitsuNames = (body) => {
+                const snapshots = body && body.animeMeta && body.animeMeta.kitsuSnapshots;
+                if (!Array.isArray(snapshots)) return null;
+                const names = snapshots.filter((name) => typeof name === 'string' && name);
+                return names.length ? names.join(', ') : null;
+            };
+            const label = (body) => (body && typeof body.version === 'string' && body.version ? 'Yomi ' + body.version : 'Yomi');
+
+            const render = (state, body, detail) => {
+                const name = label(body);
+                const crosswalk = body ? count(body.crosswalkEntries) : null;
+                const episodes = body && typeof body.anibridgeLoaded === 'boolean' ? body.anibridgeLoaded : null;
+                const kitsu = kitsuNames(body);
+
+                health.state.dataset.state = state;
+
+                if (state === 'ok') {
+                    health.summary.textContent = name + ' is running and its datasets are ready.';
+                } else if (state === 'pending') {
+                    health.summary.textContent = name + ' is running. Its datasets are still downloading.';
+                } else if (state === 'degraded') {
+                    health.summary.textContent = name + ' answered, but reported a problem (HTTP 503).';
+                } else if (state === 'unreadable') {
+                    health.summary.textContent = name + ' answered, but its health response could not be read.';
+                } else {
+                    health.summary.textContent = 'No answer from /health. The links above still work if this page loaded.';
+                }
+
+                if (crosswalk === null) setDataset(health.crosswalk, 'unknown', 'unknown');
+                else if (crosswalk > 0) setDataset(health.crosswalk, 'ok', numberFormat.format(crosswalk) + ' entries');
+                else setDataset(health.crosswalk, 'pending', 'not loaded');
+
+                if (episodes === null) setDataset(health.episodes, 'unknown', 'unknown');
+                else setDataset(health.episodes, episodes ? 'ok' : 'pending', episodes ? 'loaded' : 'not loaded');
+
+                const kitsuField = body && body.animeMeta ? body.animeMeta.kitsuSnapshots : undefined;
+                if (kitsu) setDataset(health.kitsu, 'ok', kitsu);
+                else if (kitsuField === null || Array.isArray(kitsuField)) setDataset(health.kitsu, 'pending', 'not loaded');
+                else setDataset(health.kitsu, 'unknown', 'unknown');
+
+                health.detail.textContent = detail || 'Reading /health for this instance.';
+            };
+
+            const readHealth = async () => {
+                let response;
+                try {
+                    response = await fetch('/health', { cache: 'no-store', headers: { accept: 'application/json' } });
+                } catch (error) {
+                    render('offline', null, 'The page came from this instance, but /health did not answer. Try again in a moment.');
+                    return;
+                }
+
+                let body = null;
+                try {
+                    body = await response.json();
+                } catch (error) {
+                    render('unreadable', null, 'The health response could not be read. Check /health directly.');
+                    return;
+                }
+
+                const status = body && typeof body.status === 'string' ? body.status : '';
+                const empty = count(body && body.crosswalkEntries) === 0
+                    && !(body && body.anibridgeLoaded)
+                    && !kitsuNames(body);
+
+                if (!response.ok || status === 'degraded') {
+                    render('degraded', body, 'The service answered with HTTP 503. The values above are what it reported.');
+                } else if (empty) {
+                    render('pending', body, 'First-run downloads can take a few minutes. Stremio catalogs may be empty until they finish.');
+                } else {
+                    const updated = body && typeof body.datasetUpdatedAt === 'string' ? body.datasetUpdatedAt : '';
+                    const when = updated ? new Date(updated) : null;
+                    const stamp = when && !Number.isNaN(when.getTime()) ? ' Datasets updated ' + when.toLocaleDateString() + '.' : '';
+                    render('ok', body, 'Datasets are loaded for this instance.' + stamp);
+                }
+            };
+
+            readHealth();
         })();
     </script>
 </body>
