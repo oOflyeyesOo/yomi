@@ -38,9 +38,9 @@ function searchRow(n) {
   </tr>`;
 }
 
-function searchPageHtml(show, { includePagination = true } = {}) {
+function searchPageHtml(show, { total = 57, includePagination = true } = {}) {
   const start = Number.parseInt(show, 10) || 0;
-  const rows = Array.from({ length: 57 }, (_, i) => i + 1)
+  const rows = Array.from({ length: total }, (_, i) => i + 1)
     .slice(start, start + 50)
     .map(searchRow)
     .join('');
@@ -80,8 +80,12 @@ const mal = http.createServer((req, res) => {
   if (url.pathname === '/recommendations.php') return res.end(RECS_HTML);
   if (url.pathname === '/anime.php') {
     animeRequests.push(url.search);
-    const includePagination = url.searchParams.get('q') !== 'NoHeader';
-    return res.end(searchPageHtml(url.searchParams.get('show'), { includePagination }));
+    const q = url.searchParams.get('q');
+    const show = url.searchParams.get('show');
+    const start = Number.parseInt(show, 10) || 0;
+    const includePagination = q !== 'NoHeader' && !(q === 'ExactHundred' && start > 0);
+    const total = q === 'ExactHundred' ? 100 : 57;
+    return res.end(searchPageHtml(show, { total, includePagination }));
   }
   res.writeHead(404);
   res.end('not found');
@@ -154,6 +158,22 @@ const mal = http.createServer((req, res) => {
   assert.strictEqual(r.body.data[0].mal_id, 31);
   assert.strictEqual(r.body.data[r.body.data.length - 1].mal_id, 57);
   assert.strictEqual(r.body.pagination.has_next_page, false);
+
+  // A missing header on the final full chunk must not downgrade a known page bound.
+  r = await get('/anime?q=ExactHundred&page=1&limit=25');
+  assert.strictEqual(r.status, 200);
+  assert.strictEqual(r.body.data.length, 25);
+  assert.strictEqual(r.body.pagination.last_visible_page, 4, 'known 2-page bound must survive missing final header');
+  assert.strictEqual(r.body.pagination.has_next_page, true);
+
+  // Observed nonempty chunk at offset 50 establishes a 100-row lower bound.
+  r = await get('/anime?q=ExactHundred&page=3&limit=25');
+  assert.strictEqual(r.status, 200);
+  assert.strictEqual(r.body.data.length, 25);
+  assert.strictEqual(r.body.data[0].mal_id, 51);
+  assert.strictEqual(r.body.pagination.current_page, 3);
+  assert.strictEqual(r.body.pagination.last_visible_page, 4);
+  assert.strictEqual(r.body.pagination.has_next_page, true);
 
   // Mixed include/exclude genres must be rejected, not silently drop exclusions.
   for (const p of [

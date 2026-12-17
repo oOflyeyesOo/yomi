@@ -42,6 +42,7 @@ module.exports = function register(v4) {
       const entries = [];
       const cacheStates = [];
       let malLastPage = 1;
+      let knownMinTotal = 0;
       let exactTotal = null;
 
       const fetchChunk = async (chunkOffset) => {
@@ -52,7 +53,12 @@ module.exports = function register(v4) {
           DAY_MS // search results change more often - TTL 1 day
         );
         cacheStates.push(cache);
-        malLastPage = data.lastPage;
+        // A missing/malformed header on one chunk defaults to lastPage 1; never
+        // let that downgrade a page bound learned from another chunk.
+        malLastPage = Math.max(malLastPage, data.lastPage || 1);
+        if (data.results.length > 0) {
+          knownMinTotal = Math.max(knownMinTotal, chunkOffset + data.results.length);
+        }
         return data;
       };
 
@@ -84,7 +90,7 @@ module.exports = function register(v4) {
       let pageItems = entries.slice(within, within + limit);
       if (isTruthy(req.query.sfw)) pageItems = pageItems.filter((e) => e.rating !== 'Rx');
 
-      const total = exactTotal ?? malLastPage * MAL_PAGE_SIZE;
+      const total = exactTotal ?? Math.max(malLastPage * MAL_PAGE_SIZE, knownMinTotal);
       const lastVisiblePage = Math.max(1, Math.ceil(total / limit));
 
       const cacheState = cacheStates.includes('MISS')
