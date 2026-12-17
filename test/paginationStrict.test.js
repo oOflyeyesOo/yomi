@@ -20,6 +20,36 @@ function topRow(rank) {
   </tr>`;
 }
 
+// 57 ordered search results in MAL's 50-row pages, numbered 1..57.
+function searchRow(n) {
+  return `<tr>
+    <td class="borderClass"><div class="picSurround"><a href="https://myanimelist.net/anime/${n}/Result_${n}"><img src="data:image/gif;base64,R0" data-src="https://cdn.myanimelist.net/images/anime/${n}.jpg"></a></div></td>
+    <td class="borderClass">
+      <a href="https://myanimelist.net/anime/${n}/Result_${n}"><strong>Result ${n}</strong></a>
+      <div class="pt4">Synopsis ${n}.</div>
+    </td>
+    <td class="borderClass ac">TV</td>
+    <td class="borderClass ac">12</td>
+    <td class="borderClass ac">8.00</td>
+    <td class="borderClass ac">01-01-20</td>
+    <td class="borderClass ac">03-01-20</td>
+    <td class="borderClass ac">10,000</td>
+    <td class="borderClass ac">G</td>
+  </tr>`;
+}
+
+function searchPageHtml(show) {
+  const start = Number.parseInt(show, 10) || 0;
+  const rows = Array.from({ length: 57 }, (_, i) => i + 1)
+    .slice(start, start + 50)
+    .map(searchRow)
+    .join('');
+  const header = start === 0
+    ? '<div class="normal_header"><div><div><span>Pages: [1] 2</span></div></div></div>'
+    : '<div class="normal_header"><div><div><span>Pages: 1 [2]</span></div></div></div>';
+  return `<html><body>${header}<div class="js-categories-seasonal"><table><tr><td>header</td></tr>${rows}</table></div></body></html>`;
+}
+
 const RECS_HTML = `
 <html><body>
 <div id="horiznav_nav"><div><span>[1] 2 3</span></div></div>
@@ -46,7 +76,7 @@ const mal = http.createServer((req, res) => {
   }
   if (url.pathname === '/recommendations.php') return res.end(RECS_HTML);
   if (url.pathname === '/anime.php') {
-    return res.end('<html><body><div class="js-categories-seasonal"><table><tr><td>h</td></tr></table></div></body></html>');
+    return res.end(searchPageHtml(url.searchParams.get('show')));
   }
   res.writeHead(404);
   res.end('not found');
@@ -95,6 +125,28 @@ const mal = http.createServer((req, res) => {
   r = await get('/anime?q=Cowboy&page=1&limit=10');
   assert.strictEqual(r.status, 200);
   assert.strictEqual(r.body.pagination.items.per_page, 10);
+
+  // /anime search — client pages straddling MAL's 50-row chunks stay contiguous
+  r = await get('/anime?q=Result&page=2&limit=10');
+  assert.strictEqual(r.status, 200);
+  assert.strictEqual(r.body.data.length, 10);
+  assert.strictEqual(r.body.data[0].mal_id, 11, 'page 2 at limit 10 starts at result 11');
+  assert.strictEqual(r.body.data[9].mal_id, 20);
+  assert.strictEqual(r.body.pagination.has_next_page, true);
+
+  r = await get('/anime?q=Result&page=2&limit=30');
+  assert.strictEqual(r.status, 200);
+  assert.strictEqual(r.body.data.length, 27, 'page 2 at limit 30 returns results 31-57');
+  assert.strictEqual(r.body.data[0].mal_id, 31);
+  assert.strictEqual(r.body.data[r.body.data.length - 1].mal_id, 57);
+  assert.strictEqual(r.body.pagination.last_visible_page, 2);
+  assert.strictEqual(r.body.pagination.has_next_page, false, 'short final page stops pagination');
+
+  // Mixed include/exclude genres must be rejected, not silently drop exclusions.
+  for (const p of [
+    '/anime?q=Cowboy&genres=1&genres_exclude=2',
+    '/anime?q=Cowboy&genres_exclude=2&genres=1',
+  ]) await expect400(p);
 
   // /recommendations/anime — page strict + items shape present
   for (const p of ['/recommendations/anime?page=abc', '/recommendations/anime?page=0', '/recommendations/anime?page=-2']) {

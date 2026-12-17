@@ -5,6 +5,7 @@ const { ApiError } = require('../errors');
 const { intParam } = require('../lib/query');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+const MAL_PAGE_SIZE = 50;
 
 const TYPE_MAP = { tv: 1, ova: 2, movie: 3, special: 4, ona: 5, music: 6, cm: 7, pv: 8, tv_special: 9 };
 const STATUS_MAP = { airing: 1, complete: 2, completed: 2, upcoming: 3 };
@@ -25,27 +26,80 @@ module.exports = function register(v4) {
         throw new ApiError(400, 'BadRequestException', 'Search queries require at least 3 characters');
       }
 
+      // Validate every client parameter before touching MAL or the cache.
       const page = intParam(req, 'page', { fallback: 1, min: 1 });
-      const malQuery = buildMalQuery(req.query, page);
-
-      const { data: parsed, cache } = await cached(
-        `search/anime?${malQuery}`,
-        async () => parseAnimeSearch(await fetchPage(`/anime.php?${malQuery}`)),
-        DAY_MS // search results change more often - TTL 1 day
-      );
-
-      let list = parsed.results;
-      if (isTruthy(req.query.sfw)) list = list.filter((e) => e.rating !== 'Rx');
-
-      // MAL MAL serves 50 per page; limit caps it from above
       const limit = intParam(req, 'limit', { fallback: 25, min: 1, max: 50 });
-      const pageItems = list.slice(0, limit);
+      assertGenreMode(req.query);
 
-      res.set('X-Cache', cache);
+      // MAL serves search results in fixed 50-row chunks addressed by ?show=<offset>.
+      // A Jikan page is a slice of that ordered list, so fetch the 50-row chunk(s)
+      // covering [(page-1)*limit, page*limit) and slice locally.
+      const offset = (page - 1) * limit;
+      const firstChunkOffset = Math.floor(offset / MAL_PAGE_SIZE) * MAL_PAGE_SIZE;
+      const within = offset - firstChunkOffset;
+      const wanted = within + limit;
+
+      const entries = [];
+      const cacheStates = [];
+      let malLastPage = 1;
+      let exactTotal = null;
+
+      const fetchChunk = async (chunkOffset) => {
+        const malQuery = buildMalQuery(req.query, chunkOffset);
+        const { data, cache } = await cached(
+          `search/anime?${malQuery}`,
+          async () => parseAnimeSearch(await fetchPage(`/anime.php?${malQuery}`)),
+          DAY_MS // search results change more often - TTL 1 day
+        );
+        cacheStates.push(cache);
+        malLastPage = data.lastPage;
+        return data;
+      };
+
+      for (let chunkOffset = firstChunkOffset; entries.length < wanted; chunkOffset += MAL_PAGE_SIZE) {
+        const chunk = await fetchChunk(chunkOffset);
+        if (chunk.results.length === 0) {
+          if (chunkOffset === 0 || entries.length > 0) exactTotal = chunkOffset;
+          break;
+        }
+        entries.push(...chunk.results);
+        if (chunk.results.length < MAL_PAGE_SIZE || !chunk.hasNextPage) {
+          exactTotal = chunkOffset + chunk.results.length;
+          break;
+        }
+      }
+
+      // Exact last_visible_page needs the size of MAL's final (partial) chunk;
+      // fetch it through the same cache when the requested page did not reach it.
+      if (exactTotal === null && malLastPage > 1) {
+        const lastOffset = (malLastPage - 1) * MAL_PAGE_SIZE;
+        if (lastOffset >= firstChunkOffset) {
+          const lastChunk = await fetchChunk(lastOffset);
+          if (lastChunk.results.length < MAL_PAGE_SIZE || !lastChunk.hasNextPage) {
+            exactTotal = lastOffset + lastChunk.results.length;
+          }
+        }
+      }
+
+      let pageItems = entries.slice(within, within + limit);
+      if (isTruthy(req.query.sfw)) pageItems = pageItems.filter((e) => e.rating !== 'Rx');
+
+      const total = exactTotal ?? malLastPage * MAL_PAGE_SIZE;
+      const lastVisiblePage = Math.max(1, Math.ceil(total / limit));
+
+      const cacheState = cacheStates.includes('MISS')
+        ? 'MISS'
+        : cacheStates.includes('UPDATED')
+          ? 'UPDATED'
+          : cacheStates.includes('STALE')
+            ? 'STALE'
+            : 'HIT';
+
+      res.set('X-Cache', cacheState);
       res.json({
         pagination: {
-          last_visible_page: parsed.lastPage,
-          has_next_page: parsed.hasNextPage,
+          last_visible_page: lastVisiblePage,
+          has_next_page: page < lastVisiblePage,
           current_page: page,
           items: { count: pageItems.length, total: null, per_page: limit },
         },
@@ -57,10 +111,18 @@ module.exports = function register(v4) {
   });
 };
 
-function buildMalQuery(query, page) {
+function assertGenreMode(query) {
+  const hasInclude = query.genres !== undefined && String(query.genres).trim() !== '';
+  const hasExclude = query.genres_exclude !== undefined && String(query.genres_exclude).trim() !== '';
+  if (hasInclude && hasExclude) {
+    throw new ApiError(400, 'BadRequestException', 'genres and genres_exclude cannot be combined');
+  }
+}
+
+function buildMalQuery(query, chunkOffset) {
   const params = new URLSearchParams();
   params.set('q', query.q ? String(query.q) : '');
-  if (page > 1) params.set('show', String(50 * (page - 1)));
+  if (chunkOffset > 0) params.set('show', String(chunkOffset));
   if (query.letter) params.set('letter', String(query.letter).slice(0, 1));
 
   const type = TYPE_MAP[String(query.type || '').toLowerCase()];
