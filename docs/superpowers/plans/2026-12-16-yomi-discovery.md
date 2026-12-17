@@ -25,21 +25,21 @@ Use free subagents and local fixtures. Commit by task on `improve/yomi-discovery
 
 ---
 
-### 1. Search correctness
+### Task 1: Search correctness
 
 - [ ] In `test/paginationStrict.test.js`, serve 57 ordered results. Assert page 2 at limit 10 starts at 11, page 2 at limit 30 returns 31–57 with `has_next_page === false`, and mixed include/exclude genres return 400 rather than silently dropping exclusions.
 - [ ] Run `node --test test/paginationStrict.test.js` to reproduce failures.
 - [ ] In `src/api/animeSearch.js`, validate before fetching, translate client offsets to cached 50-row chunks, slice across boundaries, preserve SFW filtering and derive client pagination from known bounds.
 - [ ] Rerun the focused tests and commit passing changes.
 
-### 2. Metadata reliability
+### Task 2: Metadata reliability
 
 - [ ] Add failing cases in `test/shortRoutes.test.js` for invalid or mismatched anime HTML (502 cold, last good data on refresh) and `test/addon.mapping.test.js` for a parsed 2009 date and absent year.
 - [ ] Run `node --test test/shortRoutes.test.js test/addon.mapping.test.js` before and after changes.
 - [ ] In `src/api/anime.js`, check title and requested ID inside `loadAnimeFull(id)` before caching. In `src/addon/mapping.js`, read `aired.prop.from.year` in `yearOf(entry)` while retaining existing fallbacks.
 - [ ] Commit once both suites pass.
 
-### 3. First run and README
+### Task 3: First run and README
 
 - [ ] Replace Tunime branding in `public/index.html` with two equal actions: `/v4/anime/5114` and copy `/manifest.json` resolved against the current instance. Provide selectable text if copying fails.
 - [ ] Read `/health` for status and individual dataset indicators. Check healthy, degraded, offline and empty states, keyboard use and mobile layout in a browser.
