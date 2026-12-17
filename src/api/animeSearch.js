@@ -6,6 +6,10 @@ const { intParam } = require('../lib/query');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MAL_PAGE_SIZE = 50;
+// sfw pages are slices of the filtered list, so they need a scan from the first
+// raw chunk. Cap that scan: a page is answered from at most this many chunks,
+// which keeps an all-Rx or very large corpus from turning into a crawl.
+const MAX_SFW_SCAN_CHUNKS = 10;
 
 const TYPE_MAP = { tv: 1, ova: 2, movie: 3, special: 4, ona: 5, music: 6, cm: 7, pv: 8, tv_special: 9 };
 const STATUS_MAP = { airing: 1, complete: 2, completed: 2, upcoming: 3 };
@@ -32,20 +36,23 @@ module.exports = function register(v4) {
       const genreFilter = parseGenreFilter(req.query);
 
       // MAL serves search results in fixed 50-row chunks addressed by ?show=<offset>.
-      // A Jikan page is a slice of that ordered list, so fetch the 50-row chunk(s)
-      // covering [(page-1)*limit, page*limit) and slice locally.
+      // A Jikan page is a slice of that ordered list. sfw=true pages slice the
+      // *filtered* list instead, so their offsets count safe rows only.
       const offset = (page - 1) * limit;
-      const firstChunkOffset = Math.floor(offset / MAL_PAGE_SIZE) * MAL_PAGE_SIZE;
-      const within = offset - firstChunkOffset;
-      const wanted = within + limit;
+      const sfw = isTruthy(req.query.sfw);
 
       const entries = [];
       const cacheStates = [];
+      const chunks = new Map();
       let malLastPage = 1;
       let knownMinTotal = 0;
       let exactTotal = null;
 
       const fetchChunk = async (chunkOffset) => {
+        // One fetch per chunk per request: the final-chunk probe below must
+        // reuse a chunk the page already pulled instead of asking MAL again.
+        const seen = chunks.get(chunkOffset);
+        if (seen) return seen;
         const malQuery = buildMalQuery(req.query, chunkOffset, genreFilter);
         const { data, cache } = await cached(
           `search/anime?${malQuery}`,
@@ -53,6 +60,7 @@ module.exports = function register(v4) {
           DAY_MS // search results change more often - TTL 1 day
         );
         cacheStates.push(cache);
+        chunks.set(chunkOffset, data);
         // A missing/malformed header on one chunk defaults to lastPage 1; never
         // let that downgrade a page bound learned from another chunk.
         malLastPage = Math.max(malLastPage, data.lastPage || 1);
@@ -62,35 +70,100 @@ module.exports = function register(v4) {
         return data;
       };
 
-      for (let chunkOffset = firstChunkOffset; entries.length < wanted; chunkOffset += MAL_PAGE_SIZE) {
-        const chunk = await fetchChunk(chunkOffset);
-        if (chunk.results.length === 0) {
-          if (chunkOffset === 0 || entries.length > 0) exactTotal = chunkOffset;
-          break;
+      // Probes only sharpen pagination. A failure here must not turn an already
+      // assembled page into an error; required chunks still propagate below.
+      const probeChunk = async (chunkOffset) => {
+        try {
+          return await fetchChunk(chunkOffset);
+        } catch {
+          return null;
         }
-        entries.push(...chunk.results);
-        if (chunk.results.length < MAL_PAGE_SIZE) {
-          exactTotal = chunkOffset + chunk.results.length;
-          break;
-        }
-      }
+      };
 
-      // Exact last_visible_page needs the size of MAL's final (partial) chunk;
-      // fetch it through the same cache when the requested page did not reach it.
-      if (exactTotal === null && malLastPage > 1) {
-        const lastOffset = (malLastPage - 1) * MAL_PAGE_SIZE;
-        if (lastOffset >= firstChunkOffset) {
-          const lastChunk = await fetchChunk(lastOffset);
-          if (lastChunk.results.length < MAL_PAGE_SIZE) {
+      let pageItems;
+      let total;
+
+      if (sfw) {
+        // Positions must be offsets in the filtered list, not the raw list, or
+        // pages would repeat or skip rows around the entries sfw removes. Scan
+        // from the first chunk and stop as soon as the requested page is filled.
+        const filtered = [];
+        const need = page * limit;
+        let chunkOffset = 0;
+        let scanned = 0;
+        let reachedEnd = false;
+
+        while (filtered.length < need && scanned < MAX_SFW_SCAN_CHUNKS) {
+          const chunk = await fetchChunk(chunkOffset); // required for this page
+          scanned += 1;
+          for (const entry of chunk.results) {
+            if (!isRx(entry.rating)) filtered.push(entry);
+          }
+          if (chunk.results.length < MAL_PAGE_SIZE) {
+            reachedEnd = true;
+            break;
+          }
+          chunkOffset += MAL_PAGE_SIZE;
+        }
+
+        // A small corpus is cheap to finish, so its filtered total can be exact.
+        // A large one stays estimated from the page bound instead of crawled.
+        while (!reachedEnd
+          && malLastPage > 1
+          && malLastPage <= MAX_SFW_SCAN_CHUNKS
+          && scanned < MAX_SFW_SCAN_CHUNKS) {
+          const chunk = await probeChunk(chunkOffset);
+          if (!chunk) break;
+          scanned += 1;
+          for (const entry of chunk.results) {
+            if (!isRx(entry.rating)) filtered.push(entry);
+          }
+          if (chunk.results.length < MAL_PAGE_SIZE) {
+            reachedEnd = true;
+            break;
+          }
+          chunkOffset += MAL_PAGE_SIZE;
+        }
+
+        pageItems = filtered.slice(offset, offset + limit);
+        total = reachedEnd
+          ? filtered.length
+          : Math.max(malLastPage * MAL_PAGE_SIZE, knownMinTotal, filtered.length);
+      } else {
+        // Fetch the 50-row chunk(s) covering [(page-1)*limit, page*limit) and
+        // slice locally.
+        const firstChunkOffset = Math.floor(offset / MAL_PAGE_SIZE) * MAL_PAGE_SIZE;
+        const within = offset - firstChunkOffset;
+        const wanted = within + limit;
+
+        for (let chunkOffset = firstChunkOffset; entries.length < wanted; chunkOffset += MAL_PAGE_SIZE) {
+          const chunk = await fetchChunk(chunkOffset);
+          if (chunk.results.length === 0) {
+            if (chunkOffset === 0 || entries.length > 0) exactTotal = chunkOffset;
+            break;
+          }
+          entries.push(...chunk.results);
+          if (chunk.results.length < MAL_PAGE_SIZE) {
+            exactTotal = chunkOffset + chunk.results.length;
+            break;
+          }
+        }
+
+        // Exact last_visible_page needs the size of MAL's final (partial) chunk.
+        // Probe the last page learned from any chunk header, even when it lies
+        // before the requested offset (a page past the end still gets a bound).
+        if (exactTotal === null && malLastPage > 1) {
+          const lastOffset = (malLastPage - 1) * MAL_PAGE_SIZE;
+          const lastChunk = await probeChunk(lastOffset);
+          if (lastChunk && lastChunk.results.length > 0 && lastChunk.results.length < MAL_PAGE_SIZE) {
             exactTotal = lastOffset + lastChunk.results.length;
           }
         }
+
+        pageItems = entries.slice(within, within + limit);
+        total = exactTotal ?? Math.max(malLastPage * MAL_PAGE_SIZE, knownMinTotal);
       }
 
-      let pageItems = entries.slice(within, within + limit);
-      if (isTruthy(req.query.sfw)) pageItems = pageItems.filter((e) => e.rating !== 'Rx');
-
-      const total = exactTotal ?? Math.max(malLastPage * MAL_PAGE_SIZE, knownMinTotal);
       const lastVisiblePage = Math.max(1, Math.ceil(total / limit));
 
       const cacheState = cacheStates.includes('MISS')
@@ -190,4 +263,10 @@ function setDate(params, value, yKey, mKey, dKey) {
 
 function isTruthy(v) {
   return v === '' || v === 'true' || v === '1' || v === true;
+}
+
+// sfw removes the explicit Rx rating. MAL spells it "Rx"; accept any casing
+// so a parsed value like "rx" cannot slip through.
+function isRx(rating) {
+  return typeof rating === 'string' && rating.trim().toLowerCase() === 'rx';
 }

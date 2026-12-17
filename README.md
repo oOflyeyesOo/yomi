@@ -200,8 +200,9 @@ Some enrichment is optional and off unless you configure it:
 - A logo is added only when the episode mapping reaches a TVDB ID and
   `FANART_APIKEY` is set.
 - An IMDb ID gap can be filled from a local Lumiere-style index only when
-  `LUMIERE_API_BASE` is set. Matching is exact normalized title plus year; a
-  near miss is left blank rather than guessed.
+  `LUMIERE_API_BASE` is set. Matching requires an exact normalized title; the
+  year only breaks ties between several exact matches, and a near miss is left
+  blank rather than guessed.
 
 ### Local datasets and refreshes
 

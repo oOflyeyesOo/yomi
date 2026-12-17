@@ -13,12 +13,10 @@
       <feGaussianBlur stdDeviation="12"/>
     </filter>
     <style>
+      /* Delays sit on the individual circles and cards, as on the homepage:
+         a sibling selector here targets the wrong elements. */
       .yomi-led { animation: yomi-led 3.4s ease-in-out infinite; }
-      .yomi-led:nth-of-type(2n) { animation-delay: .9s; }
-      .yomi-led:nth-of-type(3n) { animation-delay: 1.7s; }
       .yomi-card { animation: yomi-bob 6s ease-in-out infinite; }
-      .yomi-card:nth-of-type(2) { animation-delay: 1.2s; }
-      .yomi-card:nth-of-type(3) { animation-delay: 2.4s; }
       .yomi-glow { animation: yomi-glow 5s ease-in-out infinite; }
       @keyframes yomi-led { 50% { opacity: .25; } }
       @keyframes yomi-bob { 50% { translate: 0 -3px; } }
@@ -88,14 +86,14 @@
       <line x1="-11" y1="4" x2="4" y2="4" stroke="#d9e1ee" stroke-opacity=".28" stroke-width="1.6"/>
       <circle cx="10" cy="14" r="1.6" fill="#5fbef3" opacity=".9"/>
     </g>
-    <g class="yomi-card" transform="translate(485 134) rotate(-2)">
+    <g class="yomi-card" transform="translate(485 134) rotate(-2)" style="animation-delay: 1.2s">
       <rect x="-17" y="-23" width="34" height="46" rx="4" fill="#10141c" stroke="#d9e1ee" stroke-opacity=".28"/>
       <path d="M-17 -19 a4 4 0 0 1 4 -4 h26 a4 4 0 0 1 4 4 v7 h-34 z" fill="#ff7aa8" opacity=".8"/>
       <line x1="-11" y1="-2" x2="9" y2="-2" stroke="#d9e1ee" stroke-opacity=".28" stroke-width="1.6"/>
       <line x1="-11" y1="4" x2="4" y2="4" stroke="#d9e1ee" stroke-opacity=".28" stroke-width="1.6"/>
       <circle cx="10" cy="14" r="1.6" fill="#F5C842" opacity=".9"/>
     </g>
-    <g class="yomi-card" transform="translate(683 148) rotate(11)">
+    <g class="yomi-card" transform="translate(683 148) rotate(11)" style="animation-delay: 2.4s">
       <rect x="-17" y="-23" width="34" height="46" rx="4" fill="#10141c" stroke="#d9e1ee" stroke-opacity=".28"/>
       <path d="M-17 -19 a4 4 0 0 1 4 -4 h26 a4 4 0 0 1 4 4 v7 h-34 z" fill="#5fbef3" opacity=".8"/>
       <line x1="-11" y1="-2" x2="9" y2="-2" stroke="#d9e1ee" stroke-opacity=".28" stroke-width="1.6"/>
@@ -112,12 +110,10 @@
         <rect x="108" y="234" width="76" height="32" rx="5"/>
         <rect x="108" y="270" width="76" height="32" rx="5"/>
       </g>
-      <g class="yomi-led">
-        <circle cx="120" cy="172" r="2.6" fill="#5fbef3"/>
-        <circle cx="120" cy="208" r="2.6" fill="#2ECC8A"/>
-        <circle cx="120" cy="244" r="2.6" fill="#F5C842"/>
-        <circle cx="120" cy="280" r="2.6" fill="#5fbef3"/>
-      </g>
+      <circle class="yomi-led" cx="120" cy="172" r="2.6" fill="#5fbef3"/>
+      <circle class="yomi-led" cx="120" cy="208" r="2.6" fill="#2ECC8A" style="animation-delay: .9s"/>
+      <circle class="yomi-led" cx="120" cy="244" r="2.6" fill="#F5C842" style="animation-delay: 1.7s"/>
+      <circle class="yomi-led" cx="120" cy="280" r="2.6" fill="#5fbef3" style="animation-delay: 2.5s"/>
       <g stroke="#d9e1ee" stroke-opacity=".14" stroke-width="1" stroke-linecap="round">
         <path d="M164 172 h12"/><path d="M164 208 h12"/><path d="M164 244 h12"/><path d="M164 280 h12"/>
       </g>

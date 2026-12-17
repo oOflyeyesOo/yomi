@@ -5,7 +5,8 @@ const assert = require('node:assert');
 
 // Strict pagination params: non-integer or out-of-range page/limit must be
 // a 400 BadRequestException (Jikan v4 behaviour), never silently clamped.
-// Also pins the recommendations pagination.items shape.
+// Also pins the recommendations pagination.items shape, the optional
+// final-chunk fallback, the beyond-end probe and the sfw filtered view.
 function topRow(rank) {
   return `<tr class="ranking-list">
     <td class="rank ac"><span>${rank}</span></td>
@@ -20,8 +21,8 @@ function topRow(rank) {
   </tr>`;
 }
 
-// 57 ordered search results in MAL's 50-row pages, numbered 1..57.
-function searchRow(n) {
+// Ordered search results in MAL's 50-row pages, numbered 1..total.
+function searchRow(n, rating = 'G') {
   return `<tr>
     <td class="borderClass"><div class="picSurround"><a href="https://myanimelist.net/anime/${n}/Result_${n}"><img src="data:image/gif;base64,R0" data-src="https://cdn.myanimelist.net/images/anime/${n}.jpg"></a></div></td>
     <td class="borderClass">
@@ -34,23 +35,40 @@ function searchRow(n) {
     <td class="borderClass ac">01-01-20</td>
     <td class="borderClass ac">03-01-20</td>
     <td class="borderClass ac">10,000</td>
-    <td class="borderClass ac">G</td>
+    <td class="borderClass ac">${rating}</td>
   </tr>`;
 }
 
-function searchPageHtml(show, { total = 57, includePagination = true } = {}) {
+function searchPageHtml(show, {
+  total = 57,
+  includePagination = true,
+  lastPage = Math.ceil(total / 50),
+  ratingFor = () => 'G',
+} = {}) {
   const start = Number.parseInt(show, 10) || 0;
   const rows = Array.from({ length: total }, (_, i) => i + 1)
     .slice(start, start + 50)
-    .map(searchRow)
+    .map((n) => searchRow(n, ratingFor(n)))
     .join('');
+  const tail = lastPage > 2 ? ` ... ${lastPage}` : '';
   const header = !includePagination
     ? ''
     : start === 0
-      ? '<div class="normal_header"><div><div><span>Pages: [1] 2</span></div></div></div>'
-      : '<div class="normal_header"><div><div><span>Pages: 1 [2]</span></div></div></div>';
+      ? `<div class="normal_header"><div><div><span>Pages: [1]${lastPage > 1 ? ' 2' : ''}${tail}</span></div></div></div>`
+      : `<div class="normal_header"><div><div><span>Pages: 1 [2]${tail}</span></div></div></div>`;
   return `<html><body>${header}<div class="js-categories-seasonal"><table><tr><td>header</td></tr>${rows}</table></div></body></html>`;
 }
+
+// Per-query MAL fixtures. Sfw marks raw rows 5, 6 (lowercase rx) and 55 as Rx;
+// SfwLarge is a 24-page corpus so the sfw estimate path stays bounded.
+const SEARCH_FIXTURES = {
+  ExactHundred: { total: 100 },
+  ExactHundredProbe: { total: 100, paginateAll: true },
+  KnownProbe: { total: 100, paginateAll: true },
+  Sfw: { total: 57, ratingFor: (n) => (n === 5 ? 'Rx' : n === 6 ? 'rx' : n === 55 ? 'Rx' : 'G') },
+  SfwAllRx: { total: 57, ratingFor: () => 'Rx' },
+  SfwLarge: { total: 1200, ratingFor: (n) => (n % 7 === 0 ? 'Rx' : 'G') },
+};
 
 const RECS_HTML = `
 <html><body>
@@ -72,20 +90,30 @@ const RECS_HTML = `
 const animeRequests = [];
 const mal = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://127.0.0.1');
-  res.writeHead(200, { 'Content-Type': 'text/html' });
   if (url.pathname === '/topanime.php') {
     const rows = Array.from({ length: 25 }, (_, i) => topRow(i + 1)).join('');
+    res.writeHead(200, { 'Content-Type': 'text/html' });
     return res.end(`<table><tbody>${rows}</tbody></table><div class="pagination"><a>1</a></div>`);
   }
-  if (url.pathname === '/recommendations.php') return res.end(RECS_HTML);
+  if (url.pathname === '/recommendations.php') {
+    res.writeHead(200, { 'Content-Type': 'text/html' });
+    return res.end(RECS_HTML);
+  }
   if (url.pathname === '/anime.php') {
     animeRequests.push(url.search);
     const q = url.searchParams.get('q');
-    const show = url.searchParams.get('show');
-    const start = Number.parseInt(show, 10) || 0;
-    const includePagination = q !== 'NoHeader' && !(q === 'ExactHundred' && start > 0);
-    const total = q === 'ExactHundred' ? 100 : 57;
-    return res.end(searchPageHtml(show, { total, includePagination }));
+    const start = Number.parseInt(url.searchParams.get('show'), 10) || 0;
+    // Upstream failure on one specific chunk, for the probe/required tests.
+    if ((q === 'ProbeFail' || q === 'ReqFail') && start === 50) {
+      res.writeHead(500, { 'Content-Type': 'text/plain' });
+      return res.end('upstream failure');
+    }
+    const spec = SEARCH_FIXTURES[q] || { total: 57 };
+    const includePagination = spec.paginateAll
+      ? true
+      : q !== 'NoHeader' && !(q === 'ExactHundred' && start > 0);
+    res.writeHead(200, { 'Content-Type': 'text/html' });
+    return res.end(searchPageHtml(url.searchParams.get('show'), { ...spec, includePagination }));
   }
   res.writeHead(404);
   res.end('not found');
@@ -106,6 +134,7 @@ const mal = http.createServer((req, res) => {
     const res = await fetch(base + p);
     return { status: res.status, body: await res.json() };
   };
+  const shows = () => animeRequests.map((qs) => new URLSearchParams(qs).get('show') ?? '0');
   const expect400 = async (p) => {
     const r = await get(p);
     assert.strictEqual(r.status, 400, `${p} must be 400, got ${r.status}`);
@@ -113,7 +142,7 @@ const mal = http.createServer((req, res) => {
     assert.strictEqual(r.body.status, 400, `${p} error status field`);
   };
 
-  // /top/anime — page/limit strict (limit max 25)
+  // /top/anime - page/limit strict (limit max 25)
   for (const p of [
     '/top/anime?page=abc', '/top/anime?page=0', '/top/anime?page=-1',
     '/top/anime?page=1.5', '/top/anime?limit=0', '/top/anime?limit=-3',
@@ -126,7 +155,7 @@ const mal = http.createServer((req, res) => {
   assert.strictEqual(r.status, 200, 'defaults still work');
   assert.strictEqual(r.body.pagination.current_page, 1);
 
-  // /anime search — page/limit strict (limit max 50)
+  // /anime search - page/limit strict (limit max 50)
   for (const p of [
     '/anime?q=Cowboy&page=abc', '/anime?q=Cowboy&page=0',
     '/anime?q=Cowboy&limit=0', '/anime?q=Cowboy&limit=51', '/anime?q=Cowboy&limit=abc',
@@ -135,7 +164,7 @@ const mal = http.createServer((req, res) => {
   assert.strictEqual(r.status, 200);
   assert.strictEqual(r.body.pagination.items.per_page, 10);
 
-  // /anime search — client pages straddling MAL's 50-row chunks stay contiguous
+  // /anime search - client pages straddling MAL's 50-row chunks stay contiguous
   r = await get('/anime?q=Result&page=2&limit=10');
   assert.strictEqual(r.status, 200);
   assert.strictEqual(r.body.data.length, 10);
@@ -175,6 +204,81 @@ const mal = http.createServer((req, res) => {
   assert.strictEqual(r.body.pagination.last_visible_page, 4);
   assert.strictEqual(r.body.pagination.has_next_page, true);
 
+  // Optional final-chunk lookup failure must not fail an assembled page.
+  animeRequests.length = 0;
+  r = await get('/anime?q=ProbeFail&page=1&limit=10');
+  assert.strictEqual(r.status, 200, 'optional final-chunk failure must not fail the page');
+  assert.strictEqual(r.body.data.length, 10);
+  assert.strictEqual(r.body.data[0].mal_id, 1);
+  assert.strictEqual(r.body.data[9].mal_id, 10);
+  assert.strictEqual(r.body.pagination.last_visible_page, 10, 'falls back to the page-bound estimate');
+  assert.strictEqual(r.body.pagination.has_next_page, true);
+  assert.deepStrictEqual(shows(), ['0', '50'], 'the failed probe is attempted once');
+
+  // Required chunk failures still propagate as an upstream error.
+  r = await get('/anime?q=ReqFail&page=2&limit=30');
+  assert.strictEqual(r.status, 503, 'required chunk failure must surface');
+  assert.strictEqual(r.body.type, 'BadResponseException');
+
+  // A page past the end probes the known earlier last chunk for an exact bound.
+  animeRequests.length = 0;
+  r = await get('/anime?q=Beyond&page=12&limit=10');
+  assert.strictEqual(r.status, 200);
+  assert.strictEqual(r.body.data.length, 0, 'a page past the end is empty');
+  assert.strictEqual(r.body.pagination.current_page, 12);
+  assert.strictEqual(r.body.pagination.last_visible_page, 6, '57 results at limit 10 end on page 6');
+  assert.strictEqual(r.body.pagination.has_next_page, false);
+  assert.deepStrictEqual(shows(), ['100', '50'], 'beyond-end chunk then the known last chunk, each once');
+
+  // A probe must reuse an already fetched chunk instead of refetching it.
+  animeRequests.length = 0;
+  r = await get('/anime?q=KnownProbe&page=3&limit=25');
+  assert.strictEqual(r.status, 200);
+  assert.strictEqual(r.body.data[0].mal_id, 51);
+  assert.strictEqual(r.body.pagination.last_visible_page, 4);
+  assert.deepStrictEqual(shows(), ['50'], 'an already seen chunk is never refetched');
+
+  // sfw=true paginates the filtered view: no repeats, no skips, exact total.
+  const sfwIds = [];
+  for (let p = 1; p <= 6; p += 1) {
+    r = await get(`/anime?q=Sfw&sfw=true&page=${p}&limit=10`);
+    assert.strictEqual(r.status, 200, `sfw page ${p}`);
+    if (p === 1) {
+      assert.deepStrictEqual(r.body.data.map((e) => e.mal_id), [1, 2, 3, 4, 7, 8, 9, 10, 11, 12]);
+      assert.strictEqual(r.body.pagination.last_visible_page, 6, 'exact filtered total for a small corpus');
+    }
+    if (p === 5) {
+      assert.strictEqual(r.body.data[0].mal_id, 43);
+      assert.strictEqual(r.body.data[9].mal_id, 52, 'page 5 crosses MAL 50-row chunk boundary');
+    }
+    if (p === 6) {
+      assert.deepStrictEqual(r.body.data.map((e) => e.mal_id), [53, 54, 56, 57]);
+      assert.strictEqual(r.body.pagination.last_visible_page, 6);
+      assert.strictEqual(r.body.pagination.has_next_page, false);
+    }
+    sfwIds.push(...r.body.data.map((e) => e.mal_id));
+  }
+  const expectedSfw = Array.from({ length: 57 }, (_, i) => i + 1).filter((n) => n !== 5 && n !== 6 && n !== 55);
+  assert.deepStrictEqual(sfwIds, expectedSfw, 'sfw pages must be contiguous and complete');
+
+  // An all-Rx corpus must stop at the end, not crawl for safe rows.
+  animeRequests.length = 0;
+  r = await get('/anime?q=SfwAllRx&sfw=true&page=1&limit=10');
+  assert.strictEqual(r.status, 200);
+  assert.strictEqual(r.body.data.length, 0, 'an all-Rx search has no safe rows');
+  assert.strictEqual(r.body.pagination.last_visible_page, 1);
+  assert.strictEqual(r.body.pagination.has_next_page, false);
+  assert.ok(animeRequests.length <= 3, `bounded upstream work, got ${animeRequests.length}`);
+
+  // A large corpus is estimated from the page bound, never crawled.
+  animeRequests.length = 0;
+  r = await get('/anime?q=SfwLarge&sfw=true&page=1&limit=10');
+  assert.strictEqual(r.status, 200);
+  assert.deepStrictEqual(r.body.data.map((e) => e.mal_id), [1, 2, 3, 4, 5, 6, 8, 9, 10, 11]);
+  assert.strictEqual(r.body.pagination.last_visible_page, 120, 'estimate from the page bound');
+  assert.strictEqual(r.body.pagination.has_next_page, true);
+  assert.strictEqual(animeRequests.length, 1, 'one chunk is enough for sfw page 1');
+
   // Mixed include/exclude genres must be rejected, not silently drop exclusions.
   for (const p of [
     '/anime?q=Cowboy&genres=1&genres_exclude=2',
@@ -202,7 +306,7 @@ const mal = http.createServer((req, res) => {
     assert.deepStrictEqual(params.getAll('genre[]'), ['1'], 'included genre id must reach MAL');
   }
 
-  // /recommendations/anime — page strict + items shape present
+  // /recommendations/anime - page strict + items shape present
   for (const p of ['/recommendations/anime?page=abc', '/recommendations/anime?page=0', '/recommendations/anime?page=-2']) {
     await expect400(p);
   }

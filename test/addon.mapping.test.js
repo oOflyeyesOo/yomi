@@ -207,7 +207,6 @@ test('synthesized fallback videos carry absoluteEpisode and lookup fields', () =
   assert.strictEqual(meta.videos[2].imdbEpisode, 3);
 });
 
-
 test('yearOf reads a parsed aired.prop.from.year when year is absent', () => {
   const aired = {
     from: null,

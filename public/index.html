@@ -146,6 +146,7 @@
         [data-state="ok"] .dot { background: var(--ok); box-shadow: 0 0 10px rgba(46, 204, 138, .45); }
         [data-state="pending"] .dot { background: var(--warn); }
         [data-state="degraded"] .dot { background: var(--warn); }
+        [data-state="partial"] .dot { background: var(--warn); }
         [data-state="unreadable"] .dot { background: var(--warn); }
         [data-state="offline"] .dot { background: var(--bad); }
 
@@ -466,7 +467,7 @@
             };
             const label = (body) => (body && typeof body.version === 'string' && body.version ? 'Yomi ' + body.version : 'Yomi');
 
-            const render = (state, body, detail) => {
+            const render = (state, body, detail, httpStatus) => {
                 const name = label(body);
                 const crosswalk = body ? count(body.crosswalkEntries) : null;
                 const episodes = body && typeof body.anibridgeLoaded === 'boolean' ? body.anibridgeLoaded : null;
@@ -476,10 +477,13 @@
 
                 if (state === 'ok') {
                     health.summary.textContent = name + ' is running and its datasets are ready.';
+                } else if (state === 'partial') {
+                    health.summary.textContent = name + ' is running. Some datasets are still loading.';
                 } else if (state === 'pending') {
                     health.summary.textContent = name + ' is running. Its datasets are still downloading.';
                 } else if (state === 'degraded') {
-                    health.summary.textContent = name + ' answered, but reported a problem (HTTP 503).';
+                    const code = Number.isInteger(httpStatus) && httpStatus > 0 ? ' (HTTP ' + httpStatus + ')' : '';
+                    health.summary.textContent = name + ' answered, but reported a problem' + code + '.';
                 } else if (state === 'unreadable') {
                     health.summary.textContent = name + ' answered, but its health response could not be read.';
                 } else {
@@ -501,12 +505,27 @@
                 health.detail.textContent = detail || 'Reading /health for this instance.';
             };
 
+            const HEALTH_TIMEOUT_MS = 5000;
+
+            // Ready only when every required dataset is present; a partial
+            // download must never be announced as ready.
+            const allReady = (body) => count(body && body.crosswalkEntries) > 0
+                && (body && body.anibridgeLoaded === true)
+                && kitsuNames(body) !== null;
+
             const readHealth = async () => {
                 let response;
                 try {
-                    response = await fetch('/health', { cache: 'no-store', headers: { accept: 'application/json' } });
+                    const timeout = typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
+                        ? AbortSignal.timeout(HEALTH_TIMEOUT_MS)
+                        : undefined;
+                    response = await fetch('/health', {
+                        cache: 'no-store',
+                        headers: { accept: 'application/json' },
+                        signal: timeout,
+                    });
                 } catch (error) {
-                    render('offline', null, 'The page came from this instance, but /health did not answer. Try again in a moment.');
+                    render('offline', null, 'The page came from this instance, but /health did not answer in time. Try again in a moment.');
                     return;
                 }
 
@@ -519,20 +538,42 @@
                 }
 
                 const status = body && typeof body.status === 'string' ? body.status : '';
+                const httpStatus = response.status;
+
+                // A missing or unrecognised status field is not evidence of health.
+                if (!status) {
+                    render('unreadable', null, 'The health response could not be read. Check /health directly.');
+                    return;
+                }
+
+                if (!response.ok || status === 'degraded') {
+                    render('degraded', body, 'The service answered with HTTP ' + httpStatus + '. The values above are what it reported.', httpStatus);
+                    return;
+                }
+
+                if (status !== 'ok') {
+                    render('unreadable', body, 'The health response could not be read. Check /health directly.');
+                    return;
+                }
+
                 const empty = count(body && body.crosswalkEntries) === 0
                     && !(body && body.anibridgeLoaded)
                     && !kitsuNames(body);
 
-                if (!response.ok || status === 'degraded') {
-                    render('degraded', body, 'The service answered with HTTP 503. The values above are what it reported.');
-                } else if (empty) {
+                if (empty) {
                     render('pending', body, 'First-run downloads can take a few minutes. Stremio catalogs may be empty until they finish.');
-                } else {
-                    const updated = body && typeof body.datasetUpdatedAt === 'string' ? body.datasetUpdatedAt : '';
-                    const when = updated ? new Date(updated) : null;
-                    const stamp = when && !Number.isNaN(when.getTime()) ? ' Datasets updated ' + when.toLocaleDateString() + '.' : '';
-                    render('ok', body, 'Datasets are loaded for this instance.' + stamp);
+                    return;
                 }
+
+                if (!allReady(body)) {
+                    render('partial', body, 'Some datasets are still loading. Stremio catalogs may be incomplete until they finish.');
+                    return;
+                }
+
+                const updated = body && typeof body.datasetUpdatedAt === 'string' ? body.datasetUpdatedAt : '';
+                const when = updated ? new Date(updated) : null;
+                const stamp = when && !Number.isNaN(when.getTime()) ? ' Datasets updated ' + when.toLocaleDateString() + '.' : '';
+                render('ok', body, 'Datasets are loaded for this instance.' + stamp, httpStatus);
             };
 
             readHealth();
