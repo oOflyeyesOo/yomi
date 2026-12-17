@@ -19,7 +19,15 @@ function validId(raw) {
 async function loadAnimeFull(id) {
   return cached(`anime/${id}/full`, async () => {
     const html = await fetchPage(`/anime/${id}`);
-    return parseAnimeFull(html);
+    const data = parseAnimeFull(html);
+    if (!data.title || data.mal_id !== id) {
+      throw new ApiError(
+        502,
+        'BadResponseException',
+        'MyAnimeList returned an unexpected anime page'
+      );
+    }
+    return data;
   });
 }
 

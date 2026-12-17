@@ -9,11 +9,17 @@ const fixtures = {
   '/anime/31240': 'anime_31240.html',
   '/character/118737': 'character_118737.html',
 };
+const goodAnimeHtml = fs.readFileSync(path.join(__dirname, 'fixtures', 'anime_31240.html'), 'utf8');
+const overrides = {};
 const malHits = {};
 const mal = http.createServer((req, res) => {
   const url = req.url.split('?')[0];
   const file = fixtures[url];
   malHits[url] = (malHits[url] || 0) + 1;
+  if (Object.prototype.hasOwnProperty.call(overrides, url)) {
+    res.writeHead(200, { 'Content-Type': 'text/html' });
+    return res.end(overrides[url]);
+  }
   if (!file) {
     res.writeHead(404);
     return res.end('not found');
@@ -29,6 +35,7 @@ const mal = http.createServer((req, res) => {
   process.env.CACHE_STALE_GRACE_MS = '0';
 
   const app = require('../src/server');
+  const db = require('../src/db');
   const server = await new Promise((r) => {
     const s = app.listen(0, '127.0.0.1', () => r(s));
   });
@@ -54,6 +61,55 @@ const mal = http.createServer((req, res) => {
   assert.ok('streaming' in r.body.data);
 
   assert.strictEqual(malHits['/anime/31240'], 1, 'MAL must be hit once for both routes');
+
+  // ---- invalid or mismatched anime HTML is rejected before caching ----
+  const challengeHtml = '<html><head><title>Just a moment...</title></head><body>Checking your browser before accessing myanimelist.net.</body></html>';
+  overrides['/anime/900001'] = challengeHtml;
+  r = await get('/anime/900001');
+  assert.strictEqual(r.status, 502, 'challenge HTML must be 502 on a cold cache');
+  assert.strictEqual(r.body.type, 'BadResponseException');
+  r = await get('/anime/900001');
+  assert.strictEqual(r.status, 502, 'invalid HTML must not be cached');
+  assert.strictEqual(malHits['/anime/900001'], 2);
+
+  overrides['/anime/900002'] = goodAnimeHtml;
+  r = await get('/anime/900002/full');
+  assert.strictEqual(r.status, 502, 'mismatched anime ID must be 502 on a cold cache');
+  assert.strictEqual(r.body.type, 'BadResponseException');
+  r = await get('/anime/900002/full');
+  assert.strictEqual(r.status, 502, 'mismatched HTML must not be cached');
+  assert.strictEqual(malHits['/anime/900002'], 2);
+
+  // ---- refresh keeps the last good anime record when MAL returns bad HTML ----
+  const lastGood = (await get('/anime/31240')).body.data;
+  const expireAnime = () => db.prepare('UPDATE cache SET cached_at = 0 WHERE key = ?').run('anime/31240/full');
+
+  expireAnime();
+  overrides['/anime/31240'] = challengeHtml;
+  r = await get('/anime/31240');
+  assert.strictEqual(r.status, 200, 'challenge HTML must not replace a good cached record');
+  assert.strictEqual(r.cache, 'STALE');
+  assert.deepStrictEqual(r.body.data, lastGood);
+  assert.strictEqual(malHits['/anime/31240'], 2);
+
+  expireAnime();
+  overrides['/anime/31240'] = goodAnimeHtml.replace(
+    'https://myanimelist.net/anime/31240/',
+    'https://myanimelist.net/anime/99999/'
+  );
+  r = await get('/anime/31240');
+  assert.strictEqual(r.status, 200, 'mismatched HTML must not replace a good cached record');
+  assert.strictEqual(r.cache, 'STALE');
+  assert.deepStrictEqual(r.body.data, lastGood);
+  assert.strictEqual(malHits['/anime/31240'], 3);
+
+  delete overrides['/anime/31240'];
+  expireAnime();
+  r = await get('/anime/31240');
+  assert.strictEqual(r.status, 200);
+  assert.strictEqual(r.cache, 'UPDATED');
+  assert.deepStrictEqual(r.body.data, lastGood);
+  assert.strictEqual(malHits['/anime/31240'], 4);
 
   // ---- /characters/:id (short) ----
   r = await get('/characters/118737');

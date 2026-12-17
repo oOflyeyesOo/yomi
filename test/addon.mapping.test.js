@@ -206,3 +206,32 @@ test('synthesized fallback videos carry absoluteEpisode and lookup fields', () =
   assert.strictEqual(meta.videos[2].absoluteEpisode, 3);
   assert.strictEqual(meta.videos[2].imdbEpisode, 3);
 });
+
+
+test('yearOf reads a parsed aired.prop.from.year when year is absent', () => {
+  const aired = {
+    from: null,
+    to: null,
+    prop: { from: { day: 4, month: 4, year: 2009 }, to: { day: null, month: null, year: null } },
+    string: 'Apr 4, 2009 to ?',
+  };
+  const preview = toPreview({ ...TOP_ENTRY, year: null, aired }, 'anime');
+  assert.strictEqual(preview.releaseInfo, '2009');
+  const meta = toMeta({ ...FULL, year: null, aired }, []);
+  assert.strictEqual(meta.releaseInfo, '2009');
+  assert.strictEqual(meta.year, 2009);
+});
+
+test('preview and meta omit release year when no year data is present', () => {
+  const aired = {
+    from: null,
+    to: null,
+    prop: { from: { day: null, month: null, year: null }, to: { day: null, month: null, year: null } },
+    string: null,
+  };
+  const preview = toPreview({ ...TOP_ENTRY, year: null, aired }, 'anime');
+  assert.strictEqual('releaseInfo' in preview, false);
+  const meta = toMeta({ ...FULL, year: null, aired }, []);
+  assert.strictEqual('releaseInfo' in meta, false);
+  assert.strictEqual('year' in meta, false);
+});

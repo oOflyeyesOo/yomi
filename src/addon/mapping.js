@@ -5,6 +5,8 @@
 function yearOf(entry) {
   if (!entry) return null;
   if (Number.isInteger(entry.year)) return entry.year;
+  const propYear = entry.aired && entry.aired.prop && entry.aired.prop.from && entry.aired.prop.from.year;
+  if (Number.isInteger(propYear)) return propYear;
   const fromYear = entry.aired && entry.aired.from && entry.aired.from.year;
   return Number.isInteger(fromYear) ? fromYear : null;
 }
