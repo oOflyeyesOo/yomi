@@ -515,39 +515,31 @@
 
             const readHealth = async () => {
                 let response;
+                let body = null;
+                const controller = new AbortController();
+                const deadline = setTimeout(() => controller.abort(), HEALTH_TIMEOUT_MS);
                 try {
-                    const timeout = typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function'
-                        ? AbortSignal.timeout(HEALTH_TIMEOUT_MS)
-                        : undefined;
                     response = await fetch('/health', {
                         cache: 'no-store',
                         headers: { accept: 'application/json' },
-                        signal: timeout,
+                        signal: controller.signal,
                     });
-                } catch (error) {
-                    render('offline', null, 'The page came from this instance, but /health did not answer in time. Try again in a moment.');
-                    return;
-                }
-
-                let body = null;
-                try {
                     body = await response.json();
-                } catch (error) {
-                    render('unreadable', null, 'The health response could not be read. Check /health directly.');
-                    return;
+                } catch {
+                    // A proxy can return HTML. Keep its HTTP status even if parsing fails.
+                    if (!response || (response.ok && controller.signal.aborted)) {
+                        render('offline', null, 'The health check did not finish. Try again in a moment.');
+                        return;
+                    }
+                } finally {
+                    clearTimeout(deadline);
                 }
 
                 const status = body && typeof body.status === 'string' ? body.status : '';
                 const httpStatus = response.status;
 
-                // A missing or unrecognised status field is not evidence of health.
-                if (!status) {
-                    render('unreadable', null, 'The health response could not be read. Check /health directly.');
-                    return;
-                }
-
                 if (!response.ok || status === 'degraded') {
-                    render('degraded', body, 'The service answered with HTTP ' + httpStatus + '. The values above are what it reported.', httpStatus);
+                    render('degraded', status ? body : null, 'The health check returned HTTP ' + httpStatus + '. Check /health directly.', httpStatus);
                     return;
                 }
 

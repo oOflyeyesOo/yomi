@@ -28,6 +28,9 @@
     "cheerio": "^1.0.0",
     "express": "^4.19.2"
   },
+  "overrides": {
+    "css-what": "8.1.0"
+  },
   "optionalDependencies": {
     "better-sqlite3": "^11.10.0"
   }

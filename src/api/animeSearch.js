@@ -6,10 +6,9 @@ const { intParam } = require('../lib/query');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MAL_PAGE_SIZE = 50;
-// sfw pages are slices of the filtered list, so they need a scan from the first
-// raw chunk. Cap that scan: a page is answered from at most this many chunks,
-// which keeps an all-Rx or very large corpus from turning into a crawl.
-const MAX_SFW_SCAN_CHUNKS = 10;
+// Bound upstream work, not the depth reachable through cached search pages.
+const MAX_SFW_FETCHES = 20;
+const MAX_SFW_PROBES = 2;
 
 const TYPE_MAP = { tv: 1, ova: 2, movie: 3, special: 4, ona: 5, music: 6, cm: 7, pv: 8, tv_special: 9 };
 const STATUS_MAP = { airing: 1, complete: 2, completed: 2, upcoming: 3 };
@@ -47,6 +46,7 @@ module.exports = function register(v4) {
       let malLastPage = 1;
       let knownMinTotal = 0;
       let exactTotal = null;
+      let sfwFetches = 0;
 
       const fetchChunk = async (chunkOffset) => {
         // One fetch per chunk per request: the final-chunk probe below must
@@ -56,11 +56,16 @@ module.exports = function register(v4) {
         const malQuery = buildMalQuery(req.query, chunkOffset, genreFilter);
         const { data, cache } = await cached(
           `search/anime?${malQuery}`,
-          async () => parseAnimeSearch(await fetchPage(`/anime.php?${malQuery}`)),
+          async () => {
+            if (sfw && ++sfwFetches > MAX_SFW_FETCHES) {
+              throw new ApiError(503, 'ServiceUnavailableException', 'Search still loading. Retry this page.');
+            }
+            return parseAnimeSearch(await fetchPage(`/anime.php?${malQuery}`));
+          },
           DAY_MS // search results change more often - TTL 1 day
         );
         cacheStates.push(cache);
-        chunks.set(chunkOffset, data);
+        if (!sfw) chunks.set(chunkOffset, data);
         // A missing/malformed header on one chunk defaults to lastPage 1; never
         // let that downgrade a page bound learned from another chunk.
         malLastPage = Math.max(malLastPage, data.lastPage || 1);
@@ -87,48 +92,40 @@ module.exports = function register(v4) {
         // Positions must be offsets in the filtered list, not the raw list, or
         // pages would repeat or skip rows around the entries sfw removes. Scan
         // from the first chunk and stop as soon as the requested page is filled.
-        const filtered = [];
+        pageItems = [];
+        let safeCount = 0;
         const need = page * limit;
-        let chunkOffset = 0;
-        let scanned = 0;
-        let reachedEnd = false;
+        let probes = 0;
+        const seenPages = new Set();
 
-        while (filtered.length < need && scanned < MAX_SFW_SCAN_CHUNKS) {
-          const chunk = await fetchChunk(chunkOffset); // required for this page
-          scanned += 1;
-          for (const entry of chunk.results) {
-            if (!isRx(entry.rating)) filtered.push(entry);
+        for (let start = 0; ; start += MAL_PAGE_SIZE) {
+          const required = safeCount < need;
+          if (!required) {
+            // Finish nearby tails and look past a missing pagination header.
+            const remaining = malLastPage - start / MAL_PAGE_SIZE;
+            if (probes >= MAX_SFW_PROBES || (safeCount > need && remaining > MAX_SFW_PROBES)) break;
+            probes++;
           }
-          if (chunk.results.length < MAL_PAGE_SIZE) {
-            reachedEnd = true;
-            break;
-          }
-          chunkOffset += MAL_PAGE_SIZE;
-        }
-
-        // A small corpus is cheap to finish, so its filtered total can be exact.
-        // A large one stays estimated from the page bound instead of crawled.
-        while (!reachedEnd
-          && malLastPage > 1
-          && malLastPage <= MAX_SFW_SCAN_CHUNKS
-          && scanned < MAX_SFW_SCAN_CHUNKS) {
-          const chunk = await probeChunk(chunkOffset);
+          const chunk = await (required ? fetchChunk(start) : probeChunk(start));
           if (!chunk) break;
-          scanned += 1;
+          const ids = chunk.results.map((entry) => entry.mal_id).join(',');
+          if (seenPages.has(ids)) {
+            if (!required) break;
+            throw new ApiError(502, 'BadResponseException', 'Upstream repeated a search page.');
+          }
+          seenPages.add(ids);
           for (const entry of chunk.results) {
-            if (!isRx(entry.rating)) filtered.push(entry);
+            if (isRx(entry.rating)) continue;
+            if (safeCount >= offset && safeCount < need) pageItems.push(entry);
+            safeCount++;
           }
           if (chunk.results.length < MAL_PAGE_SIZE) {
-            reachedEnd = true;
+            exactTotal = safeCount;
             break;
           }
-          chunkOffset += MAL_PAGE_SIZE;
         }
 
-        pageItems = filtered.slice(offset, offset + limit);
-        total = reachedEnd
-          ? filtered.length
-          : Math.max(malLastPage * MAL_PAGE_SIZE, knownMinTotal, filtered.length);
+        total = exactTotal ?? Math.max(malLastPage * MAL_PAGE_SIZE, knownMinTotal, need + 1);
       } else {
         // Fetch the 50-row chunk(s) covering [(page-1)*limit, page*limit) and
         // slice locally.
@@ -185,6 +182,7 @@ module.exports = function register(v4) {
         data: pageItems,
       });
     } catch (err) {
+      res.set('Cache-Control', 'no-store');
       next(err);
     }
   });

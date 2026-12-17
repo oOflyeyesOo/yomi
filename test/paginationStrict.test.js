@@ -68,6 +68,7 @@ const SEARCH_FIXTURES = {
   Sfw: { total: 57, ratingFor: (n) => (n === 5 ? 'Rx' : n === 6 ? 'rx' : n === 55 ? 'Rx' : 'G') },
   SfwAllRx: { total: 57, ratingFor: () => 'Rx' },
   SfwLarge: { total: 1200, ratingFor: (n) => (n % 7 === 0 ? 'Rx' : 'G') },
+  SfwCold: { total: 1051 },
 };
 
 const RECS_HTML = `
@@ -278,6 +279,28 @@ const mal = http.createServer((req, res) => {
   assert.strictEqual(r.body.pagination.last_visible_page, 120, 'estimate from the page bound');
   assert.strictEqual(r.body.pagination.has_next_page, true);
   assert.strictEqual(animeRequests.length, 1, 'one chunk is enough for sfw page 1');
+
+  r = await get('/anime?q=SfwLarge&sfw=true&page=60&limit=10');
+  assert.strictEqual(r.status, 200);
+  assert.deepStrictEqual(r.body.data.map((e) => e.mal_id), [689, 690, 691, 692, 694, 695, 696, 697, 698, 699]);
+  assert.strictEqual(r.body.pagination.has_next_page, true);
+
+  r = await get('/anime?q=NoHeader&sfw=true&page=1&limit=50');
+  assert.strictEqual(r.body.pagination.last_visible_page, 2);
+  assert.strictEqual(r.body.pagination.has_next_page, true);
+
+  // A cold scan must make bounded progress, not return a fake empty page.
+  animeRequests.length = 0;
+  const deep = '/anime?q=SfwCold&sfw=true&page=22&limit=50';
+  r = await get(deep);
+  assert.strictEqual(r.status, 503);
+  assert.match(r.body.message, /retry/i);
+  assert.strictEqual(animeRequests.length, 20);
+  r = await get(deep);
+  assert.strictEqual(r.status, 200);
+  assert.deepStrictEqual(r.body.data.map((e) => e.mal_id), [1051]);
+  assert.strictEqual(r.body.pagination.has_next_page, false);
+  assert.strictEqual(animeRequests.length, 22, 'retry reuses the first 20 chunks');
 
   // Mixed include/exclude genres must be rejected, not silently drop exclusions.
   for (const p of [
