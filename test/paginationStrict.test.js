@@ -38,15 +38,17 @@ function searchRow(n) {
   </tr>`;
 }
 
-function searchPageHtml(show) {
+function searchPageHtml(show, { includePagination = true } = {}) {
   const start = Number.parseInt(show, 10) || 0;
   const rows = Array.from({ length: 57 }, (_, i) => i + 1)
     .slice(start, start + 50)
     .map(searchRow)
     .join('');
-  const header = start === 0
-    ? '<div class="normal_header"><div><div><span>Pages: [1] 2</span></div></div></div>'
-    : '<div class="normal_header"><div><div><span>Pages: 1 [2]</span></div></div></div>';
+  const header = !includePagination
+    ? ''
+    : start === 0
+      ? '<div class="normal_header"><div><div><span>Pages: [1] 2</span></div></div></div>'
+      : '<div class="normal_header"><div><div><span>Pages: 1 [2]</span></div></div></div>';
   return `<html><body>${header}<div class="js-categories-seasonal"><table><tr><td>header</td></tr>${rows}</table></div></body></html>`;
 }
 
@@ -67,6 +69,7 @@ const RECS_HTML = `
 </div>
 </body></html>`;
 
+const animeRequests = [];
 const mal = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://127.0.0.1');
   res.writeHead(200, { 'Content-Type': 'text/html' });
@@ -76,7 +79,9 @@ const mal = http.createServer((req, res) => {
   }
   if (url.pathname === '/recommendations.php') return res.end(RECS_HTML);
   if (url.pathname === '/anime.php') {
-    return res.end(searchPageHtml(url.searchParams.get('show')));
+    animeRequests.push(url.search);
+    const includePagination = url.searchParams.get('q') !== 'NoHeader';
+    return res.end(searchPageHtml(url.searchParams.get('show'), { includePagination }));
   }
   res.writeHead(404);
   res.end('not found');
@@ -142,11 +147,40 @@ const mal = http.createServer((req, res) => {
   assert.strictEqual(r.body.pagination.last_visible_page, 2);
   assert.strictEqual(r.body.pagination.has_next_page, false, 'short final page stops pagination');
 
+  // Missing pagination span must not make a full 50-row chunk look final.
+  r = await get('/anime?q=NoHeader&page=2&limit=30');
+  assert.strictEqual(r.status, 200);
+  assert.strictEqual(r.body.data.length, 27, 'missing header must not truncate a straddling page');
+  assert.strictEqual(r.body.data[0].mal_id, 31);
+  assert.strictEqual(r.body.data[r.body.data.length - 1].mal_id, 57);
+  assert.strictEqual(r.body.pagination.has_next_page, false);
+
   // Mixed include/exclude genres must be rejected, not silently drop exclusions.
   for (const p of [
     '/anime?q=Cowboy&genres=1&genres_exclude=2',
     '/anime?q=Cowboy&genres_exclude=2&genres=1',
   ]) await expect400(p);
+
+  // Whitespace-only ids parse to empty: the non-empty parsed mode must still apply.
+  animeRequests.length = 0;
+  r = await get('/anime?q=GenreWhitespace&genres=%20&genres_exclude=2&limit=10');
+  assert.strictEqual(r.status, 200);
+  assert.ok(animeRequests.length > 0, 'expected an upstream search fetch');
+  for (const qs of animeRequests) {
+    const params = new URLSearchParams(qs);
+    assert.strictEqual(params.get('gx'), '1', 'exclusion flag must reach MAL');
+    assert.deepStrictEqual(params.getAll('genre[]'), ['2'], 'excluded genre id must reach MAL');
+  }
+
+  animeRequests.length = 0;
+  r = await get('/anime?q=GenreWhitespaceInclude&genres=1&genres_exclude=%20&limit=10');
+  assert.strictEqual(r.status, 200);
+  assert.ok(animeRequests.length > 0, 'expected an upstream search fetch');
+  for (const qs of animeRequests) {
+    const params = new URLSearchParams(qs);
+    assert.strictEqual(params.get('gx'), null, 'include mode must not set the exclusion flag');
+    assert.deepStrictEqual(params.getAll('genre[]'), ['1'], 'included genre id must reach MAL');
+  }
 
   // /recommendations/anime — page strict + items shape present
   for (const p of ['/recommendations/anime?page=abc', '/recommendations/anime?page=0', '/recommendations/anime?page=-2']) {

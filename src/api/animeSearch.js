@@ -29,7 +29,7 @@ module.exports = function register(v4) {
       // Validate every client parameter before touching MAL or the cache.
       const page = intParam(req, 'page', { fallback: 1, min: 1 });
       const limit = intParam(req, 'limit', { fallback: 25, min: 1, max: 50 });
-      assertGenreMode(req.query);
+      const genreFilter = parseGenreFilter(req.query);
 
       // MAL serves search results in fixed 50-row chunks addressed by ?show=<offset>.
       // A Jikan page is a slice of that ordered list, so fetch the 50-row chunk(s)
@@ -45,7 +45,7 @@ module.exports = function register(v4) {
       let exactTotal = null;
 
       const fetchChunk = async (chunkOffset) => {
-        const malQuery = buildMalQuery(req.query, chunkOffset);
+        const malQuery = buildMalQuery(req.query, chunkOffset, genreFilter);
         const { data, cache } = await cached(
           `search/anime?${malQuery}`,
           async () => parseAnimeSearch(await fetchPage(`/anime.php?${malQuery}`)),
@@ -63,7 +63,7 @@ module.exports = function register(v4) {
           break;
         }
         entries.push(...chunk.results);
-        if (chunk.results.length < MAL_PAGE_SIZE || !chunk.hasNextPage) {
+        if (chunk.results.length < MAL_PAGE_SIZE) {
           exactTotal = chunkOffset + chunk.results.length;
           break;
         }
@@ -75,7 +75,7 @@ module.exports = function register(v4) {
         const lastOffset = (malLastPage - 1) * MAL_PAGE_SIZE;
         if (lastOffset >= firstChunkOffset) {
           const lastChunk = await fetchChunk(lastOffset);
-          if (lastChunk.results.length < MAL_PAGE_SIZE || !lastChunk.hasNextPage) {
+          if (lastChunk.results.length < MAL_PAGE_SIZE) {
             exactTotal = lastOffset + lastChunk.results.length;
           }
         }
@@ -111,15 +111,26 @@ module.exports = function register(v4) {
   });
 };
 
-function assertGenreMode(query) {
-  const hasInclude = query.genres !== undefined && String(query.genres).trim() !== '';
-  const hasExclude = query.genres_exclude !== undefined && String(query.genres_exclude).trim() !== '';
-  if (hasInclude && hasExclude) {
-    throw new ApiError(400, 'BadRequestException', 'genres and genres_exclude cannot be combined');
-  }
+function parseGenreIds(value) {
+  if (value === undefined || value === null) return [];
+  return String(value)
+    .split(',')
+    .map((g) => Number.parseInt(g, 10))
+    .filter((g) => Number.isInteger(g) && g > 0);
 }
 
-function buildMalQuery(query, chunkOffset) {
+function parseGenreFilter(query) {
+  const include = parseGenreIds(query.genres);
+  const exclude = parseGenreIds(query.genres_exclude);
+  if (include.length && exclude.length) {
+    throw new ApiError(400, 'BadRequestException', 'genres and genres_exclude cannot be combined');
+  }
+  if (include.length) return { ids: include, exclude: false };
+  if (exclude.length) return { ids: exclude, exclude: true };
+  return { ids: [], exclude: false };
+}
+
+function buildMalQuery(query, chunkOffset, genreFilter) {
   const params = new URLSearchParams();
   params.set('q', query.q ? String(query.q) : '');
   if (chunkOffset > 0) params.set('show', String(chunkOffset));
@@ -154,14 +165,8 @@ function buildMalQuery(query, chunkOffset) {
   let qs = params.toString();
 
   // Genres: genre[]=1&genre[]=2 (+gx=1 to exclude)
-  const genres = String(query.genres || query.genres_exclude || '')
-    .split(',')
-    .map((g) => Number.parseInt(g, 10))
-    .filter((g) => Number.isInteger(g) && g > 0);
-  if (genres.length) {
-    if (!query.genres && query.genres_exclude) qs += '&gx=1';
-    for (const g of genres) qs += `&genre[]=${g}`;
-  }
+  if (genreFilter.exclude) qs += '&gx=1';
+  for (const g of genreFilter.ids) qs += `&genre[]=${g}`;
 
   // Result columns (as in Jikan)
   qs += '&c[]=a&c[]=b&c[]=c&c[]=f&c[]=d&c[]=e&c[]=g';
