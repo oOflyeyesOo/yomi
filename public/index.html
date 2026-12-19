@@ -7,6 +7,7 @@
     <meta name="robots" content="noindex">
     <meta name="description" content="Yomi: a self-hosted anime addon for AIOStreams, Stremio and Nuvio, plus a Jikan v4-compatible API, on one port.">
     <title>Yomi - anime addon for AIOStreams and Jikan API</title>
+    <link rel="icon" href="/yomi-logo.svg" type="image/svg+xml">
     <style>
         :root {
             --bg: #0c0f15;
@@ -366,6 +367,7 @@
                 </div>
                 <p class="note" id="copy-status" role="status"></p>
                 <p class="note"><a href="/manifest.json">Open /manifest.json</a> to check the addon description.</p>
+                <p class="note">Need a custom setup? <a href="/configure">Configure catalogs and defaults</a>.</p>
             </article>
             <article class="path">
                 <h2>Use the API</h2>
@@ -373,6 +375,7 @@
                 <a class="action" href="/v4/anime/5114">Open /v4/anime/5114</a>
                 <p class="note">Returns the anime record for Fullmetal Alchemist: Brotherhood.</p>
                 <p class="note">Also available: <a href="/v4/top/anime">/v4/top/anime</a>, <a href="/v4/seasons/now">/v4/seasons/now</a>, <a href="/v4/producers">/v4/producers</a>.</p>
+                <p class="note">Machine-readable route list: <a href="/v4/openapi.json">/v4/openapi.json</a>.</p>
             </article>
         </section>
         <section class="status" aria-labelledby="status-title">
@@ -404,7 +407,20 @@
 
     <script>
         (() => {
-            const manifestUrl = location.origin + '/manifest.json';
+            // A reverse proxy may mount Yomi under a path prefix (/yomi/):
+            // every local link and request keeps that prefix.
+            const basePath = location.pathname.replace(/\/(?:index\.html)?$/, '');
+            const local = (path) => basePath + path;
+            const manifestUrl = location.origin + local('/manifest.json');
+
+            const favicon = document.querySelector('link[rel="icon"]');
+            if (favicon) favicon.href = local('/yomi-logo.svg');
+            for (const link of document.querySelectorAll('a[href^="/"]')) {
+                const href = link.getAttribute('href');
+                if (href === '/manifest.json' || href === '/configure' || href === '/health' || href.startsWith('/v4/')) {
+                    link.setAttribute('href', local(href));
+                }
+            }
             const urlField = document.getElementById('manifest-url');
             const button = document.getElementById('copy-manifest');
             const copyStatus = document.getElementById('copy-status');
@@ -519,7 +535,7 @@
                 const controller = new AbortController();
                 const deadline = setTimeout(() => controller.abort(), HEALTH_TIMEOUT_MS);
                 try {
-                    response = await fetch('/health', {
+                    response = await fetch(local('/health'), {
                         cache: 'no-store',
                         headers: { accept: 'application/json' },
                         signal: controller.signal,

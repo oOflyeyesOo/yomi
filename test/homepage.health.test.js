@@ -7,15 +7,17 @@ const { setImmediate } = require('node:timers/promises');
 const html = readFileSync(require.resolve('../public/index.html'), 'utf8');
 const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
 
-async function homepage(fetch, timers = {}) {
+async function homepage(fetch, timers = {}, pathname = '/') {
   const elements = {};
   const document = {
     getElementById(id) {
       return elements[id] ??= { dataset: {}, querySelector: () => ({}), addEventListener() {} };
     },
+    querySelector: () => null,
+    querySelectorAll: () => [],
   };
   vm.runInNewContext(script, {
-    document, location: { origin: 'https://example.org' }, fetch,
+    document, location: { origin: 'https://example.org', pathname }, fetch,
     AbortController, setTimeout, clearTimeout, ...timers,
   });
   await setImmediate();
@@ -48,4 +50,13 @@ test('health deadline covers a stalled body without AbortSignal.timeout', async 
   await setImmediate();
   assert.equal(page['health-state'].dataset.state, 'offline');
   assert.equal(expire, undefined);
+});
+
+test('health check follows a reverse-proxy path prefix', async () => {
+  const requested = [];
+  await homepage(async (url) => {
+    requested.push(url);
+    return new Response('{}', { status: 500 });
+  }, {}, '/yomi/');
+  assert.deepEqual(requested, ['/yomi/health']);
 });

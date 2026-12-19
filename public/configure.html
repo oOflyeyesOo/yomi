@@ -1,0 +1,659 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex">
+    <meta name="description" content="Configure the Yomi anime addon for AIOStreams, Stremio and Nuvio: catalogs, SFW filter, title language, page size and ID preference.">
+    <title>Configure Yomi - anime addon for AIOStreams</title>
+    <link rel="icon" href="/yomi-logo.svg" type="image/svg+xml">
+    <style>
+        :root {
+            --bg: #0c0f15;
+            --bg-2: #151a24;
+            --panel: #121722;
+            --line: rgba(217, 225, 238, .12);
+            --text: #e8eaed;
+            --muted: #9aa3b2;
+            --faint: #79818f;
+            --blue: #5fbef3;
+            --warn: #F5C842;
+            --mono: ui-monospace, "Cascadia Mono", Consolas, "Liberation Mono", monospace;
+        }
+
+        * { box-sizing: border-box; }
+
+        html { -webkit-text-size-adjust: 100%; }
+
+        body {
+            margin: 0;
+            min-height: 100dvh;
+            padding: 36px 20px 28px;
+            display: flex;
+            justify-content: center;
+            background:
+                radial-gradient(70% 55% at 50% 24%, rgba(95, 190, 243, .08), transparent 70%),
+                radial-gradient(120% 100% at 50% 0%, var(--bg-2), var(--bg));
+            color: var(--text);
+            font: 16px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+        }
+
+        main { width: min(920px, 100%); }
+
+        a { color: var(--blue); text-decoration-thickness: 1px; text-underline-offset: 3px; }
+        a:hover { color: #8fd3f8; }
+        :focus-visible { outline: 2px solid var(--blue); outline-offset: 3px; border-radius: 4px; }
+
+        .masthead { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+        .brand {
+            display: inline-flex;
+            align-items: center;
+            gap: 11px;
+            color: var(--text);
+            text-decoration: none;
+            font-weight: 700;
+            font-size: 1.125rem;
+            letter-spacing: -.01em;
+        }
+        .brand:hover { color: var(--text); }
+        .brand img { display: block; width: 40px; height: 40px; }
+        .masthead-note { font-size: .8125rem; color: var(--faint); }
+
+        h1 {
+            margin: 26px 0 6px;
+            font-size: clamp(1.8rem, 5vw, 2.4rem);
+            line-height: 1.08;
+            letter-spacing: -.02em;
+            font-weight: 700;
+        }
+        .lede { margin: 0; max-width: 64ch; color: #b7c0cd; }
+
+        .notice {
+            margin: 18px 0 0;
+            padding: 12px 14px;
+            border: 1px solid rgba(245, 200, 66, .35);
+            border-radius: 12px;
+            background: rgba(245, 200, 66, .07);
+            color: #ecdca6;
+            font-size: .875rem;
+        }
+        .notice[hidden] { display: none; }
+
+        .layout {
+            display: grid;
+            grid-template-columns: minmax(0, 1fr) 320px;
+            gap: 16px;
+            align-items: start;
+            margin-top: 24px;
+        }
+
+        .panel {
+            padding: 18px;
+            background: var(--panel);
+            border: 1px solid var(--line);
+            border-radius: 14px;
+        }
+
+        fieldset { margin: 0 0 24px; padding: 0; border: 0; }
+        fieldset:last-of-type { margin-bottom: 0; }
+        legend { padding: 0; font-size: .9375rem; font-weight: 600; }
+        .hint { margin: 4px 0 12px; font-size: .8125rem; color: var(--faint); }
+        .hint:last-child { margin-bottom: 0; }
+
+        .catalog-list { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+        .catalog {
+            display: flex;
+            align-items: center;
+            gap: 9px;
+            min-height: 40px;
+            padding: 8px 10px;
+            background: #0f131b;
+            border: 1px solid var(--line);
+            border-radius: 10px;
+            cursor: pointer;
+        }
+        .catalog:hover { border-color: rgba(95, 190, 243, .45); }
+        .catalog:has(input:checked) { border-color: rgba(95, 190, 243, .3); }
+        .catalog input { flex: none; width: 15px; height: 15px; margin: 0; accent-color: var(--blue); }
+        .catalog-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .875rem; }
+        .catalog-type {
+            flex: none;
+            margin-left: auto;
+            padding: 1px 7px;
+            border: 1px solid var(--line);
+            border-radius: 999px;
+            color: var(--faint);
+            font-size: .6875rem;
+        }
+
+        .link-button {
+            padding: 0;
+            border: 0;
+            background: none;
+            color: var(--blue);
+            font: inherit;
+            font-size: .8125rem;
+            cursor: pointer;
+        }
+        .link-button:hover { color: #8fd3f8; text-decoration: underline; text-underline-offset: 3px; }
+
+        .toggle {
+            display: flex;
+            align-items: flex-start;
+            gap: 12px;
+            padding: 12px;
+            background: #0f131b;
+            border: 1px solid var(--line);
+            border-radius: 10px;
+            cursor: pointer;
+        }
+        .toggle input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+        .toggle-track {
+            position: relative;
+            flex: none;
+            width: 40px;
+            height: 22px;
+            margin-top: 2px;
+            border-radius: 999px;
+            background: #2a3140;
+            transition: background .15s ease;
+        }
+        .toggle-track::after {
+            content: "";
+            position: absolute;
+            top: 3px;
+            left: 3px;
+            width: 16px;
+            height: 16px;
+            border-radius: 50%;
+            background: #c9d1dd;
+            transition: translate .15s ease, background .15s ease;
+        }
+        .toggle input:checked + .toggle-track { background: var(--blue); }
+        .toggle input:checked + .toggle-track::after { translate: 18px 0; background: #06131c; }
+        .toggle input:focus-visible + .toggle-track { outline: 2px solid var(--blue); outline-offset: 3px; }
+        .toggle-copy strong { display: block; font-size: .9375rem; font-weight: 600; }
+        .toggle-copy small { display: block; margin-top: 2px; color: var(--faint); font-size: .8125rem; line-height: 1.45; }
+
+        .fields { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 14px; }
+        .toggle + .fields { margin-top: 14px; }
+        .field { display: flex; flex-direction: column; gap: 6px; }
+        .field:last-child { grid-column: 1 / -1; }
+        .field label { font-size: .8125rem; color: var(--muted); }
+        select {
+            appearance: none;
+            width: 100%;
+            min-height: 42px;
+            padding: 0 34px 0 12px;
+            border: 1px solid rgba(217, 225, 238, .2);
+            border-radius: 10px;
+            background: #0a0d13 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5 6 6.5 11 1.5' fill='none' stroke='%239aa3b2' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E") no-repeat right 12px center;
+            color: var(--text);
+            font: inherit;
+            font-size: .9375rem;
+        }
+        select:hover { border-color: rgba(95, 190, 243, .45); }
+
+        .form-foot {
+            display: flex;
+            justify-content: flex-end;
+            margin-top: 20px;
+            padding-top: 14px;
+            border-top: 1px solid rgba(217, 225, 238, .08);
+        }
+
+        .result {
+            position: sticky;
+            top: 20px;
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+        }
+        .result h2 { margin: 0; font-size: 1rem; font-weight: 600; }
+        .result .hint { margin: 0; }
+        .result .url {
+            display: block;
+            padding: 11px 12px;
+            border: 1px solid rgba(217, 225, 238, .2);
+            border-radius: 10px;
+            background: #0a0d13;
+            color: var(--text);
+            font: 12.5px/1.5 var(--mono);
+            overflow-wrap: anywhere;
+            user-select: text;
+        }
+        .result .url:empty::before { content: "…"; color: var(--faint); }
+
+        .action {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            width: 100%;
+            min-height: 44px;
+            padding: 0 14px;
+            border: 0;
+            border-radius: 10px;
+            background: var(--blue);
+            color: #06131c;
+            font: inherit;
+            font-size: .9375rem;
+            font-weight: 600;
+            cursor: pointer;
+        }
+        .action:hover { background: #82cff8; }
+        .action:active { transform: translateY(1px); }
+
+        .result .secondary { font-size: .875rem; }
+        .result .note { margin: 0; font-size: .8125rem; color: var(--faint); }
+        .result details { padding-top: 10px; border-top: 1px solid rgba(217, 225, 238, .08); }
+        .result summary { cursor: pointer; color: var(--muted); font-size: .8125rem; }
+        #token {
+            display: block;
+            margin-top: 8px;
+            padding: 8px;
+            border-radius: 8px;
+            background: #0a0d13;
+            color: var(--muted);
+            font: 11px/1.5 var(--mono);
+            overflow-wrap: anywhere;
+        }
+
+        footer {
+            margin-top: 26px;
+            padding-top: 16px;
+            border-top: 1px solid rgba(217, 225, 238, .08);
+            font-size: .8125rem;
+            line-height: 1.65;
+            color: var(--faint);
+        }
+        footer p { margin: 0; max-width: 78ch; }
+
+        @media (max-width: 860px) {
+            .layout { grid-template-columns: 1fr; }
+            .result { position: static; order: -1; }
+            .catalog-list { grid-template-columns: 1fr; }
+        }
+
+        @media (max-width: 560px) {
+            body { padding: 22px 16px 24px; }
+            .fields { grid-template-columns: 1fr; }
+            .field:last-child { grid-column: auto; }
+            .masthead-note { display: none; }
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            .toggle-track, .toggle-track::after { transition: none; }
+            .action:active { transform: none; }
+        }
+    </style>
+</head>
+
+<body>
+    <main>
+        <header class="masthead">
+            <a class="brand" href="/">
+                <img src="/yomi-logo.svg" alt="" width="40" height="40">
+                <span>Yomi</span>
+            </a>
+            <span class="masthead-note">Addon settings</span>
+        </header>
+
+        <h1>Configure your addon</h1>
+        <p class="lede">Choose the catalogs and defaults you want. Yomi packs them into a manifest URL you can add to AIOStreams - the same URL also works in Stremio or Nuvio.</p>
+
+        <p id="notice" class="notice" hidden></p>
+        <noscript><p class="notice">This page builds the manifest URL with JavaScript. Enable it, or use <code>/manifest.json</code> directly.</p></noscript>
+
+        <div class="layout">
+            <form id="settings" class="panel" novalidate>
+                <fieldset>
+                    <legend>Catalogs</legend>
+                    <p class="hint">The rows AIOStreams shows for Yomi. <button id="select-all" class="link-button" type="button">Select all</button> · <button id="clear-all" class="link-button" type="button">Clear</button></p>
+                    <p id="catalog-note" class="hint" role="status" hidden></p>
+                    <div id="catalog-list" class="catalog-list"></div>
+                </fieldset>
+
+                <fieldset>
+                    <legend>Defaults</legend>
+                    <p class="hint">Applied to every catalog and meta request from this manifest.</p>
+
+                    <label class="toggle">
+                        <input id="sfw" type="checkbox">
+                        <span class="toggle-track" aria-hidden="true"></span>
+                        <span class="toggle-copy">
+                            <strong>Hide adult titles</strong>
+                            <small>Apply the SFW filter to catalogs and search.</small>
+                        </span>
+                    </label>
+
+                    <div class="fields">
+                        <div class="field">
+                            <label for="language">Title language</label>
+                            <select id="language" name="language">
+                                <option value="english">English</option>
+                                <option value="romaji">Romaji</option>
+                                <option value="japanese">Japanese</option>
+                            </select>
+                        </div>
+                        <div class="field">
+                            <label for="page-size">Items per page</label>
+                            <select id="page-size" name="pageSize">
+                                <option value="10">10</option>
+                                <option value="20">20</option>
+                                <option value="25" selected>25</option>
+                            </select>
+                        </div>
+                        <div class="field">
+                            <label for="id-preference">ID preference</label>
+                            <select id="id-preference" name="idPreference">
+                                <option value="mal">MAL (MyAnimeList)</option>
+                                <option value="kitsu">Kitsu</option>
+                                <option value="anilist">AniList</option>
+                            </select>
+                        </div>
+                    </div>
+                </fieldset>
+
+                <div class="form-foot">
+                    <button id="reset" class="link-button" type="button">Reset to defaults</button>
+                </div>
+            </form>
+
+            <aside class="panel result" aria-labelledby="result-title">
+                <h2 id="result-title">Your manifest URL</h2>
+                <p class="hint">In AIOStreams, open Addons → Add by URL and paste this.</p>
+                <code id="manifest-url" class="url" tabindex="0" aria-label="Configured manifest URL"></code>
+                <button id="copy-manifest" class="action" type="button">Copy manifest URL</button>
+                <p id="copy-status" class="note" role="status"></p>
+                <a id="open-manifest" class="secondary" href="/manifest.json" target="_blank" rel="noopener">Open manifest.json</a>
+                <details>
+                    <summary>Show token</summary>
+                    <code id="token"></code>
+                </details>
+                <p class="note">Settings live in the URL - no account, no secret, nothing stored on this server. Keep the URL to keep the configuration.</p>
+            </aside>
+        </div>
+
+        <footer>
+            <p>The same manifest URL works in Stremio and Nuvio. <a href="/">Back to Yomi</a></p>
+        </footer>
+    </main>
+
+    <script id="preferences-codec">
+        (() => {
+            'use strict';
+
+            // Mirrors src/addon/preferences.js. The server is the source of
+            // truth; test/addon.preferences.test.js pins both copies together.
+            const TOKEN_PREFIX = 'y1-';
+            const MAX_TOKEN_LENGTH = 8192;
+            const MAX_CATALOGS = 64;
+            const CATALOG_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+            const LANGUAGES = ['english', 'romaji', 'japanese'];
+            const PAGE_SIZES = [10, 20, 25];
+            const ID_PREFERENCES = ['mal', 'kitsu', 'anilist'];
+            const KEYS = ['catalogs', 'sfw', 'language', 'pageSize', 'idPreference'];
+            const BASE64URL = /^[A-Za-z0-9_-]+$/;
+
+            const bytesToBase64url = (bytes) => {
+                let binary = '';
+                for (const byte of bytes) binary += String.fromCharCode(byte);
+                return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+            };
+
+            const base64urlToBytes = (raw) => {
+                const base64 = raw.replace(/-/g, '+').replace(/_/g, '/');
+                const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4);
+                const binary = atob(padded);
+                const bytes = new Uint8Array(binary.length);
+                for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+                return bytes;
+            };
+
+            const validatePreferences = (value) => {
+                if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+                const keys = Object.keys(value);
+                if (keys.length !== KEYS.length || !keys.every((key) => KEYS.includes(key))) return null;
+
+                const { catalogs, sfw, language, pageSize, idPreference } = value;
+                if (!Array.isArray(catalogs) || catalogs.length > MAX_CATALOGS) return null;
+                const seen = new Set();
+                const ids = [];
+                for (const id of catalogs) {
+                    if (typeof id !== 'string' || !CATALOG_ID.test(id)) return null;
+                    if (seen.has(id)) continue;
+                    seen.add(id);
+                    ids.push(id);
+                }
+
+                if (typeof sfw !== 'boolean') return null;
+                if (!LANGUAGES.includes(language)) return null;
+                if (!PAGE_SIZES.includes(pageSize)) return null;
+                if (!ID_PREFERENCES.includes(idPreference)) return null;
+
+                return { catalogs: ids, sfw, language, pageSize, idPreference };
+            };
+
+            const decode = (token) => {
+                if (typeof token !== 'string' || token.length > MAX_TOKEN_LENGTH) return null;
+                if (!token.startsWith(TOKEN_PREFIX)) return null;
+                const raw = token.slice(TOKEN_PREFIX.length);
+                if (!BASE64URL.test(raw)) return null;
+                try {
+                    const bytes = base64urlToBytes(raw);
+                    if (bytesToBase64url(bytes) !== raw) return null;
+                    const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+                    return validatePreferences(JSON.parse(text));
+                } catch {
+                    return null;
+                }
+            };
+
+            const encode = (preferences) => {
+                const value = validatePreferences(preferences);
+                if (!value) throw new TypeError('Invalid Yomi preferences');
+                return TOKEN_PREFIX + bytesToBase64url(new TextEncoder().encode(JSON.stringify(value)));
+            };
+
+            window.YomiPreferences = { encode, decode };
+        })();
+    </script>
+
+    <script>
+        (() => {
+            'use strict';
+
+            const codec = window.YomiPreferences;
+            const DEFAULTS = { sfw: false, language: 'english', pageSize: 25, idPreference: 'mal' };
+
+            // A reverse proxy may mount Yomi under a path prefix (/yomi/...):
+            // keep it in the manifest fetch and in the generated URL.
+            const basePath = location.pathname
+                .replace(/\/configure\/?$/, '')
+                .replace(/\/y1-[A-Za-z0-9_-]+$/, '');
+
+            // Local links and the brand mark follow the same prefix.
+            for (const link of document.querySelectorAll('a[href="/"]')) link.href = basePath + '/';
+            for (const image of document.querySelectorAll('img[src="/yomi-logo.svg"]')) image.src = basePath + '/yomi-logo.svg';
+            const favicon = document.querySelector('link[rel="icon"]');
+            if (favicon) favicon.href = basePath + '/yomi-logo.svg';
+
+            const form = document.getElementById('settings');
+            const catalogList = document.getElementById('catalog-list');
+            const catalogNote = document.getElementById('catalog-note');
+            const notice = document.getElementById('notice');
+            const sfw = document.getElementById('sfw');
+            const language = document.getElementById('language');
+            const pageSize = document.getElementById('page-size');
+            const idPreference = document.getElementById('id-preference');
+            const manifestUrl = document.getElementById('manifest-url');
+            const openManifest = document.getElementById('open-manifest');
+            const tokenField = document.getElementById('token');
+            const copyButton = document.getElementById('copy-manifest');
+            const copyStatus = document.getElementById('copy-status');
+            const resetButton = document.getElementById('reset');
+            const selectAll = document.getElementById('select-all');
+            const clearAll = document.getElementById('clear-all');
+
+            // Resolve the token from what remains after the base path, so
+            // /yomi/configure is not mistaken for a token named "yomi" and
+            // /yomi/y1-.../configure still prefills.
+            const pathRemainder = location.pathname.slice(basePath.length);
+            const tokenMatch = /^\/(y1-[A-Za-z0-9_-]+)\/configure\/?$/.exec(pathRemainder);
+            const initialToken = tokenMatch ? tokenMatch[1] : null;
+            const initial = initialToken ? codec.decode(initialToken) : null;
+
+            if (initialToken && !initial) {
+                notice.textContent = 'That configuration link is not valid, so this page started from the defaults.';
+                notice.hidden = false;
+            }
+
+            if (initial) {
+                sfw.checked = initial.sfw;
+                language.value = initial.language;
+                pageSize.value = String(initial.pageSize);
+                idPreference.value = initial.idPreference;
+            }
+
+            let manifestCatalogs = [];
+
+            const catalogBoxes = () => [...catalogList.querySelectorAll('input[name="catalog"]')];
+
+            const chosenCatalogs = () => {
+                const boxes = catalogBoxes();
+                if (boxes.length) return boxes.filter((box) => box.checked).map((box) => box.value);
+                // The manifest could not be read: keep the selection the link carried.
+                return initial ? [...initial.catalogs] : [];
+            };
+
+            const preferences = () => ({
+                catalogs: chosenCatalogs(),
+                sfw: sfw.checked,
+                language: language.value,
+                pageSize: Number(pageSize.value),
+                idPreference: idPreference.value,
+            });
+
+            const update = () => {
+                let token;
+                try {
+                    token = codec.encode(preferences());
+                } catch {
+                    copyStatus.textContent = 'This selection cannot be encoded into a manifest URL.';
+                    return;
+                }
+                const url = location.origin + basePath + '/' + token + '/manifest.json';
+                manifestUrl.textContent = url;
+                openManifest.href = url;
+                tokenField.textContent = token;
+            };
+
+            const renderCatalogs = () => {
+                catalogList.textContent = '';
+                const selected = new Set(initial ? initial.catalogs : manifestCatalogs.map((catalog) => catalog.id));
+                for (const catalog of manifestCatalogs) {
+                    const label = document.createElement('label');
+                    label.className = 'catalog';
+
+                    const input = document.createElement('input');
+                    input.type = 'checkbox';
+                    input.name = 'catalog';
+                    input.value = catalog.id;
+                    input.checked = selected.has(catalog.id);
+
+                    const name = document.createElement('span');
+                    name.className = 'catalog-name';
+                    name.textContent = catalog.name;
+
+                    const type = document.createElement('span');
+                    type.className = 'catalog-type';
+                    type.textContent = catalog.type;
+
+                    label.append(input, name, type);
+                    catalogList.append(label);
+                }
+                catalogNote.hidden = true;
+                update();
+            };
+
+            const loadCatalogs = async () => {
+                try {
+                    const response = await fetch(basePath + '/manifest.json', {
+                        cache: 'no-store',
+                        headers: { accept: 'application/json' },
+                    });
+                    if (!response.ok) throw new Error('HTTP ' + response.status);
+                    const manifest = await response.json();
+                    manifestCatalogs = (Array.isArray(manifest.catalogs) ? manifest.catalogs : [])
+                        .filter((catalog) => catalog && typeof catalog.id === 'string')
+                        .map((catalog) => ({
+                            id: catalog.id,
+                            name: typeof catalog.name === 'string' && catalog.name ? catalog.name : catalog.id,
+                            type: typeof catalog.type === 'string' && catalog.type ? catalog.type : 'anime',
+                        }));
+                    renderCatalogs();
+                } catch (error) {
+                    catalogNote.textContent = 'Could not read /manifest.json (' + error.message + '). Catalog selection is unavailable here; the other options still work.';
+                    catalogNote.hidden = false;
+                }
+            };
+
+            const checkAll = (checked) => {
+                for (const box of catalogBoxes()) box.checked = checked;
+                update();
+            };
+
+            form.addEventListener('input', update);
+            form.addEventListener('change', update);
+            form.addEventListener('submit', (event) => event.preventDefault());
+            selectAll.addEventListener('click', () => checkAll(true));
+            clearAll.addEventListener('click', () => checkAll(false));
+            resetButton.addEventListener('click', () => {
+                sfw.checked = DEFAULTS.sfw;
+                language.value = DEFAULTS.language;
+                pageSize.value = String(DEFAULTS.pageSize);
+                idPreference.value = DEFAULTS.idPreference;
+                for (const box of catalogBoxes()) box.checked = true;
+                update();
+            });
+
+            const selectUrl = () => {
+                const range = document.createRange();
+                range.selectNodeContents(manifestUrl);
+                const selection = window.getSelection();
+                selection.removeAllRanges();
+                selection.addRange(range);
+                manifestUrl.focus();
+            };
+
+            let resetTimer = 0;
+            const markCopied = () => {
+                copyStatus.textContent = 'Manifest URL copied. Paste it into AIOStreams under Addons → Add by URL.';
+                copyButton.textContent = 'Copied';
+                clearTimeout(resetTimer);
+                resetTimer = setTimeout(() => { copyButton.textContent = 'Copy manifest URL'; }, 2000);
+            };
+
+            const offerSelection = () => {
+                selectUrl();
+                copyStatus.textContent = 'Copying is blocked here. The URL is selected - press Ctrl+C (Cmd+C on a Mac).';
+            };
+
+            copyButton.addEventListener('click', () => {
+                const url = manifestUrl.textContent;
+                if (!navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') {
+                    offerSelection();
+                    return;
+                }
+                navigator.clipboard.writeText(url).then(markCopied, offerSelection);
+            });
+
+            update();
+            loadCatalogs();
+        })();
+    </script>
+</body>
+
+</html>

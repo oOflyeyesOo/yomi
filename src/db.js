@@ -1,6 +1,6 @@
 const fs = require('fs');
 const path = require('path');
-const { DB_PATH } = require('./config');
+const { DB_PATH, DB_BUSY_TIMEOUT_MS } = require('./config');
 
 // Node.js >= 22.5 has a built-in node:sqlite; older runtimes fall back to
 // better-sqlite3 (prebuilt binary, compatible API). If neither is available the
@@ -31,6 +31,12 @@ function openDatabase(dbPath) {
 
 function prepare(db) {
   db.exec('PRAGMA journal_mode = WAL');
+  // WAL + NORMAL survives process crashes without an fsync per commit, which
+  // suits a rebuildable cache. busy_timeout makes a competing writer (backup,
+  // second process) wait instead of failing the request with SQLITE_BUSY.
+  db.exec('PRAGMA synchronous = NORMAL');
+  const busyTimeout = Number.isInteger(DB_BUSY_TIMEOUT_MS) && DB_BUSY_TIMEOUT_MS >= 0 ? DB_BUSY_TIMEOUT_MS : 5000;
+  db.exec(`PRAGMA busy_timeout = ${busyTimeout}`);
   db.exec(`
     CREATE TABLE IF NOT EXISTS cache (
       key       TEXT PRIMARY KEY,
@@ -38,6 +44,12 @@ function prepare(db) {
       cached_at INTEGER NOT NULL
     )
   `);
+  // Per-entry TTL (added later) lets pruning honour longer caller TTLs.
+  // Legacy rows stay NULL and are treated as the default TTL by cache.js.
+  const cacheColumns = db.prepare('PRAGMA table_info(cache)').all().map((c) => c.name);
+  if (!cacheColumns.includes('ttl_ms')) {
+    db.exec('ALTER TABLE cache ADD COLUMN ttl_ms INTEGER');
+  }
   return db;
 }
 

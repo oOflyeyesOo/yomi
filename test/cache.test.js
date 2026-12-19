@@ -6,7 +6,7 @@ process.env.CACHE_TTL_MS = '200'; // short TTL for the test
 process.env.CACHE_STALE_GRACE_MS = '0'; // no SWR window: testing upstream behaviour
 
 const assert = require('node:assert');
-const { cached } = require('../src/cache');
+const { cached, cacheStatsLight } = require('../src/cache');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -49,6 +49,12 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
     }),
     /MAL down/
   );
+
+  // LIGHT STATS: /health must not scan the whole table for bytes/oldest.
+  const light = cacheStatsLight();
+  assert.deepStrictEqual(Object.keys(light).sort(), ['counters', 'entries', 'pending']);
+  assert.ok(light.entries >= 1);
+  assert.strictEqual(light.pending, 0);
 
   console.log('cache.test.js: OK');
   process.exit(0);

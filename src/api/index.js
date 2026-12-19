@@ -1,7 +1,8 @@
 const pkg = require('../../package.json');
+const { buildOpenApi } = require('../lib/openapi');
 
 /**
- * GET /v4 — minimal service descriptor.
+ * GET /v4 - minimal service descriptor.
  *
  * Jikan answers /v4 with a welcome payload; AIOStreams/aio health checks only
  * need a 200 with JSON, and humans get the version + where to report bugs.
@@ -14,6 +15,13 @@ module.exports = function register(v4) {
       api: 'Jikan v4 compatible',
       documentation: 'https://github.com/oOflyeyesOo/yomi-api',
       health: '/health',
+      openapi: '/v4/openapi.json',
     });
+  });
+
+  // Built from this router's own stack at request time, so the document cannot
+  // drift from the routes Express actually serves.
+  v4.get('/openapi.json', (req, res) => {
+    res.json(buildOpenApi(v4, { basePath: '/v4' }));
   });
 };

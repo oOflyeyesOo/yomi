@@ -6,10 +6,16 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
-  packages: write
 jobs:
+  # Gate: never publish an image built from a failing test suite.
+  test:
+    uses: ./.github/workflows/ci.yml
   docker:
+    needs: test
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-qemu-action@v3

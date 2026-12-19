@@ -4,16 +4,23 @@
 // rebuilds the local datasets anime-meta resolves from at runtime:
 //   1. crosswalk.json — Fribb (primary) + Otaku-Mappings gap-fill +
 //      hand edits, in the same compact tuple format the image bakes in
-//      (see scripts/extract-crosswalk.js + scripts/merge-crosswalk.py).
+//      (see scripts/extract-crosswalk.js + scripts/merge-crosswalk.py),
+//      enriched with Fribb's IMDb/TVDB/TMDB ids where the merged row lacks
+//      them.
 //   2. anibridge-index.json — AniBridge episode-level mappings reduced to
-//      per-MAL ranges {season, from, to, offset} for IMDb episode lookup.
+//      per-MAL ranges {season, from, to, offset} for IMDb episode lookup,
+//      plus anibridge-ids.json: the reverse TVDB/TMDB show ownership index
+//      (arrays, so split-season ownership stays explicit).
 //   3. kitsu-catalogs.json — trending/upcoming/ova/special snapshots.
+//   4. alias-index.json — local title/alias search index merged from the
+//      Kitsu snapshots (grows with whatever callers add between refreshes).
 // Baked-in files remain the fallback; every step soft-fails and keeps the
 // last good dataset. Disabled with ANIME_META_REFRESH_DISABLED=true.
 const fs = require('node:fs');
 const path = require('node:path');
 const { loadCrosswalk } = require('./crosswalk');
 const { getKitsuCatalog } = require('./external');
+const { createAliasIndex } = require('./aliasIndex');
 
 const DATA_DIR = process.env.ANIME_META_DATA_DIR
   || path.dirname(process.env.DB_PATH && process.env.DB_PATH !== ':memory:'
@@ -23,15 +30,18 @@ const FRIBB_REF_DEFAULT = 'aeaaf9b5b1647be4aa20541b669c017d127d22a8';
 const OTAKU_REF_DEFAULT = '58f5e5799c3513fc047f308ce54c9c5435befed9';
 const STALE_MS = 20 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
+const FETCH_ATTEMPTS = 3;
+const RETRY_DELAY_MS = 250;
+const MAX_RETRY_AFTER_MS = 30 * 1000;
 
 function intOrZero(value) {
   const n = Number.parseInt(value, 10);
-  return Number.isInteger(n) && n > 0 ? n : 0;
+  return Number.isSafeInteger(n) && n > 0 ? n : 0;
 }
 
 function nz(value) {
   const n = Number(value);
-  return Number.isInteger(n) && n > 0 ? n : 0;
+  return Number.isSafeInteger(n) && n > 0 ? n : 0;
 }
 
 // --- pure builders (unit tested in test/refresh.test.js) ---
@@ -66,7 +76,7 @@ function mergeTuples(fribbTuples, otakuRows, edits) {
         nz(row.anilistId),
         nz(row.kitsuId),
         nz(row.anidbId),
-        typeof row.imdbId === 'string' && row.imdbId.trim() ? row.imdbId.trim() : null,
+        firstImdbId(row.imdbId),
       ]);
     }
   }
@@ -111,7 +121,7 @@ function mergeTuples(fribbTuples, otakuRows, edits) {
     if ('kitsu_id' in change) row[2] = nz(change.kitsu_id);
     if ('anidb_id' in change) row[3] = nz(change.anidb_id);
     if ('imdb_id' in change) {
-      row[4] = typeof change.imdb_id === 'string' && change.imdb_id.trim() ? change.imdb_id.trim() : null;
+      row[4] = firstImdbId(change.imdb_id);
     }
     if (isNew && (row[1] || row[2] || row[3] || row[4])) {
       merged.push(row);
@@ -121,50 +131,191 @@ function mergeTuples(fribbTuples, otakuRows, edits) {
   return merged;
 }
 
+function firstImdbId(value) {
+  const list = Array.isArray(value) ? value : [value];
+  for (const item of list) {
+    if (typeof item !== 'string') continue;
+    const id = item.trim().toLowerCase();
+    if (/^tt\d+$/.test(id)) return id;
+  }
+  return null;
+}
+
+// Fold every Fribb row for a MAL id into the broader ids it can donate.
+// IMDb may come from any row; TVDB/TMDB only from non-MOVIE rows because
+// both id spaces are shared between movies and shows upstream and these
+// indexes are show-oriented.
+function fribbBroaderIds(fribbEntries) {
+  const byMal = new Map();
+  for (const entry of Array.isArray(fribbEntries) ? fribbEntries : []) {
+    const malId = nz(entry && entry.mal_id);
+    if (!malId) continue;
+    let ids = byMal.get(malId);
+    if (!ids) byMal.set(malId, (ids = { imdbId: null, tvdbId: 0, tmdbId: 0 }));
+    ids.imdbId = ids.imdbId || firstImdbId(entry.imdb_id);
+    if (String(entry.type || '').toUpperCase() === 'MOVIE') continue;
+    ids.tvdbId = ids.tvdbId || nz(entry.tvdb_id);
+    ids.tmdbId = ids.tmdbId || nz(entry.themoviedb_id && entry.themoviedb_id.tv);
+  }
+  return byMal;
+}
+
+// Fill IMDb/TVDB/TMDB from Fribb rows where the merged crosswalk lacks them.
+// Existing values always win and an invalid existing IMDb id counts as
+// missing, so a bad Otaku value cannot block the Fribb fallback. Rows with
+// nothing to add keep their compact shape.
+function enrichTuplesWithBroaderIds(tuples, fribbEntries) {
+  const byMal = fribbBroaderIds(fribbEntries);
+  const out = [];
+  for (const tuple of Array.isArray(tuples) ? tuples : []) {
+    if (!Array.isArray(tuple)) continue;
+    const row = tuple.slice();
+    const malId = nz(row[0]);
+    const fribb = malId ? byMal.get(malId) : null;
+    if (!fribb) {
+      out.push(row);
+      continue;
+    }
+    const imdbId = firstImdbId(row[4]) || fribb.imdbId;
+    const tvdbId = nz(row[5]) || fribb.tvdbId;
+    const tmdbId = nz(row[6]) || fribb.tmdbId;
+    row[4] = imdbId || null;
+    if (tvdbId || tmdbId) {
+      row[5] = tvdbId || null;
+      row[6] = tmdbId || null;
+    }
+    out.push(row);
+  }
+  return out;
+}
+
 function parseRangePart(part) {
   const m = /^(\d+)(?:-(\d+))?$/.exec(String(part || '').trim());
   if (!m) return null;
   const start = Number(m[1]);
   const end = m[2] !== undefined ? Number(m[2]) : start;
-  return Number.isInteger(start) && Number.isInteger(end) && end >= start ? [start, end] : null;
+  return Number.isSafeInteger(start) && Number.isSafeInteger(end) && end >= start ? [start, end] : null;
 }
 
-// Reduce AniBridge mappings.min.json to a compact per-MAL episode index:
-// source ranges are MAL-entry-global episode numbers. AniBridge links
+// Shared parse of AniBridge mappings.min.json: per-MAL show/range data plus
+// reverse TVDB/TMDB show ownership (sets, so ambiguity survives). Source
+// ranges are MAL-entry-global episode numbers. AniBridge links
 // shows mal<->tvdb<->tmdb (there are no imdb_show edges for TV), so the
 // tmdb_show season scopes are the bridge: they mirror IMDb's season
 // numbering, and the show's IMDb id itself comes from the crosswalk /
-// Lumiere at runtime. The TVDB show id is kept for fanart clearlogos.
-function buildEpisodeIndex(mappings) {
-  const index = {};
-  if (!mappings || typeof mappings !== 'object') return index;
+// Lumiere at runtime. The TVDB show id is kept for fanart clearlogos and
+// tvdb: id resolution.
+function parseAnibridgeMappings(mappings) {
+  const byMal = new Map();
+  const tvdbToMal = new Map();
+  const tmdbToMal = new Map();
+  const addOwner = (map, id, malId) => {
+    if (!id) return;
+    let owners = map.get(id);
+    if (!owners) map.set(id, (owners = new Set()));
+    owners.add(malId);
+  };
+  if (!mappings || typeof mappings !== 'object') return { byMal, tvdbToMal, tmdbToMal };
   for (const [descriptor, targets] of Object.entries(mappings)) {
     const malMatch = /^mal:(\d+)$/.exec(descriptor);
     if (!malMatch || !targets || typeof targets !== 'object') continue;
-    let tmdbId = null;
-    let tvdbId = null;
-    const ranges = [];
+    const malId = Number(malMatch[1]);
+    let entry = byMal.get(malId);
+    if (!entry) {
+      entry = { tmdbId: null, tvdbId: null, ranges: [] };
+      byMal.set(malId, entry);
+    }
     for (const [target, rangeMap] of Object.entries(targets)) {
       const tvdbMatch = /^tvdb_show:(\d+)(?::s(\d+))?$/.exec(target);
-      if (tvdbMatch && tvdbId === null) tvdbId = Number(tvdbMatch[1]);
+      if (tvdbMatch) {
+        const tvdbId = Number(tvdbMatch[1]);
+        if (!entry.tvdbId) entry.tvdbId = tvdbId;
+        addOwner(tvdbToMal, tvdbId, malId);
+      }
       const tmdbMatch = /^tmdb_show:(\d+)(?::s(\d+))?$/.exec(target);
       if (!tmdbMatch) continue;
-      if (tmdbId === null) tmdbId = Number(tmdbMatch[1]);
+      const tmdbId = Number(tmdbMatch[1]);
+      if (!entry.tmdbId) entry.tmdbId = tmdbId;
+      addOwner(tmdbToMal, tmdbId, malId);
       const season = tmdbMatch[2] !== undefined ? Number(tmdbMatch[2]) : 1;
       if (!rangeMap || typeof rangeMap !== 'object') continue;
       for (const [srcRange, tgtRange] of Object.entries(rangeMap)) {
         const src = parseRangePart(String(srcRange).split(',')[0].split('|')[0]);
         const tgt = parseRangePart(String(tgtRange || '').split(',')[0].split('|')[0]);
         if (!src || !tgt) continue;
-        ranges.push({ s: season, a: src[0], b: src[1], o: tgt[0] - src[0] });
+        entry.ranges.push({ s: season, a: src[0], b: src[1], o: tgt[0] - src[0] });
       }
     }
-    if (tmdbId && ranges.length) {
-      ranges.sort((x, y) => x.a - y.a || x.s - y.s);
-      index[malMatch[1]] = { tmdbId, tvdbId, ranges };
-    }
+  }
+  return { byMal, tvdbToMal, tmdbToMal };
+}
+
+function episodeIndexFromParsed(parsed) {
+  const index = {};
+  for (const [malId, entry] of parsed.byMal) {
+    if (!entry.tmdbId || !entry.ranges.length) continue;
+    entry.ranges.sort((x, y) => x.a - y.a || x.s - y.s);
+    index[malId] = { tmdbId: entry.tmdbId, tvdbId: entry.tvdbId, ranges: entry.ranges };
   }
   return index;
+}
+
+function sortedIdsObject(map) {
+  const out = {};
+  for (const key of [...map.keys()].sort((a, b) => a - b)) {
+    out[String(key)] = [...map.get(key)].sort((a, b) => a - b);
+  }
+  return out;
+}
+
+function idIndexFromParsed(parsed) {
+  return { byTvdbId: sortedIdsObject(parsed.tvdbToMal), byTmdbId: sortedIdsObject(parsed.tmdbToMal) };
+}
+
+// Reduce AniBridge mappings.min.json to the compact per-MAL episode index
+// used by makeEpisodeLookup (contract unchanged).
+function buildEpisodeIndex(mappings) {
+  return episodeIndexFromParsed(parseAnibridgeMappings(mappings));
+}
+
+// Reverse show-level index persisted next to the episode index so a
+// tvdb:/tmdb: id can resolve to a MAL id without a network call.
+function buildAnibridgeIdIndex(mappings) {
+  return idIndexFromParsed(parseAnibridgeMappings(mappings));
+}
+
+// Rebuild the reverse index from an already-persisted episode index (older
+// data dirs that predate anibridge-ids.json).
+function buildIdIndexFromEpisodeIndex(index) {
+  const tvdbToMal = new Map();
+  const tmdbToMal = new Map();
+  const add = (map, id, malId) => {
+    if (!id) return;
+    if (!map.has(id)) map.set(id, new Set());
+    map.get(id).add(malId);
+  };
+  for (const [malKey, entry] of Object.entries(index && typeof index === 'object' ? index : {})) {
+    const malId = nz(malKey);
+    if (!malId || !entry || typeof entry !== 'object') continue;
+    add(tvdbToMal, nz(entry.tvdbId), malId);
+    add(tmdbToMal, nz(entry.tmdbId), malId);
+  }
+  return { byTvdbId: sortedIdsObject(tvdbToMal), byTmdbId: sortedIdsObject(tmdbToMal) };
+}
+
+// Ambiguity-aware lookup: only a single owner becomes malId; multiple
+// owners stay visible as candidates instead of picking one at random.
+function resolveBroaderId(idIndex, kind, id) {
+  const map = kind === 'tvdb' ? idIndex && idIndex.byTvdbId : kind === 'tmdb' ? idIndex && idIndex.byTmdbId : null;
+  const key = nz(id) ? String(nz(id)) : '';
+  const raw = map && key && Object.prototype.hasOwnProperty.call(map, key) ? map[key] : null;
+  const candidates = Array.isArray(raw) ? raw.filter((v) => Number.isInteger(v) && v > 0) : nz(raw) ? [nz(raw)] : [];
+  return {
+    malId: candidates.length === 1 ? candidates[0] : null,
+    candidates,
+    ambiguous: candidates.length > 1,
+    provenance: 'anibridge',
+  };
 }
 
 function makeEpisodeLookup(index, malId, imdbId) {
@@ -191,80 +342,217 @@ function readJsonIfExists(filePath) {
   }
 }
 
+let tmpWriteSeq = 0;
+
 function writeJsonAtomic(filePath, data) {
-  const tmp = `${filePath}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(data));
-  fs.renameSync(tmp, filePath);
+  // Serialize first: a bad payload must not truncate the last good file.
+  const serialized = JSON.stringify(data);
+  // Unique temp name per call (pid + counter): interleaved writers must
+  // never share a temp file and rename each other's payload into place.
+  const tmp = `${filePath}.${process.pid}.${++tmpWriteSeq}.tmp`;
+  try {
+    fs.writeFileSync(tmp, serialized);
+    fs.renameSync(tmp, filePath);
+  } catch (err) {
+    try {
+      fs.unlinkSync(tmp);
+    } catch {
+      /* nothing to clean up */
+    }
+    throw err;
+  }
 }
 
-async function fetchJson(url, timeoutMs) {
-  const res = await fetch(url, {
-    signal: AbortSignal.timeout(timeoutMs),
-    headers: { accept: 'application/json' },
-  });
-  if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
-  return res.json();
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function refreshAll(callbacks = {}) {
+// Retry-After is either delta-seconds or an HTTP-date; return milliseconds
+// or null when the header is absent/unparseable.
+function retryAfterMs(res) {
+  const headers = res && res.headers && typeof res.headers.get === 'function' ? res.headers : null;
+  const raw = headers ? headers.get('retry-after') : null;
+  if (raw == null) return null;
+  const text = String(raw).trim();
+  if (!text) return null;
+  if (/^\d+$/.test(text)) return Number(text) * 1000;
+  const at = Date.parse(text);
+  return Number.isFinite(at) ? Math.max(0, at - Date.now()) : null;
+}
+
+// Console-safe label: an error code or HTTP status is useful and carries no
+// URLs, local paths or upstream payloads.
+function errorLabel(err) {
+  if (!err) return 'unknown error';
+  if (typeof err.code === 'string' && /^[A-Z0-9_]{2,32}$/.test(err.code)) return err.code;
+  if (Number.isSafeInteger(err.status) && err.status > 0) return `HTTP ${err.status}`;
+  return 'request failed';
+}
+
+// Fetch JSON with bounded retries for transient failures (network errors,
+// 5xx, 429). Client errors (404, ...) fail immediately: retrying cannot fix
+// them and hides the real cause.
+async function fetchJson(url, timeoutMs, options = {}) {
+  const attempts =
+    Number.isInteger(options.attempts) && options.attempts > 0 ? options.attempts : FETCH_ATTEMPTS;
+  const retryDelayMs = Number.isInteger(options.retryDelayMs) ? options.retryDelayMs : RETRY_DELAY_MS;
+  const wait = typeof options.sleep === 'function' ? options.sleep : sleep;
+  let lastError = null;
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    let requestedWaitMs = 0;
+    try {
+      const res = await fetch(url, {
+        signal: AbortSignal.timeout(timeoutMs),
+        headers: { accept: 'application/json' },
+      });
+      if (res.ok) {
+        try {
+          return await res.json();
+        } catch {
+          // A malformed body will not heal on retry, and parser text can
+          // echo response content: keep it out of the error.
+          const invalid = new Error('invalid JSON from upstream');
+          invalid.retryable = false;
+          throw invalid;
+        }
+      }
+      const error = new Error(`HTTP ${res.status}`);
+      error.status = res.status;
+      if (res.status < 500 && res.status !== 429) throw error;
+      const requested = retryAfterMs(res);
+      if (requested !== null) {
+        // Respect Retry-After, but never park a refresh for more than 30s.
+        if (requested > MAX_RETRY_AFTER_MS) {
+          const tooLong = new Error(`HTTP ${res.status} (Retry-After ${Math.ceil(requested / 1000)}s)`);
+          tooLong.status = res.status;
+          tooLong.retryable = false;
+          throw tooLong;
+        }
+        requestedWaitMs = requested;
+      }
+      lastError = error;
+    } catch (err) {
+      if (err && err.retryable === false) throw err;
+      if (err && err.status && err.status < 500 && err.status !== 429) throw err;
+      lastError = err;
+    }
+    if (attempt < attempts) await wait(Math.max(retryDelayMs * attempt, requestedWaitMs));
+  }
+  throw lastError || new Error('fetch failed');
+}
+
+const refreshStatus = {
+  running: false,
+  lastStartedAt: null,
+  lastFinishedAt: null,
+  lastError: null,
+  steps: {},
+};
+
+function recordStep(name, ok, err) {
+  refreshStatus.steps[name] = {
+    ok,
+    at: new Date().toISOString(),
+    ...(err ? { error: errorLabel(err) } : {}),
+  };
+  if (!ok && err) refreshStatus.lastError = errorLabel(err);
+}
+
+/** Snapshot of the last refresh for /health; safe to serialize. */
+function getRefreshStatus() {
+  return {
+    running: refreshStatus.running,
+    lastStartedAt: refreshStatus.lastStartedAt,
+    lastFinishedAt: refreshStatus.lastFinishedAt,
+    lastError: refreshStatus.lastError,
+    steps: Object.fromEntries(Object.entries(refreshStatus.steps).map(([name, step]) => [name, { ...step }])),
+  };
+}
+
+async function runRefresh(callbacks = {}) {
   fs.mkdirSync(DATA_DIR, { recursive: true });
   let crosswalk = null;
+  let snapshots = null;
 
-  // 1) Crosswalk: Fribb + Otaku-Mappings + hand edits.
+  // 1) Crosswalk: Fribb + Otaku-Mappings + hand edits (+ Fribb broader ids).
   try {
     const fribbRef = process.env.FRIBB_REF || FRIBB_REF_DEFAULT;
     const fribbJson = await fetchJson(
       `https://raw.githubusercontent.com/Fribb/anime-lists/${fribbRef}/anime-list-full.json`,
       60000
     );
+    // A 200 with []/null is a broken upstream, not an empty list: letting it
+    // through would rewrite the crosswalk without Fribb whenever Otaku
+    // succeeds, so fail the step and keep the last good crosswalk.
+    if (!Array.isArray(fribbJson) || fribbJson.length === 0) {
+      throw new Error('empty Fribb payload from upstream');
+    }
     const otakuRef = process.env.OTAKU_REF || OTAKU_REF_DEFAULT;
-    const otakuRes = await fetch(
-      `https://raw.githubusercontent.com/Goldenfreddy0703/Otaku-Mappings/${otakuRef}/anime_mappings.db`,
-      { signal: AbortSignal.timeout(60000) }
-    );
-    if (!otakuRes.ok) throw new Error(`otaku db HTTP ${otakuRes.status}`);
-    const tmpDb = path.join(DATA_DIR, '.otaku-tmp.db');
-    fs.writeFileSync(tmpDb, Buffer.from(await otakuRes.arrayBuffer()));
     let otakuRows = [];
+    // Otaku-Mappings is a gap-fill source: when it is down, keep the Fribb
+    // crosswalk instead of losing the whole refresh.
     try {
-      const { DatabaseSync } = require('node:sqlite');
-      const db = new DatabaseSync(tmpDb, { readOnly: true });
+      const otakuRes = await fetch(
+        `https://raw.githubusercontent.com/Goldenfreddy0703/Otaku-Mappings/${otakuRef}/anime_mappings.db`,
+        { signal: AbortSignal.timeout(60000) }
+      );
+      if (!otakuRes.ok) throw new Error(`otaku db HTTP ${otakuRes.status}`);
+      const tmpDb = path.join(DATA_DIR, '.otaku-tmp.db');
+      fs.writeFileSync(tmpDb, Buffer.from(await otakuRes.arrayBuffer()));
       try {
-        otakuRows = db
-          .prepare('SELECT mal_id, anilist_id, kitsu_id, anidb_id, imdb_id FROM anime WHERE mal_id IS NOT NULL')
-          .all()
-          .map((r) => ({
-            malId: nz(r.mal_id),
-            anilistId: nz(r.anilist_id),
-            kitsuId: nz(r.kitsu_id),
-            anidbId: nz(r.anidb_id),
-            imdbId: typeof r.imdb_id === 'string' && r.imdb_id.trim() ? r.imdb_id.trim() : null,
-          }));
+        const { DatabaseSync } = require('node:sqlite');
+        const db = new DatabaseSync(tmpDb, { readOnly: true });
+        try {
+          otakuRows = db
+            .prepare('SELECT mal_id, anilist_id, kitsu_id, anidb_id, imdb_id FROM anime WHERE mal_id IS NOT NULL')
+            .all()
+            .map((r) => ({
+              malId: nz(r.mal_id),
+              anilistId: nz(r.anilist_id),
+              kitsuId: nz(r.kitsu_id),
+              anidbId: nz(r.anidb_id),
+              imdbId: typeof r.imdb_id === 'string' && r.imdb_id.trim() ? r.imdb_id.trim() : null,
+            }));
+        } finally {
+          db.close();
+        }
       } finally {
-        db.close();
+        try {
+          fs.unlinkSync(tmpDb);
+        } catch {
+          /* temp file already gone */
+        }
       }
-    } finally {
-      try {
-        fs.unlinkSync(tmpDb);
-      } catch {
-        /* temp file already gone */
-      }
+    } catch (err) {
+      // A Fribb-only rewrite would silently drop IMDb/TVDB/TMDB ids, so
+      // fail the step and keep the last good crosswalk instead.
+      const otakuError = new Error('otaku mappings unavailable');
+      otakuError.code = 'OTAKU_UNAVAILABLE';
+      throw otakuError;
     }
     const edits =
       readJsonIfExists(path.join(DATA_DIR, 'crosswalk-edits.json')) ||
       readJsonIfExists(path.join(__dirname, 'data', 'crosswalk-edits.json')) ||
       {};
-    const merged = mergeTuples(extractFribbTuples(fribbJson), otakuRows, edits);
+    const merged = enrichTuplesWithBroaderIds(
+      mergeTuples(extractFribbTuples(fribbJson), otakuRows, edits),
+      fribbJson
+    );
+    // An empty upstream response must never replace a good dataset.
+    if (!merged.length) throw new Error('empty crosswalk from upstream');
     const crosswalkPath = path.join(DATA_DIR, 'crosswalk.json');
     writeJsonAtomic(crosswalkPath, merged);
     crosswalk = loadCrosswalk(crosswalkPath);
+    if (!crosswalk.entries) throw new Error('crosswalk did not load after write');
     if (typeof callbacks.onCrosswalk === 'function') callbacks.onCrosswalk(crosswalk);
+    recordStep('crosswalk', true);
     console.log(`[anime-meta] crosswalk refreshed: ${merged.length} entries`);
   } catch (err) {
-    console.warn('[anime-meta] crosswalk refresh failed (keeping previous):', err.message);
+    recordStep('crosswalk', false, err);
+    console.warn('[anime-meta] crosswalk refresh failed (keeping previous):', errorLabel(err));
   }
 
-  // 2) AniBridge episode index.
+  // 2) AniBridge episode + reverse show index.
   try {
     const release = await fetchJson(
       'https://api.github.com/repos/anibridge/anibridge-mappings/releases/latest',
@@ -276,24 +564,41 @@ async function refreshAll(callbacks = {}) {
         : null;
     if (!asset || !asset.browser_download_url) throw new Error('mappings.min.json asset not found');
     const mappings = await fetchJson(asset.browser_download_url, 60000);
-    const index = buildEpisodeIndex(mappings);
+    const parsed = parseAnibridgeMappings(mappings);
+    const index = episodeIndexFromParsed(parsed);
+    if (!Object.keys(index).length) throw new Error('empty anibridge index from upstream');
+    const idIndex = idIndexFromParsed(parsed);
+    writeJsonAtomic(path.join(DATA_DIR, 'anibridge-ids.json'), idIndex);
     writeJsonAtomic(path.join(DATA_DIR, 'anibridge-index.json'), index);
     if (typeof callbacks.onEpisodeIndex === 'function') callbacks.onEpisodeIndex(index);
+    if (typeof callbacks.onEpisodeIdIndex === 'function') callbacks.onEpisodeIdIndex(idIndex);
+    recordStep('anibridge', true);
     console.log(`[anime-meta] anibridge index refreshed: ${Object.keys(index).length} shows`);
   } catch (err) {
-    console.warn('[anime-meta] anibridge refresh failed (keeping previous):', err.message);
+    recordStep('anibridge', false, err);
+    console.warn('[anime-meta] anibridge refresh failed (keeping previous):', errorLabel(err));
   }
 
   // 3) Kitsu catalog snapshots (needs the fresh crosswalk).
   if (crosswalk) {
     try {
-      const snapshots = {};
+      const snapshotPath = path.join(DATA_DIR, 'kitsu-catalogs.json');
+      const previous = readJsonIfExists(snapshotPath) || {};
+      snapshots = {};
+      let sawEntries = false;
       for (const kind of ['trending', 'upcoming', 'ova', 'special']) {
         const entries = await getKitsuCatalog(kind, 1);
+        if (entries.length) sawEntries = true;
         const previews = [];
         for (const entry of entries) {
-          const record = crosswalk.byKitsuId(entry.kitsuId);
-          const malId = record && record.malId;
+          // byKitsuId is last-wins: a kitsu id shared by several MAL
+          // entries would show the wrong title. Only a unique owner is
+          // usable; ambiguous ones are skipped (the router bypasses short
+          // snapshots and resolves them live).
+          const resolved = typeof crosswalk.resolve === 'function'
+            ? crosswalk.resolve('kitsu', entry.kitsuId)
+            : null;
+          const malId = resolved && resolved.record ? resolved.record.malId : null;
           if (!malId) continue;
           const preview = {
             id: `mal:${malId}`,
@@ -307,19 +612,88 @@ async function refreshAll(callbacks = {}) {
           if (entry.genres && entry.genres.length) preview.genres = entry.genres;
           previews.push(preview);
         }
-        snapshots[kind] = previews;
+        // Only a truly empty upstream (transient Kitsu failure) keeps the
+        // last good snapshot. Live entries that are all ambiguous must
+        // clear it instead of recycling stale mappings.
+        snapshots[kind] = entries.length === 0 && Array.isArray(previous[kind]) ? previous[kind] : previews;
       }
-      writeJsonAtomic(path.join(DATA_DIR, 'kitsu-catalogs.json'), snapshots);
-      if (typeof callbacks.onSnapshots === 'function') callbacks.onSnapshots(snapshots);
-      console.log('[anime-meta] kitsu catalog snapshots refreshed');
+      if (sawEntries || !fs.existsSync(snapshotPath)) {
+        writeJsonAtomic(snapshotPath, snapshots);
+        if (typeof callbacks.onSnapshots === 'function') callbacks.onSnapshots(snapshots);
+        recordStep('snapshots', true);
+        console.log('[anime-meta] kitsu catalog snapshots refreshed');
+      } else {
+        recordStep('snapshots', true);
+      }
     } catch (err) {
-      console.warn('[anime-meta] kitsu snapshots failed (keeping previous):', err.message);
+      snapshots = null;
+      recordStep('snapshots', false, err);
+      console.warn('[anime-meta] kitsu snapshots failed (keeping previous):', errorLabel(err));
+    }
+  }
+
+  // 4) Local alias search index: merge snapshot titles into the previous
+  // index. Entries are never dropped just because a snapshot rotated out.
+  if (snapshots) {
+    try {
+      const aliasPath = path.join(DATA_DIR, 'alias-index.json');
+      const previous = readJsonIfExists(aliasPath);
+      const aliasIndex = createAliasIndex(
+        previous && Array.isArray(previous.entries) ? previous : {}
+      );
+      let added = 0;
+      for (const previews of Object.values(snapshots)) {
+        for (const preview of Array.isArray(previews) ? previews : []) {
+          const malMatch = /^mal:(\d+)$/.exec(String((preview && preview.id) || ''));
+          if (!malMatch || !preview.name) continue;
+          if (aliasIndex.add({ malId: Number(malMatch[1]), titles: [preview.name], type: preview.type })) added++;
+        }
+      }
+      if (added || !previous) {
+        writeJsonAtomic(aliasPath, aliasIndex.toJSON());
+        if (typeof callbacks.onAliasIndex === 'function') callbacks.onAliasIndex(aliasIndex);
+        console.log(`[anime-meta] alias index refreshed: ${aliasIndex.size} entries`);
+      }
+      recordStep('aliases', true);
+    } catch (err) {
+      recordStep('aliases', false, err);
+      console.warn('[anime-meta] alias index failed (keeping previous):', errorLabel(err));
     }
   }
 }
 
+// One refresh at a time: overlapping runs would share refreshStatus (each
+// resetting `steps` under the other) and race on the same dataset files.
+// Concurrent callers share the in-flight run; the first caller's callbacks
+// win. Cleared in finally so the next call starts fresh.
+let refreshInFlight = null;
+
+function refreshAll(callbacks = {}) {
+  if (refreshInFlight) return refreshInFlight;
+  refreshStatus.running = true;
+  refreshStatus.lastStartedAt = new Date().toISOString();
+  refreshStatus.lastError = null;
+  refreshStatus.steps = {};
+  refreshInFlight = (async () => {
+    try {
+      await runRefresh(callbacks);
+    } catch (err) {
+      refreshStatus.lastError = errorLabel(err);
+      throw err;
+    } finally {
+      refreshStatus.running = false;
+      refreshStatus.lastFinishedAt = new Date().toISOString();
+      refreshInFlight = null;
+    }
+  })();
+  return refreshInFlight;
+}
+
+let nightlyTimer = null;
+
 function startNightlyRefresh(callbacks = {}) {
-  if (process.env.ANIME_META_REFRESH_DISABLED === 'true') return;
+  if (process.env.ANIME_META_REFRESH_DISABLED === 'true') return null;
+  if (nightlyTimer) return nightlyTimer;
   let stale = true;
   try {
     const stat = fs.statSync(path.join(DATA_DIR, 'crosswalk.json'));
@@ -329,28 +703,58 @@ function startNightlyRefresh(callbacks = {}) {
       // treat a missing or empty anibridge index as stale too.
       const aniStat = fs.statSync(path.join(DATA_DIR, 'anibridge-index.json'));
       stale = aniStat.size <= 2;
+      if (!stale) {
+        const idsStat = fs.statSync(path.join(DATA_DIR, 'anibridge-ids.json'));
+        stale = idsStat.size <= 2;
+      }
     }
   } catch {
     stale = true;
   }
   if (stale) {
     refreshAll(callbacks).catch((err) =>
-      console.warn('[anime-meta] nightly refresh failed:', err.message)
+      console.warn('[anime-meta] nightly refresh failed:', errorLabel(err))
     );
   }
-  const timer = setInterval(() => {
+  nightlyTimer = setInterval(() => {
     refreshAll(callbacks).catch((err) =>
-      console.warn('[anime-meta] nightly refresh failed:', err.message)
+      console.warn('[anime-meta] nightly refresh failed:', errorLabel(err))
     );
   }, DAY_MS);
-  if (typeof timer.unref === 'function') timer.unref();
+  if (typeof nightlyTimer.unref === 'function') nightlyTimer.unref();
+  return nightlyTimer;
+}
+
+// Router-facing loader: prefer the persisted reverse index, fall back to
+// deriving it from the episode index older data dirs already have.
+function hasBroaderIds(payload) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return false;
+  return (payload.byTvdbId && Object.keys(payload.byTvdbId).length > 0)
+    || (payload.byTmdbId && Object.keys(payload.byTmdbId).length > 0);
+}
+
+function readIdIndex(dataDir, episodeIndex) {
+  const persisted = readJsonIfExists(path.join(dataDir, 'anibridge-ids.json'));
+  // An empty persisted index is a partial write, not a fact: rebuild it
+  // from the episode index the data dir already has.
+  if (hasBroaderIds(persisted)) return persisted;
+  return buildIdIndexFromEpisodeIndex(episodeIndex);
 }
 
 module.exports = {
   extractFribbTuples,
   mergeTuples,
+  enrichTuplesWithBroaderIds,
   buildEpisodeIndex,
+  buildAnibridgeIdIndex,
+  buildIdIndexFromEpisodeIndex,
+  resolveBroaderId,
+  readIdIndex,
+  parseAnibridgeMappings,
   makeEpisodeLookup,
+  fetchJson,
+  writeJsonAtomic,
   refreshAll,
   startNightlyRefresh,
+  getRefreshStatus,
 };

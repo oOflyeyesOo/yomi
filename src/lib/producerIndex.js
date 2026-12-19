@@ -35,9 +35,22 @@ db.exec(`
 if (!db.prepare('PRAGMA table_info(producers_index)').all().some((c) => c.name === 'is_studio')) {
   db.exec('ALTER TABLE producers_index ADD COLUMN is_studio INTEGER NOT NULL DEFAULT 1');
   const setStudio = db.prepare('UPDATE producers_index SET is_studio = ? WHERE id = ?');
+  let malformed = 0;
   for (const r of db.prepare('SELECT id, titles_studio, is_adult, data FROM producers_index').all()) {
-    const { stats } = JSON.parse(r.data);
-    setStudio.run(r.titles_studio > 0 || (r.is_adult && stats.titles_producer > 0) ? 1 : 0, r.id);
+    let titlesProducer = 0;
+    try {
+      const parsed = JSON.parse(r.data);
+      if (parsed && parsed.stats && Number.isFinite(parsed.stats.titles_producer)) {
+        titlesProducer = parsed.stats.titles_producer;
+      }
+    } catch {
+      // A legacy/corrupt row must not abort boot: fall back to the columns.
+      malformed++;
+    }
+    setStudio.run(r.titles_studio > 0 || (r.is_adult && titlesProducer > 0) ? 1 : 0, r.id);
+  }
+  if (malformed) {
+    console.warn(`[producers] ${malformed} legacy row(s) had unreadable data; is_studio derived from columns`);
   }
 }
 

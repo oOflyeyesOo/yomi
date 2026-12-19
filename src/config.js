@@ -1,4 +1,13 @@
 const path = require('path');
+const crypto = require('crypto');
+
+// Integer env var that honours 0 (unlike `parseInt(x) || fallback`).
+function intEnv(name, fallback) {
+  const raw = process.env[name];
+  if (raw === undefined || raw === '') return fallback;
+  const n = Number.parseInt(raw, 10);
+  return Number.isInteger(n) && n >= 0 ? n : fallback;
+}
 
 module.exports = {
   PORT: Number.parseInt(process.env.PORT, 10) || 3000,
@@ -7,6 +16,10 @@ module.exports = {
   CACHE_TTL_MS: Number.parseInt(process.env.CACHE_TTL_MS, 10) || 7 * 24 * 60 * 60 * 1000,
 
   DB_PATH: process.env.DB_PATH || path.join(__dirname, '..', 'data', 'cache.db'),
+
+  // Milliseconds a SQLite statement waits for a competing writer (backup,
+  // second process) before failing with SQLITE_BUSY.
+  DB_BUSY_TIMEOUT_MS: intEnv('DB_BUSY_TIMEOUT_MS', 5000),
 
   MAL_BASE_URL: process.env.MAL_BASE_URL || 'https://myanimelist.net',
 
@@ -56,6 +69,10 @@ module.exports = {
       ? 0
       : Number.parseInt(process.env.CACHE_STALE_GRACE_MS, 10) || 60 * 60 * 1000,
 
+  // How often expired rows are pruned in the background (never inside the
+  // stale window). 0 disables the periodic prune.
+  CACHE_PRUNE_INTERVAL_MS: intEnv('CACHE_PRUNE_INTERVAL_MS', 6 * 60 * 60 * 1000),
+
   // Optional bearer token for POST /api/cache/clear and GET /api/stats.
   // Empty = admin endpoints are disabled and answer 403.
   ADMIN_TOKEN: (process.env.ADMIN_TOKEN || '').trim() || null,
@@ -72,10 +89,22 @@ module.exports = {
   // would otherwise be throttled behind a shared Docker NAT address.
   RATE_LIMIT_ENFORCE: process.env.RATE_LIMIT_ENFORCE === 'true',
 
+  // Cap on the in-memory per-IP bucket map (eviction only, never enforcement).
+  RATE_LIMIT_MAX_BUCKETS: intEnv('RATE_LIMIT_MAX_BUCKETS', 5000),
+
   // Only honour X-Forwarded-For behind a proxy you control. Off by default:
   // the header is client-supplied, so trusting it lets anyone mint a new
   // rate-limit bucket per request.
   TRUST_PROXY: process.env.TRUST_PROXY === 'true',
+
+  // Opt-in observability: JSON request lines and a Prometheus-style /metrics.
+  // Neither logs query strings, headers or client addresses.
+  REQUEST_LOG: process.env.REQUEST_LOG === 'true',
+  METRICS_ENABLED: process.env.METRICS_ENABLED === 'true',
+
+  // Per-process secret that lets the built-in addon call its own /v4 when
+  // STRICT_ORIGIN is on (sent as X-Yomi-Internal). Never logged or exposed.
+  INTERNAL_TOKEN: crypto.randomBytes(24).toString('hex'),
 
   // ---- Anime-meta addon (merged into this process, see src/addon/) ----
 

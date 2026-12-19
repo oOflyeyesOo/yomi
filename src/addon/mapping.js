@@ -2,13 +2,19 @@
 // previews and full metas. Kept dependency-free and side-effect free so it
 // can be unit-tested without a server, a database or MAL access.
 
+/** Year from a MAL year number, an ISO date string, or a legacy { year } object. */
+function yearFrom(value) {
+  if (Number.isInteger(value)) return value;
+  if (value && Number.isInteger(value.year)) return value.year;
+  const iso = normalizeAirdate(value);
+  return iso ? Number.parseInt(iso.slice(0, 4), 10) : null;
+}
+
 function yearOf(entry) {
   if (!entry) return null;
   if (Number.isInteger(entry.year)) return entry.year;
-  const propYear = entry.aired && entry.aired.prop && entry.aired.prop.from && entry.aired.prop.from.year;
-  if (Number.isInteger(propYear)) return propYear;
-  const fromYear = entry.aired && entry.aired.from && entry.aired.from.year;
-  return Number.isInteger(fromYear) ? fromYear : null;
+  const aired = entry.aired || {};
+  return yearFrom(aired.prop && aired.prop.from) || yearFrom(aired.from);
 }
 
 function posterOf(entry) {
@@ -17,8 +23,51 @@ function posterOf(entry) {
   return jpg.large_image_url || jpg.image_url || undefined;
 }
 
-function nameOf(entry) {
-  return entry.title_english || entry.title || (entry.titles && entry.titles[0] && entry.titles[0].title) || undefined;
+const TITLE_LANGUAGES = ['english', 'japanese', 'romaji'];
+
+/** japanese/romaji/english from a preferences object or bare string, else null. */
+function languageOf(preferences) {
+  const raw = typeof preferences === 'string' ? preferences : preferences && preferences.language;
+  const language = String(raw || '').toLowerCase();
+  return TITLE_LANGUAGES.includes(language) ? language : null;
+}
+
+/** First valid language among mixed values (strings or {language} objects). */
+function languageFrom(...values) {
+  for (const value of values) {
+    const language = languageOf(value);
+    if (language) return language;
+  }
+  return null;
+}
+
+/**
+ * Display title. English-first stays the default (existing behavior);
+ * japanese/romaji follow the preference and fall back through the other
+ * title fields rather than returning nothing.
+ */
+function nameOf(entry, preferences) {
+  if (!entry) return undefined;
+  const titles = Array.isArray(entry.titles) ? entry.titles : [];
+  const firstTitle = titles.length && titles[0] && titles[0].title;
+  const byType = (type) => {
+    const hit = titles.find(
+      (t) => t && String(t.type || '').toLowerCase() === type && typeof t.title === 'string' && t.title
+    );
+    return hit ? hit.title : undefined;
+  };
+  const fallback = entry.title_english || entry.title || firstTitle || undefined;
+  const language = languageOf(preferences);
+  if (language === 'japanese') {
+    return entry.title_japanese || byType('japanese') || entry.title || byType('default') || fallback;
+  }
+  if (language === 'romaji') {
+    return entry.title || byType('default') || entry.title_english || byType('english') || entry.title_japanese || byType('japanese') || firstTitle;
+  }
+  if (language === 'english') {
+    return entry.title_english || byType('english') || entry.title || byType('default') || entry.title_japanese || byType('japanese') || firstTitle;
+  }
+  return fallback;
 }
 
 function genreNames(entry) {
@@ -34,18 +83,18 @@ function genreNames(entry) {
 }
 
 /** Stremio meta preview for one catalog entry. */
-function toPreview(entry, type) {
+function toPreview(entry, type, preferences) {
   if (!entry || !Number.isInteger(entry.mal_id)) return null;
   const preview = {
     id: `mal:${entry.mal_id}`,
-    type: type === 'movie' ? 'movie' : 'anime',
-    name: nameOf(entry),
+    type: type === 'movie' ? 'movie' : type === 'series' ? 'series' : 'anime',
+    name: nameOf(entry, preferences),
     posterShape: 'poster',
   };
   const poster = posterOf(entry);
   if (poster) preview.poster = poster;
-  const year = yearOf(entry);
-  if (year) preview.releaseInfo = String(year);
+  const releaseInfo = releaseInfoOf(entry);
+  if (releaseInfo) preview.releaseInfo = releaseInfo;
   if (typeof entry.score === 'number') preview.imdbRating = String(entry.score);
   if (typeof entry.synopsis === 'string' && entry.synopsis) preview.description = entry.synopsis;
   const genres = genreNames(entry);
@@ -65,37 +114,256 @@ function slugify(value) {
     .replace(/^-+|-+$/g, '');
 }
 
-function applyImdbEpisode(video, imdbLookup, absoluteEpisode) {
+/** MAL lists people surname-first ("Elric, Edward"); flip to natural order. */
+function naturalName(name) {
+  const comma = name.indexOf(', ');
+  return comma > 0 ? `${name.slice(comma + 2)} ${name.slice(0, comma)}` : name;
+}
+
+/**
+ * Stremio cast list. Stremio's Cast is a people list, so voice actors win
+ * over character names (English dub first, then Japanese, then any language
+ * the payload tags); the character name is the fallback when no actor name
+ * is usable. Deduped and capped, since one actor can voice many characters.
+ */
+function castOf(entries) {
+  const cast = [];
+  for (const entry of entries) {
+    const character =
+      entry && entry.character && typeof entry.character.name === 'string' ? entry.character.name : null;
+    const actors = Array.isArray(entry && entry.voice_actors) ? entry.voice_actors : [];
+    const usable = (va) =>
+      va && va.person && typeof va.person.name === 'string' && va.person.name.trim();
+    const byLanguage = (language) =>
+      actors.find((va) => usable(va) && String(va.language || '').toLowerCase() === language);
+    const voiceActor = byLanguage('english') || byLanguage('japanese') || actors.find(usable);
+    let name = null;
+    if (voiceActor) name = naturalName(voiceActor.person.name.trim());
+    else if (character) name = naturalName(character);
+    if (name && !cast.includes(name)) cast.push(name);
+    if (cast.length >= 12) break;
+  }
+  return cast;
+}
+
+function isHttpUrl(value) {
+  return typeof value === 'string' && /^https?:\/\/\S+$/i.test(value);
+}
+
+/** Year or year range for Stremio releaseInfo; open range while airing. */
+function releaseInfoOf(entry) {
+  const fromYear = yearOf(entry);
+  if (!fromYear) return undefined;
+  const aired = (entry && entry.aired) || {};
+  const toYear = yearFrom(aired.prop && aired.prop.to) || yearFrom(aired.to);
+  if (toYear && toYear > fromYear) return `${fromYear}-${toYear}`;
+  if (entry.airing === true) return `${fromYear}-`;
+  return String(fromYear);
+}
+
+/** Stremio `released`: only an ISO date is emitted. */
+function releasedOf(entry) {
+  return normalizeAirdate(entry && entry.aired && entry.aired.from);
+}
+
+/** Synopsis without MAL's rewrite credit; background text as fallback. */
+function descriptionOf(entry) {
+  const clean = (value) => {
+    if (typeof value !== 'string' || !value) return undefined;
+    const text = value
+      .replace(/\[\s*written by mal rewrite\s*\]/gi, '')
+      .replace(/\(?\s*written by mal rewrite\s*\)?/gi, '')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+    return text || undefined;
+  };
+  return clean(entry.synopsis) || clean(entry.background);
+}
+
+/** "24 min per ep" -> "24 min"; anything already short stays as-is. */
+function runtimeOf(entry) {
+  const duration = entry && entry.duration;
+  if (typeof duration !== 'string' || !duration.trim()) return undefined;
+  const normalized = duration.trim().replace(/\s+per\s+ep\b.*$/i, '').trim();
+  return normalized || undefined;
+}
+
+/**
+ * Landscape background, best available source first: an explicit one from
+ * the caller (AniList banner / Kitsu cover / fanart), the trailer's 16:9
+ * still, then the portrait poster so the field is never empty.
+ */
+function backgroundOf(entry, opts) {
+  if (isHttpUrl(opts.background)) return opts.background;
+  const images = entry && entry.trailer && entry.trailer.images;
+  if (images) {
+    if (isHttpUrl(images.maximum_image_url)) return images.maximum_image_url;
+    if (isHttpUrl(images.medium_image_url)) return images.medium_image_url;
+  }
+  return posterOf(entry);
+}
+
+/** Stremio links: IMDb first, then MAL/AniList/Kitsu/official/streaming. */
+function linksOf(entry, opts, imdbLink) {
+  const links = [];
+  const seen = new Set();
+  const push = (name, category, url) => {
+    if (!isHttpUrl(url) || seen.has(url)) return;
+    seen.add(url);
+    links.push({ name, category, url });
+  };
+  if (imdbLink) {
+    seen.add(imdbLink.url);
+    links.push(imdbLink);
+  }
+  push('MyAnimeList', 'mal', entry && entry.url);
+  if (Number.isInteger(opts.anilistId) && opts.anilistId > 0) {
+    push('AniList', 'anilist', `https://anilist.co/anime/${opts.anilistId}`);
+  }
+  if (Number.isInteger(opts.kitsuId) && opts.kitsuId > 0) {
+    push('Kitsu', 'kitsu', `https://kitsu.app/anime/${opts.kitsuId}`);
+  }
+  for (const item of Array.isArray(entry && entry.external) ? entry.external : []) {
+    const name = (item && typeof item.name === 'string' && item.name) || 'Official Site';
+    push(name, /official/i.test(name) ? 'official' : 'external', item && item.url);
+  }
+  for (const item of Array.isArray(entry && entry.streaming) ? entry.streaming : []) {
+    push((item && item.name) || 'Streaming', 'streaming', item && item.url);
+  }
+  return links.slice(0, 20);
+}
+
+/** Official site when known, else the MAL page. */
+function websiteOf(entry, opts) {
+  if (isHttpUrl(opts.website)) return opts.website;
+  const external = Array.isArray(entry && entry.external) ? entry.external : [];
+  const official = external.find((item) => item && /official/i.test(String(item.name || '')) && isHttpUrl(item.url));
+  if (official) return official.url;
+  return isHttpUrl(entry && entry.url) ? entry.url : undefined;
+}
+
+function applyImdbEpisode(video, imdbLookup, absoluteEpisode, expectedImdbId) {
   if (typeof imdbLookup !== 'function') return;
   const hit = imdbLookup(absoluteEpisode);
   if (!hit) return;
-  if (hit.imdbId) video.imdb_id = hit.imdbId;
-  if (Number.isInteger(hit.imdbSeason)) video.imdbSeason = hit.imdbSeason;
-  if (Number.isInteger(hit.imdbEpisode)) video.imdbEpisode = hit.imdbEpisode;
+  // refresh.js can return season/episode with imdbId: null when the
+  // crosswalk has no IMDb target; such a hit is unusable by the player.
+  if (typeof hit.imdbId !== 'string' || !/^tt\d+$/.test(hit.imdbId)) return;
+  // A hit for another title would corrupt the requested tt's coordinates.
+  if (expectedImdbId && hit.imdbId !== expectedImdbId) return;
+  video.imdb_id = hit.imdbId;
+  if (Number.isInteger(hit.imdbSeason)) {
+    video.imdbSeason = hit.imdbSeason;
+    video.season = hit.imdbSeason;
+  }
+  if (Number.isInteger(hit.imdbEpisode)) {
+    video.imdbEpisode = hit.imdbEpisode;
+    video.episode = hit.imdbEpisode;
+  }
+}
+
+/** Base tt id for an IMDb-shaped id (`tt123` or `tt123:1:2`), else null. */
+function imdbBaseOf(id) {
+  const match = /^(tt\d+)(?::\d+:\d+)?$/.exec(String(id || ''));
+  return match ? match[1] : null;
+}
+
+// tvdb/tmdb title ids carry a season:episode video suffix (ids.titleIdOf
+// validates exactly that family); anime id spaces take one episode number.
+const SEASON_EPISODE_BASE_RE = /^(?:tvdb|tmdb):\d+$/;
+
+/**
+ * Stremio video id for a title base. tt/tvdb/tmdb ids are matched by
+ * season:episode; other id spaces keep `<base>:<ordinal>`, where ordinal is
+ * the episode number or the absolute index when numbers repeat across
+ * seasons.
+ */
+function videoIdOf(baseId, video, ordinal) {
+  const imdbBase = imdbBaseOf(baseId);
+  if (imdbBase) return `${imdbBase}:${video.season}:${video.episode}`;
+  if (SEASON_EPISODE_BASE_RE.test(String(baseId || ''))) {
+    return `${baseId}:${video.season}:${video.episode}`;
+  }
+  return `${baseId}:${ordinal}`;
+}
+
+// ISO 8601 date or date-time is the only shape Stremio's `released` accepts.
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
+
+/** Date components must round-trip: 2020-02-30 is not March 1. */
+function hasRealDate(value) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(value);
+  if (!match) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return (
+    date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
+  );
+}
+
+/** ISO airdate -> Stremio `released`; invalid or non-ISO dates are dropped. */
+function normalizeAirdate(value) {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  if (!ISO_DATE_RE.test(trimmed) || !hasRealDate(trimmed)) return undefined;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    const iso = `${trimmed}T00:00:00.000Z`;
+    return Number.isFinite(Date.parse(iso)) ? iso : undefined;
+  }
+  return Number.isFinite(Date.parse(trimmed)) ? trimmed : undefined;
+}
+
+/** True when two videos share an id (Stremio would silently drop one). */
+function hasDuplicateIds(videos) {
+  const seen = new Set();
+  for (const video of videos) {
+    if (seen.has(video.id)) return true;
+    seen.add(video.id);
+  }
+  return false;
+}
+
+/** Keep the first video per id; ids are Stremio's matching key. */
+function uniqueById(videos) {
+  const seen = new Set();
+  return videos.filter((video) => {
+    if (seen.has(video.id)) return false;
+    seen.add(video.id);
+    return true;
+  });
 }
 
 function kitsuEpisodeVideos(episodes, baseId, imdbLookup) {
   if (!Array.isArray(episodes)) return [];
+  const seenSource = new Set();
   const videos = episodes
     .map((ep) => {
       const attrs = (ep && ep.attributes) || ep || {};
       const number = Number.isInteger(attrs.number) ? attrs.number : null;
       if (!number || number <= 0) return null;
-      const video = {
-        id: `${baseId}:${number}`,
-        title:
-          attrs.canonicalTitle ||
-          (attrs.titles && (attrs.titles.en_us || attrs.titles.en_jp)) ||
-          `Episode ${number}`,
-        season: Number.isInteger(attrs.seasonNumber) && attrs.seasonNumber > 0 ? attrs.seasonNumber : 1,
-        episode: number,
-      };
-      if (typeof attrs.airdate === 'string' && attrs.airdate) {
-        video.released = attrs.airdate.includes('T') ? attrs.airdate : `${attrs.airdate}T00:00:00.000Z`;
-      }
-      const thumb = attrs.thumbnail && attrs.thumbnail.original;
-      if (thumb) video.thumbnail = thumb;
-      const overview = attrs.synopsis || attrs.description;
+      const season = Number.isInteger(attrs.seasonNumber) && attrs.seasonNumber > 0 ? attrs.seasonNumber : 1;
+      // Kitsu occasionally repeats an episode resource; one video per id.
+      const sourceKey = `${season}:${number}`;
+      if (seenSource.has(sourceKey)) return null;
+      seenSource.add(sourceKey);
+      const titles = attrs.titles || {};
+      const title =
+        (typeof attrs.canonicalTitle === 'string' && attrs.canonicalTitle.trim()) ||
+        (typeof titles.en_us === 'string' && titles.en_us.trim()) ||
+        (typeof titles.en_jp === 'string' && titles.en_jp.trim()) ||
+        (typeof titles.ja_jp === 'string' && titles.ja_jp.trim()) ||
+        `Episode ${number}`;
+      const video = { id: `${baseId}:${number}`, title, season, episode: number };
+      const released = normalizeAirdate(attrs.airdate);
+      if (released) video.released = released;
+      const thumb = attrs.thumbnail && (attrs.thumbnail.original || attrs.thumbnail.large);
+      if (isHttpUrl(thumb)) video.thumbnail = thumb;
+      const overview =
+        (typeof attrs.synopsis === 'string' && attrs.synopsis.trim()) ||
+        (typeof attrs.description === 'string' && attrs.description.trim()) ||
+        undefined;
       if (overview) video.overview = overview;
       if (Number.isInteger(attrs.length) && attrs.length > 0) video.runtime = `${attrs.length} min`;
       return video;
@@ -104,13 +372,43 @@ function kitsuEpisodeVideos(episodes, baseId, imdbLookup) {
     .sort((a, b) => a.season - b.season || a.episode - b.episode);
   // absoluteEpisode is the running index in sorted order (MAL-entry-global
   // episode when the Kitsu entry maps 1:1), used for the AniBridge IMDb lookup.
+  // Repeated numbers across seasons (S2E1 after S1E1) would collapse onto one
+  // non-IMDb id, so any repeat switches the whole list to absolute indexes.
+  // Lists with unique numbers keep the familiar `${baseId}:${number}`.
+  const numbers = new Set();
+  let repeatedNumber = false;
+  for (const video of videos) {
+    if (numbers.has(video.episode)) repeatedNumber = true;
+    numbers.add(video.episode);
+  }
+  const imdbBase = imdbBaseOf(baseId);
+  const sourceCoordinates = videos.map((video) => ({ season: video.season, episode: video.episode }));
   let absolute = 0;
   for (const video of videos) {
     absolute += 1;
+    // Source position in sorted order; the id dedupe below never renumbers it.
     video.absoluteEpisode = absolute;
-    applyImdbEpisode(video, imdbLookup, absolute);
+    // Ordinal comes from the source list: IMDb renumbering (S1 1..12 then
+    // S2 1..12) must not collapse two episodes onto one non-tt id.
+    const sourceOrdinal = repeatedNumber ? absolute : video.episode;
+    applyImdbEpisode(video, imdbLookup, absolute, imdbBase || undefined);
+    // Stremio matches streams/resume by the id family of the requested title.
+    video.id = videoIdOf(baseId, video, sourceOrdinal);
   }
-  return videos;
+  // A partial IMDb mapping can collide with an unmapped episode's
+  // coordinates (ep1 -> tt:1:5 while ep5 stays tt:1:5). The mapping is not
+  // trustworthy then: keep every episode by reverting the whole list to
+  // source coordinates instead of inventing suffixes or dropping videos.
+  if (imdbBase && hasDuplicateIds(videos)) {
+    videos.forEach((video, i) => {
+      video.season = sourceCoordinates[i].season;
+      video.episode = sourceCoordinates[i].episode;
+      delete video.imdbSeason;
+      delete video.imdbEpisode;
+      video.id = videoIdOf(baseId, video, sourceCoordinates[i].episode);
+    });
+  }
+  return uniqueById(videos);
 }
 
 /** Stremio full meta for one Yomi /anime/{id}/full payload. */
@@ -119,49 +417,51 @@ function toMeta(full, characters, opts = {}) {
   const isMovie = String(full.type || '').toLowerCase() === 'movie';
   const type = isMovie ? 'movie' : 'series';
   const metaId = opts.metaId || `mal:${full.mal_id}`;
+  // preferences.language is the config-object form; opts.language wins only
+  // when it is itself a valid language.
+  const language = languageFrom(opts.language, opts.preferences);
 
   const meta = {
     id: metaId,
     type,
-    name: nameOf(full),
+    name: nameOf(full, language),
     posterShape: 'poster',
   };
 
   const poster = posterOf(full);
-  if (poster) {
-    meta.poster = poster;
-    meta.background = poster;
-  }
-  if (typeof full.synopsis === 'string' && full.synopsis) meta.description = full.synopsis;
+  if (poster) meta.poster = poster;
+  const background = backgroundOf(full, opts);
+  if (background) meta.background = background;
+  const description = descriptionOf(full);
+  if (description) meta.description = description;
   const genres = genreNames(full);
   if (genres.length) meta.genres = genres;
   if (typeof full.score === 'number') meta.imdbRating = String(full.score);
   if (typeof opts.imdbId === 'string' && /^tt\d+$/.test(opts.imdbId)) meta.imdb_id = opts.imdbId;
   if (typeof opts.logo === 'string' && opts.logo) meta.logo = opts.logo;
+  // Slug stays on the canonical default title so switching display language
+  // never changes it (a Japanese title would slugify to nothing).
   const slug = slugify(nameOf(full));
   if (slug) meta.slug = slug;
-  if (meta.imdb_id) {
-    meta.links = [{
-      name: typeof full.score === 'number' ? String(full.score) : 'IMDb',
-      category: 'imdb',
-      url: `https://www.imdb.com/title/${meta.imdb_id}`,
-    }];
-  }
+  const imdbLink = meta.imdb_id
+    ? {
+        name: typeof full.score === 'number' ? String(full.score) : 'IMDb',
+        category: 'imdb',
+        url: `https://www.imdb.com/title/${meta.imdb_id}`,
+      }
+    : null;
+  const links = linksOf(full, opts, imdbLink);
+  if (links.length) meta.links = links;
+  const website = websiteOf(full, opts);
+  if (website) meta.website = website;
+  const releaseInfo = releaseInfoOf(full);
+  if (releaseInfo) meta.releaseInfo = releaseInfo;
   const year = yearOf(full);
-  if (year) {
-    meta.releaseInfo = String(year);
-    meta.year = year;
-  }
+  if (year) meta.year = year;
+  const released = releasedOf(full);
+  if (released) meta.released = released;
 
-  const cast = entries
-    .slice(0, 12)
-    .map((e) => (e && e.character && e.character.name) || (e && e.name))
-    .filter(Boolean)
-    // MAL lists people surname-first ("Elric, Edward"); flip to natural order.
-    .map((name) => {
-      const comma = name.indexOf(', ');
-      return comma > 0 ? `${name.slice(comma + 2)} ${name.slice(0, comma)}` : name;
-    });
+  const cast = castOf(entries);
   if (cast.length) meta.cast = cast;
 
   const youtubeId = full.trailer && full.trailer.youtube_id;
@@ -171,37 +471,62 @@ function toMeta(full, characters, opts = {}) {
     meta.aliases = full.title_synonyms.filter((s) => typeof s === 'string' && s);
   }
   if (typeof full.status === 'string' && full.status) meta.status = full.status;
-  if (typeof full.duration === 'string' && full.duration) meta.runtime = full.duration;
+  const runtime = runtimeOf(full);
+  if (runtime) meta.runtime = runtime;
   if (Number.isInteger(full.members) && full.members > 0) meta.userCount = full.members;
 
-  if (!isMovie && Array.isArray(opts.videos) && opts.videos.length) {
-    meta.videos = opts.videos;
+  const providedVideos = uniqueById(
+    Array.isArray(opts.videos)
+      ? opts.videos.filter(
+          (video) => video && typeof video === 'object' && typeof video.id === 'string' && video.id.trim()
+        )
+      : []
+  );
+  if (!isMovie && providedVideos.length) {
+    meta.videos = providedVideos;
   } else if (!isMovie && Number.isInteger(full.episodes) && full.episodes > 0) {
-    meta.videos = Array.from({ length: full.episodes }, (_, i) => {
+    const imdbBase = imdbBaseOf(metaId);
+    const synthesized = Array.from({ length: full.episodes }, (_, i) => {
       const video = {
-        id: `${metaId}:${i + 1}`,
         title: `Episode ${i + 1}`,
         season: 1,
         episode: i + 1,
         absoluteEpisode: i + 1,
       };
-      applyImdbEpisode(video, opts.imdbLookup, i + 1);
+      applyImdbEpisode(video, opts.imdbLookup, i + 1, imdbBase || undefined);
+      video.id = videoIdOf(metaId, video, i + 1);
       return video;
     });
+    // Same partial-mapping collision rule as the Kitsu path.
+    if (imdbBase && hasDuplicateIds(synthesized)) {
+      for (const video of synthesized) {
+        video.season = 1;
+        video.episode = video.absoluteEpisode;
+        delete video.imdbSeason;
+        delete video.imdbEpisode;
+        video.id = videoIdOf(metaId, video, video.episode);
+      }
+    }
+    meta.videos = uniqueById(synthesized);
   }
 
   return meta;
 }
 
 /** Stremio meta preview for one AniList catalog Media entry (idMal required). */
-function anilistPreview(media, type) {
+function anilistPreview(media, type, preferences) {
   const malId = media && Number.isInteger(media.idMal) ? media.idMal : null;
   if (!malId) return null;
   const title = media.title || {};
+  const language = languageOf(preferences);
+  let name = title.english || title.romaji;
+  if (language === 'japanese') name = title.native || title.romaji || title.english;
+  else if (language === 'romaji') name = title.romaji || title.english || title.native;
+  else if (language === 'english') name = title.english || title.romaji || title.native;
   const preview = {
     id: `mal:${malId}`,
-    type: type === 'movie' ? 'movie' : 'anime',
-    name: title.english || title.romaji || undefined,
+    type: type === 'movie' ? 'movie' : type === 'series' ? 'series' : 'anime',
+    name: name || undefined,
     posterShape: 'poster',
   };
   const cover = media.coverImage || {};
@@ -221,4 +546,15 @@ function anilistPreview(media, type) {
   return preview;
 }
 
-module.exports = { toPreview, toMeta, kitsuEpisodeVideos, anilistPreview, yearOf, posterOf, genreNames, slugify };
+module.exports = {
+  toPreview,
+  toMeta,
+  kitsuEpisodeVideos,
+  anilistPreview,
+  yearOf,
+  posterOf,
+  genreNames,
+  slugify,
+  imdbBaseOf,
+  releaseInfoOf,
+};

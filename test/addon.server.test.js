@@ -73,6 +73,21 @@ const FULL_403 = {
   demographics: [],
 };
 
+// Ranked list of 60 entries, 25 per page: page 1 starts with the known
+// fixture so existing assertions keep pinning it; deeper pages are synthetic.
+const TOP_TOTAL = 60;
+function pagedTop(url) {
+  const page = Math.max(Number.parseInt(url.searchParams.get('page') || '1', 10), 1);
+  const limit = Math.min(Math.max(Number.parseInt(url.searchParams.get('limit') || '25', 10), 1), 25);
+  const start = (page - 1) * limit;
+  const end = Math.min(start + limit, TOP_TOTAL);
+  const data = [];
+  for (let n = start; n < end; n += 1) {
+    data.push(n === 0 ? { ...FULL_5114, themes: undefined, demographics: undefined } : { mal_id: 1000 + n, title: `Paged ${n}` });
+  }
+  return { data, pagination: { has_next_page: end < TOP_TOTAL } };
+}
+
 function json(status, body) {
   return (req, res) => {
     res.writeHead(status, { 'content-type': 'application/json' });
@@ -80,13 +95,21 @@ function json(status, body) {
   };
 }
 
+// Records what the addon asked upstream for, so tests can pin query
+// parameters the fake upstream would otherwise ignore.
+const seen = { seasonsNowSearch: null, animeSearchQ: null, animeSearch: null, kitsuOffsets: [] };
+
 const yomi = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://127.0.0.1');
   const p = url.pathname;
-  if (p === '/v4/top/anime' || p === '/v4/seasons/now') {
+  if (p === '/v4/top/anime') return json(200, pagedTop(url))(req, res);
+  if (p === '/v4/seasons/now') {
+    if (p === '/v4/seasons/now') seen.seasonsNowSearch = url.search;
     return json(200, { data: [{ ...FULL_5114, themes: undefined, demographics: undefined }] })(req, res);
   }
   if (p === '/v4/anime') {
+    seen.animeSearchQ = url.searchParams.get('q');
+    seen.animeSearch = url.search;
     if (url.searchParams.get('genres') === '1') return json(200, { data: [FULL_5114] })(req, res);
     if ((url.searchParams.get('q') || '').includes('Cowboy')) return json(200, { data: [FULL_1] })(req, res);
     return json(200, { data: [] })(req, res);
@@ -142,7 +165,20 @@ const kitsu = http.createServer((req, res) => {
       included: [{ id: '1', type: 'genres', attributes: { name: 'Action' } }],
     })(req, res);
   }
-  if (p === '/api/edge/anime') return json(200, { data: [{ id: '42' }] })(req, res);
+  if (p === '/api/edge/anime') {
+    const offset = Number.parseInt(url.searchParams.get('page[offset]') || '0', 10);
+    const limit = Number.parseInt(url.searchParams.get('page[limit]') || '20', 10);
+    seen.kitsuOffsets.push(offset);
+    const end = Math.min(offset + limit, 45);
+    const data = [];
+    for (let id = offset + 1; id <= end; id += 1) {
+      data.push({
+        id: String(100 + id),
+        attributes: { canonicalTitle: `Live ${id}`, posterImage: { large: `https://cdn.example/live-${id}.jpg` } },
+      });
+    }
+    return json(200, { data })(req, res);
+  }
   return json(404, { error: 'nf' })(req, res);
 });
 
@@ -200,16 +236,50 @@ const lumiere = http.createServer((req, res) => {
 
 (async () => {
   const listen = (srv) => new Promise((r) => srv.listen(0, '127.0.0.1', () => r(srv.address().port)));
-  const [yomiPort, kitsuPort, anilistPort, yunaPort, lumierePort] = [
-    await listen(yomi),
-    await listen(kitsu),
-    await listen(anilist),
-    await listen(yuna),
-    await listen(lumiere),
-  ];
+  // Every temp artifact for this run lives under one unique directory, so a
+  // concurrent or failed run never leaks fixtures into the next one.
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'yomi-addon-server-'));
+  // An aborted run never reaches the finally below: remove the owned dir on
+  // exit, after checking the basename still carries this file's prefix.
+  process.on('exit', () => {
+    if (!path.basename(tempDir).startsWith('yomi-addon-server-')) return;
+    try {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    } catch {
+      // A locked leftover must never mask the exit result.
+    }
+  });
+  const servers = [];
+  let db = null;
+  const cleanup = () => {
+    for (const srv of servers) {
+      try {
+        if (srv.listening) srv.close();
+      } catch {
+        // already closed
+      }
+    }
+    try {
+      if (db) db.close();
+    } catch {
+      // the cache DB may already be closed
+    }
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  };
+  try {
+    const [yomiPort, kitsuPort, anilistPort, yunaPort, lumierePort] = [
+      await listen(yomi),
+      await listen(kitsu),
+      await listen(anilist),
+      await listen(yuna),
+      await listen(lumiere),
+    ];
+    servers.push(yomi, kitsu, anilist, yuna, lumiere);
 
-  const crosswalkFixture = path.join(os.tmpdir(), `anime-meta-crosswalk-${Date.now()}.json`);
-  fs.writeFileSync(crosswalkFixture, JSON.stringify([[5114, 9999, 42, 777, 'tt1355642'], [1, 1, 1, 23, 'tt0213338'], [435, 435, 435, 0], [403, 403, 403, 0]]));
+    const crosswalkFixture = path.join(tempDir, 'anime-meta-crosswalk.json');
+  const crosswalkRows = [[5114, 9999, 42, 777, 'tt1355642'], [1, 1, 1, 23, 'tt0213338'], [435, 435, 435, 0], [403, 403, 403, 0]];
+  for (let id = 101; id <= 145; id += 1) crosswalkRows.push([id, 0, id, 0]);
+  fs.writeFileSync(crosswalkFixture, JSON.stringify(crosswalkRows));
   process.env.ANIME_META_CROSSWALK_PATH = crosswalkFixture;
   process.env.YOMI_BASE_URL = `http://127.0.0.1:${yomiPort}/v4`;
   process.env.KITSU_BASE_URL = `http://127.0.0.1:${kitsuPort}/api/edge`;
@@ -217,14 +287,31 @@ const lumiere = http.createServer((req, res) => {
   process.env.YUNA_BASE_URL = `http://127.0.0.1:${yunaPort}/api/v2`;
   process.env.LUMIERE_API_BASE = `http://127.0.0.1:${lumierePort}`;
   process.env.MAL_BASE_URL = `http://127.0.0.1:${yomiPort}`;
-  process.env.DB_PATH = path.join(os.tmpdir(), `yomi-merged-addon-test-${Date.now()}.db`);
+    process.env.DB_PATH = path.join(tempDir, 'yomi-addon-server.db');
 
-  process.env.ANIME_META_REFRESH_DISABLED = 'true';
-process.env.ANIME_META_DATA_DIR = '.test-nodata';
+    process.env.ANIME_META_REFRESH_DISABLED = 'true';
+    process.env.ANIME_META_DATA_DIR = tempDir;
 
-const app = require('../src/server');
-  const server = await new Promise((r) => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
-  const base = `http://127.0.0.1:${server.address().port}`;
+    // Kitsu snapshots are read from ANIME_META_DATA_DIR at require time. Seed an
+    // `upcoming` snapshot (20 entries = Kitsu page 1) so the fallback is exercised.
+    fs.writeFileSync(
+      path.join(tempDir, 'kitsu-catalogs.json'),
+      JSON.stringify({
+    upcoming: Array.from({ length: 20 }, (_, i) => ({
+      id: `mal:${9001 + i}`,
+      type: 'anime',
+      name: `Snapshot ${i + 1}`,
+      posterShape: 'poster',
+    })),
+  })
+);
+
+    const app = require('../src/server');
+    db = require('../src/db');
+    const { handleCatalog, addonHandler } = require('../src/addon/router');
+    const server = await new Promise((r) => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
+    servers.push(server);
+    const base = `http://127.0.0.1:${server.address().port}`;
   const get = async (p) => {
     const res = await fetch(base + p);
     return { status: res.status, cacheControl: res.headers.get('cache-control'), body: await res.json() };
@@ -232,31 +319,44 @@ const app = require('../src/server');
 
   // Local crosswalk loaded from the fixture file
   let r = await get('/health');
-  assert.strictEqual(r.body.crosswalkEntries, 4);
+  assert.strictEqual(r.body.crosswalkEntries, 49);
   // Merged /health: Yomi shape preserved, addon dataset fields added
   assert.strictEqual(r.body.name, 'Yomi');
   assert.strictEqual(r.body.status, 'ok');
+  // Probe summary stays entries+pending; bytes/oldest remain on /api/stats.
+  assert.deepStrictEqual(Object.keys(r.body.cache).sort(), ['entries', 'pending']);
   assert.strictEqual(r.body.anibridgeLoaded, false);
-  assert.strictEqual(r.body.animeMeta.kitsuSnapshots, null);
+  assert.deepStrictEqual(r.body.animeMeta.kitsuSnapshots, ['upcoming']);
 
   // Manifest parity surface
   r = await get('/manifest.json');
   assert.strictEqual(r.status, 200);
   assert.strictEqual(r.body.name, 'Yomi');
-  assert.deepStrictEqual(r.body.idPrefixes, ['kitsu:', 'mal:', 'anilist:', 'anidb:']);
+  // The fixture crosswalk indexes IMDb ids, so prefixesFor() advertises tt
+  // after the four always-served anime prefixes.
+  assert.deepStrictEqual(r.body.idPrefixes, ['kitsu:', 'mal:', 'anilist:', 'anidb:', 'tt']);
   const catalogIds = r.body.catalogs.map((c) => c.id);
   assert.ok(catalogIds.includes('yomi-search') && catalogIds.includes('yomi-last-videos'));
   assert.ok(catalogIds.includes('anilist-trending') && catalogIds.includes('anilist-popular'));
+  assert.ok(catalogIds.includes('yomi-search-series') && catalogIds.includes('yomi-search-movie'));
   const popular = r.body.catalogs.find((c) => c.id === 'yomi-popular');
   assert.deepStrictEqual(popular.extra.map((e) => e.name), ['genre', 'skip']);
 
-  // mal: meta — reverse Kitsu lookup enriches videos, ids stay mal:
+  // mal: meta — MAL's episode count is preserved, rich Kitsu episodes fill
+  // the matching slots, and ids stay mal:
   r = await get('/meta/series/mal:5114.json');
   assert.strictEqual(r.status, 200);
   assert.strictEqual(r.body.meta.id, 'mal:5114');
-  assert.strictEqual(r.body.meta.videos.length, 2);
+  assert.strictEqual(r.body.meta.videos.length, FULL_5114.episodes);
+  assert.deepStrictEqual(
+    r.body.meta.videos.map((v) => v.episode),
+    Array.from({ length: FULL_5114.episodes }, (_, i) => i + 1)
+  );
   assert.strictEqual(r.body.meta.videos[0].id, 'mal:5114:1');
   assert.strictEqual(r.body.meta.videos[0].thumbnail, 'https://cdn.example/ep1.jpg');
+  assert.strictEqual(r.body.meta.videos[1].id, 'mal:5114:2');
+  assert.strictEqual(r.body.meta.videos[1].thumbnail, 'https://cdn.example/ep2.jpg');
+  assert.strictEqual(r.body.meta.videos[2].title, 'Episode 3');
   assert.deepStrictEqual(r.body.meta.cast, ['Edward Elric']);
   assert.strictEqual(r.body.meta.imdb_id, 'tt1355642');
   assert.ok(String(r.cacheControl).includes('max-age=3600'), 'addon cache semantics preserved: ' + r.cacheControl);
@@ -289,6 +389,12 @@ const app = require('../src/server');
   r = await get('/meta/series/kitsu:999.json');
   assert.strictEqual(r.status, 404);
 
+  // A known-format id that is missing upstream is a Stremio-shaped 404
+  // ({ meta: {} }), not the generic upstream-failure error body.
+  r = await get('/meta/series/mal:999999.json');
+  assert.strictEqual(r.status, 404);
+  assert.deepStrictEqual(r.body, { meta: {} });
+
   // Plain catalog, genre catalog and search catalog
   r = await get('/catalog/anime/yomi-popular.json');
   assert.strictEqual(r.status, 200);
@@ -299,6 +405,155 @@ const app = require('../src/server');
   r = await get('/catalog/anime/yomi-search/search=Cowboy.json');
   assert.strictEqual(r.status, 200);
   assert.strictEqual(r.body.metas[0].id, 'mal:1');
+
+  // Extras are decoded exactly once: a literal % (raw %25) must not throw a
+  // URIError into a 502, and an encoded plus (%2B) must stay a plus.
+  r = await get('/catalog/anime/yomi-search/search=Cowboy%25.json');
+  assert.strictEqual(r.status, 200);
+  assert.strictEqual(seen.animeSearchQ, 'Cowboy%');
+  r = await get('/catalog/anime/yomi-search/search=Cowboy%2BBebop.json');
+  assert.strictEqual(r.status, 200);
+  assert.strictEqual(seen.animeSearchQ, 'Cowboy+Bebop');
+  // %26 and %3D stay inside the value instead of splitting the extras.
+  r = await get('/catalog/anime/yomi-search/search=Cowboy%26Bebop%3DOne.json');
+  assert.strictEqual(r.status, 200);
+  assert.strictEqual(seen.animeSearchQ, 'Cowboy&Bebop=One');
+
+  // Top Airing must ask the seasons API for continuing series as well:
+  // /seasons/now excludes them unless continuing=true is sent.
+  r = await get('/catalog/anime/yomi-top-airing.json');
+  assert.strictEqual(r.status, 200);
+  assert.ok(
+    seen.seasonsNowSearch && seen.seasonsNowSearch.includes('continuing=true'),
+    'top-airing must request continuing=true: ' + seen.seasonsNowSearch
+  );
+
+  // Skip is an item offset, not a page number: a non-aligned skip slices
+  // across provider pages and a skip past the end is an empty terminal page.
+  r = await get('/catalog/anime/yomi-popular/skip=30.json');
+  assert.strictEqual(r.status, 200);
+  assert.strictEqual(r.body.metas.length, 25);
+  assert.strictEqual(r.body.metas[0].id, 'mal:1030');
+  assert.strictEqual(r.body.metas[24].id, 'mal:1054');
+  r = await get('/catalog/anime/yomi-popular/skip=55.json');
+  assert.strictEqual(r.body.metas.length, 5);
+  assert.strictEqual(r.body.metas[0].id, 'mal:1055');
+  r = await get('/catalog/anime/yomi-popular/skip=60.json');
+  assert.deepStrictEqual(r.body.metas, []);
+
+  // AIOStreams can forward a type override for a known catalog id; the
+  // requested type is echoed on previews instead of the manifest one.
+  r = await get('/catalog/series/yomi-popular.json');
+  assert.strictEqual(r.status, 200);
+  assert.strictEqual(r.body.metas[0].type, 'series');
+  r = await get('/catalog/movie/yomi-popular.json');
+  assert.strictEqual(r.body.metas[0].type, 'movie');
+  r = await get('/catalog/anime/not-a-catalog.json');
+  assert.strictEqual(r.status, 404);
+
+  // Search catalogs for series/movies narrow the MAL search type.
+  r = await get('/catalog/series/yomi-search-series/search=Cowboy.json');
+  assert.strictEqual(r.status, 200);
+  let params = new URLSearchParams(seen.animeSearch);
+  assert.strictEqual(params.get('q'), 'Cowboy');
+  assert.strictEqual(params.get('type'), 'tv');
+  assert.strictEqual(r.body.metas[0].type, 'series');
+  r = await get('/catalog/movie/yomi-search-movie/search=Cowboy.json');
+  params = new URLSearchParams(seen.animeSearch);
+  assert.strictEqual(params.get('type'), 'movie');
+  assert.strictEqual(r.body.metas[0].type, 'movie');
+
+  // Genre requests keep the catalog identity (type/order) and forward sfw.
+  r = await get('/catalog/anime/yomi-top-movie/genre=Action.json');
+  assert.strictEqual(r.status, 200);
+  params = new URLSearchParams(seen.animeSearch);
+  assert.strictEqual(params.get('genres'), '1');
+  assert.strictEqual(params.get('type'), 'movie');
+  assert.strictEqual(params.get('order_by'), 'score');
+  r = await get('/catalog/anime/yomi-popular/genre=Action&sfw=true.json');
+  params = new URLSearchParams(seen.animeSearch);
+  assert.strictEqual(params.get('order_by'), 'members');
+  assert.strictEqual(params.get('sfw'), 'true');
+
+  // Preferences wired by the configured route: sfw wins over the extra and
+  // pageSize caps the output window without moving skip.
+  const fakeRes = () => ({
+    statusCode: null,
+    body: null,
+    headers: {},
+    set(k, v) { this.headers[k] = v; },
+    status(code) { this.statusCode = code; return this; },
+    json(payload) { this.body = payload; return this; },
+  });
+  let fake = fakeRes();
+  await handleCatalog(fake, 'anime', 'yomi-search', 'search=Cowboy&sfw=false', {}, { sfw: true, pageSize: 10 });
+  params = new URLSearchParams(seen.animeSearch);
+  assert.strictEqual(params.get('sfw'), 'true', 'preferences.sfw wins over the extra');
+  assert.strictEqual(params.get('limit'), '25', 'provider limit is unaffected by the output cap');
+  fake = fakeRes();
+  await handleCatalog(fake, 'anime', 'yomi-popular', 'skip=30', {}, { pageSize: 10 });
+  assert.strictEqual(fake.body.metas.length, 10);
+  assert.strictEqual(fake.body.metas[0].id, 'mal:1030');
+  assert.strictEqual(fake.body.metas[9].id, 'mal:1039');
+  fake = fakeRes();
+  await handleCatalog(fake, 'anime', 'yomi-popular', 'skip=30', {}, { pageSize: 15 });
+  assert.strictEqual(fake.body.metas.length, 25, 'unsupported page sizes fall back to 25');
+  // Malformed percent-encoding in a path segment is a client error: the
+  // addon answers 400, never a fake upstream failure (502 + a status-0 log).
+  for (const badPath of ['/catalog/anime/%E0%A4%A.json', '/meta/series/%E0%A4%A.json']) {
+    const logged = [];
+    const originalError = console.error;
+    console.error = (...args) => logged.push(args.join(' '));
+    try {
+      r = await get(badPath);
+    } finally {
+      console.error = originalError;
+    }
+    assert.strictEqual(r.status, 400, 'malformed path is a client error, not 502');
+    assert.ok(!logged.some((line) => line.includes('upstream failure')), 'no upstream failure is logged');
+  }
+  // A valid encoded segment still decodes normally.
+  r = await get('/meta/series/mal%3A5114.json');
+  assert.strictEqual(r.status, 200);
+  assert.strictEqual(r.body.meta.id, 'mal:5114');
+
+  // The handler classifies the URIError itself when the router is mounted
+  // without the server-wide guard: 400 JSON, and nothing logged.
+  for (const badPath of ['/catalog/anime/%E0%A4%A.json', '/meta/series/%E0%A4%A.json']) {
+    const direct = fakeRes();
+    const logged = [];
+    const originalError = console.error;
+    console.error = (...args) => logged.push(args.join(' '));
+    try {
+      await addonHandler({ path: badPath, query: {}, preferences: {} }, direct, () => {});
+    } finally {
+      console.error = originalError;
+    }
+    assert.strictEqual(direct.statusCode, 400, 'the handler answers 400 itself');
+    assert.deepStrictEqual(direct.body, { error: 'invalid request path' });
+    assert.deepStrictEqual(logged, [], 'the handler logs nothing');
+  }
+
+  // Kitsu snapshots hold page 1 only: offsets they cover come from the
+  // snapshot, deeper skips fall back to live Kitsu pages at Kitsu's
+  // 20-item page size (skip stays an item offset).
+  r = await get('/catalog/anime/yomi-upcoming.json');
+  assert.strictEqual(r.body.metas.length, 20);
+  assert.strictEqual(r.body.metas[0].id, 'mal:9001');
+  assert.deepStrictEqual(seen.kitsuOffsets, [], 'page 1 is served from the snapshot');
+  r = await get('/catalog/anime/yomi-upcoming/skip=10.json');
+  assert.deepStrictEqual(r.body.metas.map((m) => m.id), Array.from({ length: 10 }, (_, i) => `mal:${9011 + i}`));
+  assert.deepStrictEqual(seen.kitsuOffsets, []);
+  r = await get('/catalog/anime/yomi-upcoming/skip=20.json');
+  // The 25-item output window stitches Kitsu pages 2 and 3.
+  assert.ok(seen.kitsuOffsets.length > 0, 'past the snapshot: live Kitsu pages are used');
+  assert.strictEqual(r.body.metas.length, 25);
+  assert.strictEqual(r.body.metas[0].id, 'mal:121');
+  assert.strictEqual(r.body.metas[24].id, 'mal:145');
+  r = await get('/catalog/anime/yomi-upcoming/skip=35.json');
+  assert.deepStrictEqual(r.body.metas.map((m) => m.id), Array.from({ length: 10 }, (_, i) => `mal:${136 + i}`));
+  r = await get('/catalog/anime/yomi-upcoming/skip=45.json');
+  assert.deepStrictEqual(r.body.metas, [], 'past the terminal page is empty');
 
   // AniList catalogs
   r = await get('/catalog/anime/anilist-trending.json');
@@ -313,6 +568,9 @@ const app = require('../src/server');
   r = await get('/catalog/series/yomi-last-videos/lastVideosIds=kitsu:42:1,mal:1:3.json');
   assert.strictEqual(r.status, 200);
   assert.deepStrictEqual(r.body.metas.map((m) => m.id), ['kitsu:42', 'mal:1']);
+  // skip is an offset over resolved previews for the resume catalog too.
+  r = await get('/catalog/series/yomi-last-videos/lastVideosIds=kitsu:42:1,mal:1:3&skip=1.json');
+  assert.deepStrictEqual(r.body.metas.map((m) => m.id), ['mal:1']);
 
   // Lumiere gap-fill: crosswalk lacks imdb for these MALs; the exact
   // normalized-title + year match on the local IMDb index supplies it
@@ -355,12 +613,9 @@ const app = require('../src/server');
   assert.strictEqual(await getWithOrigin('/manifest.json'), 200);
   assert.strictEqual(await getWithOrigin('/v4'), 403);
 
-  server.close();
-  lumiere.close();
-  yomi.close();
-  kitsu.close();
-  anilist.close();
-  yuna.close();
+  } finally {
+    cleanup();
+  }
   console.log('server.test.js: OK');
   process.exit(0);
 })().catch((e) => {

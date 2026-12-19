@@ -3,10 +3,22 @@ const { fetchPage } = require('../mal/client');
 const { parseSeasonPage, parseSeasonArchive } = require('../parsers/seasons');
 const { ApiError } = require('../errors');
 const { getSeasonNow } = require('../lib/seasonNow');
+const { intParam, boolParam, enumParam } = require('../lib/query');
 
 const SEASONS = ['winter', 'spring', 'summer', 'fall'];
 const DAY_MS = 24 * 60 * 60 * 1000;
-const TYPE_FILTERS = { tv: 'TV', movie: 'Movie', ova: 'OVA', ona: 'ONA', special: 'Special', music: 'Music', tv_special: 'TV Special' };
+const SIX_HOURS_MS = 6 * 60 * 60 * 1000;
+const TYPE_FILTERS = {
+  tv: 'TV',
+  movie: 'Movie',
+  ova: 'OVA',
+  ona: 'ONA',
+  special: 'Special',
+  music: 'Music',
+  cm: 'CM',
+  pv: 'PV',
+  tv_special: 'TV Special',
+};
 
 /**
  * Endpoints /v4/seasons*
@@ -30,9 +42,26 @@ module.exports = function register(v4) {
   // Current season - TTL 6 hours
   v4.get('/seasons/now', async (req, res, next) => {
     try {
+      const options = seasonQuery(req);
       const { data, cache } = await getSeasonNow();
       res.set('X-Cache', cache);
-      res.json(buildResponse(data, req.query));
+      res.json(buildResponse(data, options));
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // Upcoming anime (MAL "Later" page) - registered before /seasons/:year/:season
+  v4.get('/seasons/upcoming', async (req, res, next) => {
+    try {
+      const options = seasonQuery(req);
+      const { data, cache } = await cached(
+        'seasons/upcoming',
+        async () => parseSeasonPage(await fetchPage('/anime/season/later')),
+        SIX_HOURS_MS
+      );
+      res.set('X-Cache', cache);
+      res.json(buildResponse(data, options));
     } catch (err) {
       next(err);
     }
@@ -41,6 +70,7 @@ module.exports = function register(v4) {
   // A specific season
   v4.get('/seasons/:year/:season', async (req, res, next) => {
     try {
+      const options = seasonQuery(req);
       const year = Number.parseInt(req.params.year, 10);
       const season = String(req.params.season).toLowerCase();
       if (!Number.isInteger(year) || year < 1917 || year > 2100 || !SEASONS.includes(season)) {
@@ -53,32 +83,47 @@ module.exports = function register(v4) {
         7 * DAY_MS
       );
       res.set('X-Cache', cache);
-      res.json(buildResponse(data, req.query));
+      res.json(buildResponse(data, options));
     } catch (err) {
       next(err);
     }
   });
 };
 
-/** Filters and pagination as in Jikan: filter, sfw, continuing, unapproved, page, limit */
-function buildResponse(parsed, query) {
+/**
+ * Jikan's season query set, validated before any upstream work:
+ * filter, sfw, continuing, unapproved, page, limit.
+ */
+function seasonQuery(req) {
+  const page = intParam(req, 'page', { fallback: 1, min: 1 });
+  const limit = intParam(req, 'limit', { fallback: 25, min: 1, max: 25 });
+  const filter = enumParam(req, 'filter', Object.keys(TYPE_FILTERS));
+  const sfw = boolParam(req, 'sfw', { fallback: false });
+  const continuing = boolParam(req, 'continuing', { fallback: false });
+  const unapproved = boolParam(req, 'unapproved', { fallback: false });
+  if (unapproved) {
+    throw new ApiError(400, 'BadRequestException', 'unapproved is not supported by this server');
+  }
+  return { page, limit, filter, sfw, continuing };
+}
+
+/** Filters and pagination as in Jikan: filter, sfw, continuing, page, limit. */
+function buildResponse(parsed, { page, limit, filter, sfw, continuing }) {
   let list = parsed.entries;
 
   // By default continuing titles are excluded (as in Jikan v4)
-  if (!isTruthy(query.continuing)) {
+  if (!continuing) {
     list = list.filter((e) => !e.continuing);
   }
-  if (isTruthy(query.sfw)) {
+  if (sfw) {
     list = list.filter((e) => !e.r18);
   }
-  if (query.filter) {
-    const type = TYPE_FILTERS[String(query.filter).toLowerCase()];
-    if (type) list = list.filter((e) => (e.type || '').toLowerCase() === type.toLowerCase());
+  if (filter) {
+    const type = TYPE_FILTERS[filter];
+    list = list.filter((e) => (e.type || '').toLowerCase() === type.toLowerCase());
   }
 
   const total = list.length;
-  const limit = Math.min(Math.max(Number.parseInt(query.limit, 10) || 25, 1), 25);
-  const page = Math.max(Number.parseInt(query.page, 10) || 1, 1);
   const start = (page - 1) * limit;
   const pageItems = list.slice(start, start + limit);
   const lastPage = Math.max(Math.ceil(total / limit), 1);
@@ -95,8 +140,4 @@ function buildResponse(parsed, query) {
     },
     data,
   };
-}
-
-function isTruthy(v) {
-  return v === '' || v === 'true' || v === '1' || v === true;
 }

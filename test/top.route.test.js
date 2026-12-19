@@ -24,8 +24,22 @@ function row(rank) {
   </tr>`;
 }
 
+const animeHits = [];
 const mal = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://127.0.0.1');
+  if (url.pathname === '/anime.php') {
+    animeHits.push(url.search);
+    const rows = Array.from({ length: 8 }, (_, i) => {
+      const n = i + 1;
+      return `<tr>
+        <td><a href="https://myanimelist.net/anime/${n}/S_${n}"><img data-src="https://cdn.myanimelist.net/images/anime/${n}.jpg"></a></td>
+        <td><a href="https://myanimelist.net/anime/${n}/S_${n}"><strong>S ${n}</strong></a><div class="pt4">S.</div></td>
+        <td>TV</td><td>12</td><td>8.00</td><td>01-01-20</td><td>03-01-20</td><td>1,000</td><td>G</td>
+      </tr>`;
+    }).join('');
+    res.writeHead(200, { 'Content-Type': 'text/html' });
+    return res.end(`<div class="normal_header"><div><div><span>Pages: [1]</span></div></div></div><div class="js-categories-seasonal"><table><tr><td>h</td></tr>${rows}</table></div>`);
+  }
   if (url.pathname !== '/topanime.php') {
     res.writeHead(404);
     return res.end('not found');
@@ -95,12 +109,14 @@ const mal = http.createServer((req, res) => {
   assert.deepStrictEqual(r.body.data, []);
   assert.strictEqual(r.body.pagination.items.count, 0);
 
-  // type/filter are forwarded to MAL; unknown values stay 400.
-  const before = hits.length;
+  // type+filter are honoured through the shared search pipeline; unknown values stay 400.
+  animeHits.length = 0;
   r = await get('/top/anime?type=tv&filter=airing&page=1&limit=5');
   assert.strictEqual(r.status, 200);
-  assert.ok(hits.slice(before).some((qs) => qs.includes('type=tv') && qs.includes('filter=airing')),
-    'type/filter must reach MAL');
+  const combo = new URLSearchParams(animeHits.at(-1));
+  assert.strictEqual(combo.get('type'), '1', 'type must reach the search pipeline');
+  assert.strictEqual(combo.get('status'), '1', 'airing must reach the search pipeline');
+  assert.strictEqual(combo.get('o'), '3', 'airing ranks by score');
   r = await get('/top/anime?type=bogus');
   assert.strictEqual(r.status, 400);
   assert.strictEqual(r.body.type, 'BadRequestException');

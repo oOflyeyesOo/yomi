@@ -1,39 +1,43 @@
 const { cached } = require('../cache');
 const { fetchPage } = require('../mal/client');
-const { parseAnimeFull } = require('../parsers/anime');
 const { parseAnimeCharacters } = require('../parsers/animeCharacters');
 const { parseAnimePictures } = require('../parsers/animePictures');
+const { parseAnimeEpisodes, parseAnimeEpisode } = require('../parsers/animeEpisodes');
+const { parseAnimeVideos } = require('../parsers/animeVideos');
+const { parseAnimeNews } = require('../parsers/animeNews');
+const { parseAnimeStatistics } = require('../parsers/animeStatistics');
+const { parseAnimeMoreInfo } = require('../parsers/animeMoreInfo');
+const { parseAnimeRecommendations } = require('../parsers/animeRecommendations');
+const { MalPageError } = require('../parsers/detailCommon');
 const { ApiError } = require('../errors');
+const { intParam } = require('../lib/query');
+const { validId, loadAnimeFull, projectShort } = require('../lib/animeResource');
 
-function validId(raw) {
-  const id = Number.parseInt(raw, 10);
-  if (!Number.isInteger(id) || id <= 0) {
-    throw new ApiError(400, 'BadRequestException', 'Invalid id');
+const DAY_MS = 24 * 60 * 60 * 1000;
+const EPISODES_PER_PAGE = 100;
+
+// A parser-trusted page failure (challenge page, wrong entry, missing episode)
+// becomes the Jikan-style HTTP error; anything else keeps bubbling as a 500.
+function asApiError(err) {
+  if (err instanceof MalPageError) {
+    return new ApiError(err.status, 'BadResponseException', err.message);
   }
-  return id;
+  return err;
 }
 
-// Jikan v4 serves /anime/{id} and /anime/{id}/full from the same MAL page: the
-// short form is the full object minus the detail-only sections. Both routes
-// therefore share one cache key and one upstream request.
-async function loadAnimeFull(id) {
-  return cached(`anime/${id}/full`, async () => {
-    const html = await fetchPage(`/anime/${id}`);
-    const data = parseAnimeFull(html);
-    if (!data.title || data.mal_id !== id) {
-      throw new ApiError(
-        502,
-        'BadResponseException',
-        'MyAnimeList returned an unexpected anime page'
-      );
-    }
-    return data;
-  });
-}
-
-function projectShort(data) {
-  const { relations, theme, external, streaming, ...rest } = data;
-  return rest;
+async function loadDetailPage(key, pagePath, parse, ttlMs) {
+  return cached(
+    key,
+    async () => {
+      const html = await fetchPage(pagePath);
+      try {
+        return parse(html);
+      } catch (err) {
+        throw asApiError(err);
+      }
+    },
+    ttlMs
+  );
 }
 
 /**
@@ -41,6 +45,19 @@ function projectShort(data) {
  * @param {import('express').Router} v4
  */
 module.exports = function register(v4) {
+  // Subresource routes answer from the same cached full parse as /anime/{id}:
+  // Jikan fetches the MAL page for each of them, Yomi fetches it once.
+  const project = (field) => async (req, res, next) => {
+    try {
+      const id = validId(req.params.id);
+      const { data, cache } = await loadAnimeFull(id);
+      res.set('X-Cache', cache);
+      res.json({ data: data[field] });
+    } catch (err) {
+      next(err);
+    }
+  };
+
   // Short form: same payload as /full minus relations/theme/external/streaming,
   // matching what Jikan v4 returns for /anime/{id} (verified against v4.2.4).
   v4.get('/anime/:id', async (req, res, next) => {
@@ -58,6 +75,154 @@ module.exports = function register(v4) {
     try {
       const id = validId(req.params.id);
       const { data, cache } = await loadAnimeFull(id);
+      res.set('X-Cache', cache);
+      res.json({ data });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  v4.get('/anime/:id/relations', project('relations'));
+  v4.get('/anime/:id/themes', project('theme'));
+  v4.get('/anime/:id/external', project('external'));
+  v4.get('/anime/:id/streaming', project('streaming'));
+
+  v4.get('/anime/:id/episodes', async (req, res, next) => {
+    try {
+      const id = validId(req.params.id);
+      const page = intParam(req, 'page', { fallback: 1, min: 1 });
+      const offset = (page - 1) * EPISODES_PER_PAGE;
+      const { data, cache } = await loadDetailPage(
+        `anime/${id}/episodes?page=${page}`,
+        `/anime/${id}/_/episode?offset=${offset}`,
+        (html) => parseAnimeEpisodes(html, { id, page })
+      );
+      res.set('X-Cache', cache);
+      res.json({
+        pagination: { last_visible_page: data.lastPage, has_next_page: data.hasNextPage },
+        data: data.results,
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  v4.get('/anime/:id/episodes/:episode', async (req, res, next) => {
+    try {
+      const id = validId(req.params.id);
+      const episode = validId(req.params.episode);
+      const { data, cache } = await loadDetailPage(
+        `anime/${id}/episodes/${episode}`,
+        `/anime/${id}/_/episode/${episode}`,
+        (html) => parseAnimeEpisode(html, { id, episode })
+      );
+      res.set('X-Cache', cache);
+      res.json({ data });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  v4.get('/anime/:id/videos', async (req, res, next) => {
+    try {
+      const id = validId(req.params.id);
+      const { data, cache } = await loadDetailPage(
+        `anime/${id}/videos?page=1`,
+        `/anime/${id}/_/video`,
+        (html) => parseAnimeVideos(html, { id, page: 1 }),
+        DAY_MS
+      );
+      res.set('X-Cache', cache);
+      res.json({
+        data: {
+          promo: data.promo,
+          episodes: data.episodes,
+          music_videos: data.musicVideos,
+        },
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  v4.get('/anime/:id/videos/episodes', async (req, res, next) => {
+    try {
+      const id = validId(req.params.id);
+      const page = intParam(req, 'page', { fallback: 1, min: 1 });
+      const { data, cache } = await loadDetailPage(
+        `anime/${id}/videos?page=${page}`,
+        page > 1 ? `/anime/${id}/_/video?p=${page}` : `/anime/${id}/_/video`,
+        (html) => parseAnimeVideos(html, { id, page }),
+        DAY_MS
+      );
+      res.set('X-Cache', cache);
+      res.json({
+        pagination: { last_visible_page: data.lastPage, has_next_page: data.hasNextPage },
+        data: data.episodes,
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  v4.get('/anime/:id/news', async (req, res, next) => {
+    try {
+      const id = validId(req.params.id);
+      const page = intParam(req, 'page', { fallback: 1, min: 1 });
+      const { data, cache } = await loadDetailPage(
+        `anime/${id}/news?page=${page}`,
+        `/anime/${id}/_/news?p=${page}`,
+        (html) => parseAnimeNews(html, { id }),
+        DAY_MS
+      );
+      res.set('X-Cache', cache);
+      res.json({
+        pagination: { last_visible_page: data.lastPage, has_next_page: data.hasNextPage },
+        data: data.results,
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  v4.get('/anime/:id/statistics', async (req, res, next) => {
+    try {
+      const id = validId(req.params.id);
+      const { data, cache } = await loadDetailPage(
+        `anime/${id}/statistics`,
+        `/anime/${id}/jikan/stats`,
+        (html) => parseAnimeStatistics(html, { id })
+      );
+      res.set('X-Cache', cache);
+      res.json({ data });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  v4.get('/anime/:id/moreinfo', async (req, res, next) => {
+    try {
+      const id = validId(req.params.id);
+      const { data, cache } = await loadDetailPage(
+        `anime/${id}/moreinfo`,
+        `/anime/${id}/_/moreinfo`,
+        (html) => parseAnimeMoreInfo(html, { id })
+      );
+      res.set('X-Cache', cache);
+      res.json({ data });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  v4.get('/anime/:id/recommendations', async (req, res, next) => {
+    try {
+      const id = validId(req.params.id);
+      const { data, cache } = await loadDetailPage(
+        `anime/${id}/recommendations`,
+        `/anime/${id}/jikan/userrecs`,
+        (html) => parseAnimeRecommendations(html, { id })
+      );
       res.set('X-Cache', cache);
       res.json({ data });
     } catch (err) {

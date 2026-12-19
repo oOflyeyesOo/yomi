@@ -4,27 +4,72 @@
 // anime-kitsu handles today) we resolve those IDs to MAL IDs, and to serve
 // rich episode videos (titles, air dates, thumbnails) we pull episode data
 // from Kitsu when a Kitsu entry can be identified. Every helper degrades
-// to null/[] on any failure — enrichment must never break the meta itself.
+// to null/[] on any failure - enrichment must never break the meta itself.
+//
+// Every upstream answer is cached with a TTL + LRU bound and single-flight
+// loading (src/lib/ttlCache.js): IDs and art are cached for a day or more,
+// negative answers for minutes so a transient outage heals without a
+// restart, and concurrent meta requests for one title share one fetch.
+
+const { createTtlCache } = require('../lib/ttlCache');
 
 const KITSU_BASE_URL = (process.env.KITSU_BASE_URL || 'https://kitsu.app/api/edge').replace(/\/+$/, '');
 const ANILIST_URL = process.env.ANILIST_URL || 'https://graphql.anilist.co';
 const YUNA_BASE_URL = (process.env.YUNA_BASE_URL || 'https://relations.yuna.moe/api/v2').replace(/\/+$/, '');
 const LUMIERE_API_BASE = (process.env.LUMIERE_API_BASE || '').replace(/\/+$/, '');
 const LUMIERE_TIMEOUT_MS = 1500;
+// Artwork is optional: never let it cost more than one second of a meta.
+const ANILIST_BANNER_TIMEOUT_MS = intEnv('ANILIST_BANNER_TIMEOUT_MS', 1000, 50, 1000);
 const FANART_API_KEY = process.env.FANART_APIKEY || '';
-const FANART_API_BASE = 'https://webservice.fanart.tv/v3';
+const FANART_API_BASE = (process.env.FANART_API_BASE || 'https://webservice.fanart.tv/v3').replace(/\/+$/, '');
 const TIMEOUT_MS = 8000;
+
+const MINUTE_MS = 60 * 1000;
+const HOUR_MS = 60 * MINUTE_MS;
+const DAY_MS = 24 * HOUR_MS;
+
+function intEnv(name, fallback, min = 1, max = Number.MAX_SAFE_INTEGER) {
+  const value = Number.parseInt(process.env[name], 10);
+  if (!Number.isInteger(value)) return fallback;
+  return Math.min(Math.max(value, min), max);
+}
+
 // Kitsu rejects page[limit] above 20 with a 400; page through instead.
 const EPISODE_PAGE_SIZE = 20;
-const MAX_EPISODE_PAGES = 100;
+// Overall budget for one episode list: long shows page 20 episodes at a time,
+// so a deadline (and a safety cap) keeps one cold meta from fetching forever.
+const EPISODE_DEADLINE_MS = intEnv('KITSU_EPISODE_DEADLINE_MS', 5000, 50);
+const EPISODE_CONCURRENCY = intEnv('KITSU_EPISODE_CONCURRENCY', 4, 1, 8);
+const EPISODE_MAX_PAGES = intEnv('KITSU_EPISODE_MAX_PAGES', 250, 1);
+
+const caches = {
+  mappings: createTtlCache({ maxSize: 2000, defaultTtlMs: DAY_MS, negativeTtlMs: 5 * MINUTE_MS }),
+  relations: createTtlCache({ maxSize: 2000, defaultTtlMs: DAY_MS, negativeTtlMs: 5 * MINUTE_MS }),
+  anilistMalId: createTtlCache({ maxSize: 2000, defaultTtlMs: DAY_MS, negativeTtlMs: 5 * MINUTE_MS }),
+  kitsuLookup: createTtlCache({ maxSize: 1000, defaultTtlMs: DAY_MS, negativeTtlMs: 5 * MINUTE_MS }),
+  episodes: createTtlCache({ maxSize: 500, defaultTtlMs: 6 * HOUR_MS, negativeTtlMs: 5 * MINUTE_MS }),
+  anilistCatalog: createTtlCache({ maxSize: 200, defaultTtlMs: 15 * MINUTE_MS, negativeTtlMs: 2 * MINUTE_MS }),
+  anilistBanner: createTtlCache({ maxSize: 5000, defaultTtlMs: 7 * DAY_MS, negativeTtlMs: HOUR_MS }),
+  kitsuCatalog: createTtlCache({ maxSize: 200, defaultTtlMs: 30 * MINUTE_MS, negativeTtlMs: 2 * MINUTE_MS }),
+  lumiere: createTtlCache({ maxSize: 10000, defaultTtlMs: DAY_MS, negativeTtlMs: 30 * MINUTE_MS }),
+  logo: createTtlCache({ maxSize: 10000, defaultTtlMs: 7 * DAY_MS, negativeTtlMs: HOUR_MS }),
+};
+
+const KITSU_JSON_HEADERS = { accept: 'application/vnd.api+json' };
 
 async function fetchJson(url, options = {}) {
+  const timeout = AbortSignal.timeout(TIMEOUT_MS);
+  const signal = options.signal ? AbortSignal.any([timeout, options.signal]) : timeout;
   const res = await fetch(url, {
     ...options,
-    signal: AbortSignal.timeout(TIMEOUT_MS),
+    signal,
     headers: { accept: 'application/json', ...(options.headers || {}) },
   });
-  if (!res.ok) throw new Error(`${url} -> ${res.status}`);
+  if (!res.ok) {
+    const err = new Error(`${url} -> ${res.status}`);
+    err.status = res.status;
+    throw err;
+  }
   return res.json();
 }
 
@@ -33,49 +78,89 @@ function intOrNull(value) {
   return Number.isInteger(n) && n > 0 ? n : null;
 }
 
+function normalizeTitle(value) {
+  return String(value || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9 ]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Provider warnings carry a fixed label and, at most, the numeric HTTP
+ * status: raw error messages embed upstream URLs and the ids they contain.
+ */
+function warnProvider(label, err) {
+  const status = err && Number.isInteger(err.status) ? ` (status ${err.status})` : '';
+  console.warn(`[anime-meta] ${label} failed${status}`);
+}
+
+/** Only absolute https URLs without credentials are safe artwork sources. */
+function safeHttpsUrl(value) {
+  if (typeof value !== 'string' || !value.trim()) return null;
+  try {
+    const url = new URL(value.trim());
+    if (url.protocol !== 'https:' || url.username || url.password) return null;
+    return url.href;
+  } catch {
+    return null;
+  }
+}
+
+const isNegativeRelations = (value) => !value || Object.keys(value).length === 0;
+const isNegativeMappings = (value) => !value || !(value.malId || value.anilistId || value.anidbId);
+
 /** Kitsu anime id -> { malId, anilistId, anidbId } from its mappings. */
 async function getMappings(kitsuId) {
+  const id = intOrNull(kitsuId);
+  if (!id) return null;
   try {
-    const json = await fetchJson(`${KITSU_BASE_URL}/anime/${kitsuId}/mappings`, {
-      headers: { accept: 'application/vnd.api+json' },
-    });
-    const out = { malId: null, anilistId: null, anidbId: null };
-    for (const item of json.data || []) {
-      const attrs = item.attributes || {};
-      const site = String(attrs.externalSite || '').toLowerCase();
-      const externalId = intOrNull(attrs.externalId);
-      if (!externalId) continue;
-      if (site.startsWith('myanimelist')) out.malId = externalId;
-      else if (site.startsWith('anilist')) out.anilistId = externalId;
-      else if (site === 'anidb') out.anidbId = externalId;
-    }
-    return out;
+    return await caches.mappings.getOrLoad(String(id), async () => {
+      const json = await fetchJson(`${KITSU_BASE_URL}/anime/${id}/mappings`, {
+        headers: KITSU_JSON_HEADERS,
+      });
+      const out = { malId: null, anilistId: null, anidbId: null };
+      for (const item of json.data || []) {
+        const attrs = item.attributes || {};
+        const site = String(attrs.externalSite || '').toLowerCase();
+        const externalId = intOrNull(attrs.externalId);
+        if (!externalId) continue;
+        if (site.startsWith('myanimelist')) out.malId = externalId;
+        else if (site.startsWith('anilist')) out.anilistId = externalId;
+        else if (site === 'anidb') out.anidbId = externalId;
+      }
+      return out;
+    }, { ttlMs: (value) => (isNegativeMappings(value) ? 5 * MINUTE_MS : undefined) });
   } catch (err) {
-    console.warn('[anime-meta] kitsu mappings failed:', err.message);
+    warnProvider('kitsu mappings', err);
     return null;
   }
 }
 
 /** AniList anime id -> MAL id via GraphQL (no auth needed). */
 async function getAnilistMalId(anilistId) {
+  const id = intOrNull(anilistId);
+  if (!id) return null;
   try {
-    const json = await fetchJson(ANILIST_URL, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        query: 'query ($id: Int) { Media(id: $id, type: ANIME) { idMal } }',
-        variables: { id: anilistId },
-      }),
+    return await caches.anilistMalId.getOrLoad(String(id), async () => {
+      const json = await fetchJson(ANILIST_URL, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          query: 'query ($id: Int) { Media(id: $id, type: ANIME) { idMal } }',
+          variables: { id },
+        }),
+      });
+      return intOrNull(json && json.data && json.data.Media && json.data.Media.idMal);
     });
-    return intOrNull(json && json.data && json.data.Media && json.data.Media.idMal);
   } catch (err) {
-    console.warn('[anime-meta] anilist lookup failed:', err.message);
+    warnProvider('anilist lookup', err);
     return null;
   }
 }
 
 /**
- * Cross-source ID relations via the Yuna relations API — the same service
+ * Cross-source ID relations via the Yuna relations API - the same service
  * the upstream anime-kitsu addon uses for ID conversion
  * (lib/id_convert.js @1420ccb). Source names: myanimelist, kitsu,
  * anilist, anidb. Returns the raw relations object ({kitsu, myanimelist,
@@ -83,12 +168,14 @@ async function getAnilistMalId(anilistId) {
  */
 async function getRelations(source, id, include) {
   try {
-    const relations = await fetchJson(
-      `${YUNA_BASE_URL}/ids?source=${source}&id=${id}&include=${include}`
-    );
-    return relations && typeof relations === 'object' ? relations : null;
+    return await caches.relations.getOrLoad(`${source}:${id}:${include}`, async () => {
+      const relations = await fetchJson(
+        `${YUNA_BASE_URL}/ids?source=${source}&id=${id}&include=${include}`
+      );
+      return relations && typeof relations === 'object' ? relations : null;
+    }, { ttlMs: (value) => (isNegativeRelations(value) ? 5 * MINUTE_MS : undefined) });
   } catch (err) {
-    console.warn('[anime-meta] yuna relations failed:', err.message);
+    warnProvider('yuna relations', err);
     return null;
   }
 }
@@ -108,208 +195,449 @@ async function getByAnidbId(anidbId) {
  * reverse mal_id filter). Best-effort: returns the kitsu id or null.
  */
 async function findKitsuIdByMalId(malId, titleHint) {
-  const relations = await getRelations('myanimelist', malId, 'kitsu');
-  const viaYuna = relations && intOrNull(relations.kitsu);
-  if (viaYuna) return viaYuna;
-  if (!titleHint) return null;
+  const id = intOrNull(malId);
+  if (!id) return null;
+  const hint = String(titleHint || '');
   try {
-    const json = await fetchJson(
-      `${KITSU_BASE_URL}/anime?filter[text]=${encodeURIComponent(titleHint)}&page[limit]=10`,
-      { headers: { accept: 'application/vnd.api+json' } }
-    );
-    for (const candidate of json.data || []) {
-      const kitsuId = intOrNull(candidate.id);
-      if (!kitsuId) continue;
-      const mappings = await getMappings(kitsuId);
-      if (mappings && mappings.malId === malId) return kitsuId;
-    }
-    return null;
+    return await caches.kitsuLookup.getOrLoad(`${id}|${normalizeTitle(hint)}`, async () => {
+      const relations = await getRelations('myanimelist', id, 'kitsu');
+      const viaYuna = relations && intOrNull(relations.kitsu);
+      if (viaYuna) return viaYuna;
+      if (!hint) return null;
+      const json = await fetchJson(
+        `${KITSU_BASE_URL}/anime?filter[text]=${encodeURIComponent(hint)}&page[limit]=10`,
+        { headers: KITSU_JSON_HEADERS }
+      );
+      for (const candidate of json.data || []) {
+        const kitsuId = intOrNull(candidate.id);
+        if (!kitsuId) continue;
+        const mappings = await getMappings(kitsuId);
+        if (mappings && mappings.malId === id) return kitsuId;
+      }
+      return null;
+    });
   } catch (err) {
-    console.warn('[anime-meta] kitsu reverse lookup failed:', err.message);
+    warnProvider('kitsu reverse lookup', err);
     return null;
   }
 }
 
-/** All raw Kitsu episode resources for a kitsu anime id (paginated, capped). */
-async function getEpisodes(kitsuId) {
-  const episodes = [];
-  let offset = 0;
+function kitsuEpisodeUrl(kitsuId, offset) {
+  return `${KITSU_BASE_URL}/anime/${kitsuId}/episodes?page[limit]=${EPISODE_PAGE_SIZE}&page[offset]=${offset}`;
+}
+
+/**
+ * Every episode page for a Kitsu anime. Throws when the list is incomplete
+ * (deadline, upstream failure, safety cap) so callers fall back to Yomi's
+ * episode count instead of silently truncating a long show with a partial
+ * list. `meta.count` from the first page drives the remaining page fetches,
+ * which run with bounded concurrency.
+ */
+async function fetchEpisodesComplete(kitsuId) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), EPISODE_DEADLINE_MS);
+  if (typeof timer.unref === 'function') timer.unref();
   try {
-    for (let page = 0; page < MAX_EPISODE_PAGES; page++) {
-      const json = await fetchJson(
-        `${KITSU_BASE_URL}/anime/${kitsuId}/episodes?page[limit]=${EPISODE_PAGE_SIZE}&page[offset]=${offset}`,
-        { headers: { accept: 'application/vnd.api+json' } }
-      );
-      const data = Array.isArray(json.data) ? json.data : [];
-      episodes.push(...data);
-      if (data.length < EPISODE_PAGE_SIZE) break;
-      offset += data.length;
+    const options = { signal: controller.signal, headers: KITSU_JSON_HEADERS };
+    const first = await fetchJson(kitsuEpisodeUrl(kitsuId, 0), options);
+    const pages = [Array.isArray(first.data) ? first.data : []];
+    let total = Number.isInteger(first.meta && first.meta.count) ? first.meta.count : null;
+    if (total !== null && total > EPISODE_MAX_PAGES * EPISODE_PAGE_SIZE) {
+      throw new Error(`episode count ${total} exceeds the ${EPISODE_MAX_PAGES}-page safety cap`);
     }
+    let fetched = pages[0].length;
+    while (total === null ? pages[pages.length - 1].length === EPISODE_PAGE_SIZE : fetched < total) {
+      const remaining = EPISODE_MAX_PAGES - pages.length;
+      if (remaining <= 0) throw new Error(`more than ${EPISODE_MAX_PAGES} episode pages`);
+      // Never schedule past the page cap, and never exceed the concurrency
+      // bound: a known count must not turn a long show into dozens of
+      // parallel requests that invite 429s.
+      const wanted =
+        total === null ? EPISODE_CONCURRENCY : Math.ceil((total - fetched) / EPISODE_PAGE_SIZE);
+      const batch = Math.min(remaining, EPISODE_CONCURRENCY, wanted);
+      const offsets = [];
+      for (let i = 0; i < batch; i++) offsets.push((pages.length + i) * EPISODE_PAGE_SIZE);
+      const results = await Promise.all(
+        offsets.map((offset) => fetchJson(kitsuEpisodeUrl(kitsuId, offset), options))
+      );
+      let progressed = 0;
+      for (const json of results) {
+        const data = Array.isArray(json.data) ? json.data : [];
+        pages.push(data);
+        fetched += data.length;
+        progressed += data.length;
+        if (Number.isInteger(json.meta && json.meta.count)) total = json.meta.count;
+      }
+      if (progressed === 0) throw new Error('episode pagination stopped making progress');
+    }
+    // Pagination can shift under us; dedupe by Kitsu episode id before
+    // deciding the list is complete.
+    const byId = new Map();
+    const withoutId = [];
+    for (const episode of pages.flat()) {
+      if (!episode) continue;
+      if (episode.id != null) byId.set(String(episode.id), episode);
+      else withoutId.push(episode);
+    }
+    const episodes = [...byId.values(), ...withoutId];
+    if (total !== null && episodes.length < total) {
+      throw new Error(`episode list incomplete: ${episodes.length}/${total}`);
+    }
+    return episodes;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * All raw Kitsu episode resources for a kitsu anime id, or [] when the list
+ * cannot be fetched completely (callers then synthesize from Yomi's count).
+ * Complete lists are cached; failures are not, so they retry immediately.
+ */
+async function getEpisodes(kitsuId) {
+  const id = intOrNull(kitsuId);
+  if (!id) return [];
+  try {
+    return await caches.episodes.getOrLoad(String(id), () => fetchEpisodesComplete(id));
   } catch (err) {
-    console.warn('[anime-meta] kitsu episodes failed:', err.message);
+    warnProvider('kitsu episodes', err);
     return [];
   }
-  return episodes;
+}
+
+/**
+ * Per-episode metadata extracted from Kitsu (P3): the fields Stremio videos
+ * display, in a stable shape. Deduped by Kitsu episode id, ordered by
+ * season/episode. Callers that only need the summary can use this instead of
+ * digging through the JSON:API attributes themselves.
+ */
+function extractEpisodeData(episodes) {
+  if (!Array.isArray(episodes)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const episode of episodes) {
+    if (!episode) continue;
+    const attrs = episode.attributes || episode;
+    const number = Number.parseInt(attrs.number, 10);
+    if (!Number.isInteger(number) || number < 0) continue;
+    const season = Number.isInteger(attrs.seasonNumber) && attrs.seasonNumber > 0 ? attrs.seasonNumber : 1;
+    const titles = attrs.titles || {};
+    const title = attrs.canonicalTitle || titles.en_us || titles.en_jp || titles.en || null;
+    const key = episode.id != null
+      ? `id:${episode.id}`
+      : `${season}:${number}:${normalizeTitle(title)}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const thumbnail = attrs.thumbnail && attrs.thumbnail.original;
+    out.push({
+      id: episode.id != null ? String(episode.id) : null,
+      number,
+      season,
+      title,
+      airdate: typeof attrs.airdate === 'string' && attrs.airdate ? attrs.airdate : null,
+      thumbnail: thumbnail || null,
+      overview: attrs.synopsis || attrs.description || null,
+      runtime: Number.isInteger(attrs.length) && attrs.length > 0 ? attrs.length : null,
+    });
+  }
+  return out.sort((a, b) => a.season - b.season || a.number - b.number);
+}
+
+/** Normalized per-episode metadata for a Kitsu anime id (see extractEpisodeData). */
+async function getEpisodeData(kitsuId) {
+  return extractEpisodeData(await getEpisodes(kitsuId));
 }
 
 /**
  * One AniList catalog page (TRENDING_DESC / POPULARITY_DESC).
  * Returns raw Media entries or [] on failure.
  */
-async function getAnilistCatalog(sort, page) {
+async function getAnilistCatalog(sort, page, sfw = false) {
+  const safeSfw = Boolean(sfw);
   try {
-    const json = await fetchJson(ANILIST_URL, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        query:
-          'query ($page: Int, $sort: [MediaSort]) { Page(page: $page, perPage: 25) { media(sort: $sort, type: ANIME) { idMal title { english romaji } coverImage { extraLarge large } averageScore seasonYear genres description } } }',
-        variables: { page, sort: [sort] },
-      }),
+    return await caches.anilistCatalog.getOrLoad(`${sort}:${page}:${safeSfw ? 'sfw' : 'all'}`, async () => {
+      const select = 'idMal isAdult title { english romaji } coverImage { extraLarge large } averageScore seasonYear genres description';
+      const query = safeSfw
+        ? `query ($page: Int, $sort: [MediaSort]) { Page(page: $page, perPage: 25) { media(sort: $sort, type: ANIME, isAdult: false) { ${select} } } }`
+        : `query ($page: Int, $sort: [MediaSort]) { Page(page: $page, perPage: 25) { media(sort: $sort, type: ANIME) { ${select} } } }`;
+      const json = await fetchJson(ANILIST_URL, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ query, variables: { page, sort: [sort] } }),
+      });
+      const media = json && json.data && json.data.Page && json.data.Page.media;
+      const entries = Array.isArray(media) ? media : [];
+      // Validate the attributes too: the provider filter must not be the
+      // only guard keeping adult titles out of an SFW catalog.
+      return safeSfw ? entries.filter((entry) => !(entry && entry.isAdult === true)) : entries;
     });
-    const media = json && json.data && json.data.Page && json.data.Page.media;
-    return Array.isArray(media) ? media : [];
   } catch (err) {
-    console.warn('[anime-meta] anilist catalog failed:', err.message);
+    warnProvider('anilist catalog', err);
     return [];
   }
 }
 
 // Local IMDb index (LumiereDB, already running in the stack): fills
-// imdb_id gaps the crosswalk lacks. Exact normalized-title match only —
-// a near miss is worse than no IMDb ID — with the year as tie-breaker.
-const imdbTitleCache = new Map();
+// imdb_id gaps the crosswalk lacks. Exact normalized-title match only -
+// a near miss is worse than no IMDb ID - with the year and the expected
+// title type as guards against same-named live-action remakes.
+const LUMIERE_MAX_ALTERNATE_TITLES = 2;
+const LUMIERE_MOVIE_TYPES = new Set(['movie', 'tvmovie', 'short', 'tvshort']);
+const LUMIERE_SERIES_TYPES = new Set(['tvseries', 'tvminiseries', 'tvspecial']);
 
-function normalizeTitle(value) {
-  return String(value || '')
-    .toLowerCase()
-    .replace(/[^a-z0-9 ]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
+function normalizeTitleType(value) {
+  const t = String(value || '').toLowerCase();
+  if (!t) return null;
+  if (t === 'movie' || t === 'film') return 'movie';
+  if (t === 'series' || t === 'tv' || t.startsWith('tv')) return 'series';
+  return null;
 }
 
-async function findImdbIdByTitle(title, year) {
+function matchesTitleType(itemType, wanted) {
+  if (!wanted) return true;
+  const t = String(itemType || '').toLowerCase();
+  if (!t) return false;
+  return wanted === 'movie' ? LUMIERE_MOVIE_TYPES.has(t) : LUMIERE_SERIES_TYPES.has(t);
+}
+
+function candidateTitles(item) {
+  return [item.primaryTitle, item.originalTitle].map(normalizeTitle).filter(Boolean);
+}
+
+/**
+ * Pick one IMDb candidate: title type must agree when the caller knows it,
+ * the year must match exactly or within a year (anime often lists a season
+ * year one off), and ambiguity means no ID rather than a guess.
+ */
+function pickImdbCandidate(candidates, year, titleType) {
+  let pool = candidates;
+  if (titleType) {
+    pool = pool.filter((item) => matchesTitleType(item.titleType, titleType));
+    if (!pool.length) return null;
+  }
+  const unique = new Map();
+  for (const item of pool) unique.set(item.tconst, item);
+  if (year !== null) {
+    const dated = [...unique.values()].filter((item) => Number.isInteger(item.startYear));
+    const exact = dated.filter((item) => item.startYear === year);
+    if (exact.length === 1) return exact[0].tconst;
+    if (exact.length > 1) return null;
+    const near = dated.filter((item) => Math.abs(item.startYear - year) <= 1);
+    return near.length === 1 ? near[0].tconst : null;
+  }
+  return unique.size === 1 ? [...unique.values()][0].tconst : null;
+}
+
+async function searchLumiere(query) {
+  const res = await fetch(`${LUMIERE_API_BASE}/search?query=${encodeURIComponent(query)}`, {
+    // Lumiere is local: fail fast instead of the 8s upstream timeout.
+    signal: AbortSignal.timeout(LUMIERE_TIMEOUT_MS),
+    headers: { accept: 'application/json' },
+  });
+  if (!res.ok) {
+    const err = new Error(`lumiere search -> ${res.status}`);
+    err.status = res.status;
+    throw err;
+  }
+  const json = await res.json();
+  return json && Array.isArray(json.items) ? json.items : [];
+}
+
+/**
+ * Title -> IMDb id via LumiereDB. `title` is the primary title; optional
+ * `options.alternateTitles` (synonyms, romaji) are tried when the primary
+ * yields no usable match, and `options.titleType` ('movie' | 'series')
+ * rejects candidates of the wrong kind. Exact normalized title only.
+ */
+async function findImdbIdByTitle(title, year, options = {}) {
   if (!LUMIERE_API_BASE || !title) return null;
   const wanted = normalizeTitle(title);
   if (!wanted) return null;
   const yearKey = Number.isInteger(year) ? year : null;
-  const cacheKey = `${wanted}|${yearKey === null ? '' : yearKey}`;
-  if (imdbTitleCache.has(cacheKey)) return imdbTitleCache.get(cacheKey);
-
-  let result = null;
-  try {
-    const res = await fetch(`${LUMIERE_API_BASE}/search?query=${encodeURIComponent(title)}`, {
-      // fetchJson forces the 8s upstream timeout; Lumiere is local, fail fast.
-      signal: AbortSignal.timeout(LUMIERE_TIMEOUT_MS),
-      headers: { accept: 'application/json' },
-    });
-    if (res.ok) {
-      const json = await res.json();
-      const items = json && Array.isArray(json.items) ? json.items : [];
-      const exact = items.filter(
-        (item) => item && typeof item.tconst === 'string' && /^tt\d+$/.test(item.tconst)
-          && normalizeTitle(item.primaryTitle) === wanted
-      );
-      let pick = null;
-      if (exact.length === 1) pick = exact[0];
-      else if (exact.length > 1 && yearKey !== null) {
-        const byYear = exact.filter((item) => item.startYear === yearKey);
-        if (byYear.length === 1) pick = byYear[0];
-      }
-      if (pick) result = pick.tconst;
-    }
-  } catch (err) {
-    result = null;
+  const titleType = normalizeTitleType(options.titleType);
+  // Keep the caller's spelling for the search query; normalize only for
+  // matching and the cache key.
+  const alternates = [];
+  for (const alt of Array.isArray(options.alternateTitles) ? options.alternateTitles : []) {
+    const query = String(alt || '').trim();
+    const normalized = normalizeTitle(query);
+    if (!normalized || normalized === wanted || alternates.some((a) => a.normalized === normalized)) continue;
+    alternates.push({ query, normalized });
+    if (alternates.length >= LUMIERE_MAX_ALTERNATE_TITLES) break;
   }
-  if (imdbTitleCache.size >= 10000) imdbTitleCache.clear();
-  imdbTitleCache.set(cacheKey, result);
-  return result;
+  const accepted = new Set([wanted, ...alternates.map((a) => a.normalized)]);
+  const cacheKey = `${wanted}|${yearKey === null ? '' : yearKey}|${titleType || ''}|${alternates.map((a) => a.normalized).join('|')}`;
+  try {
+    return await caches.lumiere.getOrLoad(cacheKey, async () => {
+      const candidates = new Map();
+      for (const query of [title, ...alternates.map((a) => a.query)]) {
+        for (const item of await searchLumiere(query)) {
+          if (!item || typeof item.tconst !== 'string' || !/^tt\d+$/.test(item.tconst)) continue;
+          if (!candidateTitles(item).some((name) => accepted.has(name))) continue;
+          candidates.set(item.tconst, item);
+        }
+        const pick = pickImdbCandidate([...candidates.values()], yearKey, titleType);
+        if (pick) return pick;
+      }
+      return pickImdbCandidate([...candidates.values()], yearKey, titleType);
+    }, { ttlMs: (value) => (value ? DAY_MS : 30 * MINUTE_MS) });
+  } catch (err) {
+    return null;
+  }
 }
 
 const KITSU_CATALOG_PAGE_SIZE = 20;
 
-function kitsuCatalogPath(kind, page) {
+function kitsuCatalogPath(kind, page, sfw) {
   const offset = (Math.max(page, 1) - 1) * KITSU_CATALOG_PAGE_SIZE;
   const paging = `page[limit]=${KITSU_CATALOG_PAGE_SIZE}&page[offset]=${offset}`;
+  // Kitsu collection filters accept filter[nsfw]=false; the trending
+  // endpoint may ignore it, so getKitsuCatalog validates the attributes too.
+  const nsfw = sfw ? '&filter[nsfw]=false' : '';
   switch (kind) {
     case 'trending':
-      return `/trending/anime?${paging}`;
+      return `/trending/anime?${paging}${nsfw}`;
     case 'upcoming':
-      return `/anime?filter[status]=upcoming&sort=startDate&include=genres&${paging}`;
+      return `/anime?filter[status]=upcoming&sort=startDate&include=genres&${paging}${nsfw}`;
     case 'ova':
-      return `/anime?filter[subtype]=OVA&sort=-averageRating&include=genres&${paging}`;
+      return `/anime?filter[subtype]=OVA&sort=-averageRating&include=genres&${paging}${nsfw}`;
     case 'special':
-      return `/anime?filter[subtype]=special&sort=-averageRating&include=genres&${paging}`;
+      return `/anime?filter[subtype]=special&sort=-averageRating&include=genres&${paging}${nsfw}`;
     default:
       return null;
   }
 }
 
-async function getKitsuCatalog(kind, page) {
-  const path = kitsuCatalogPath(kind, page);
+function isAdultKitsuEntry(entry) {
+  const attrs = (entry && entry.attributes) || {};
+  if (attrs.nsfw === true) return true;
+  return String(attrs.ageRating || '').toUpperCase() === 'R18';
+}
+
+function kitsuTitlesOf(attrs) {
+  const titles = {};
+  for (const [lang, value] of Object.entries((attrs && attrs.titles) || {})) {
+    if (typeof value === 'string' && value) titles[lang] = value;
+  }
+  return titles;
+}
+
+async function getKitsuCatalog(kind, page, sfw = false) {
+  const safeSfw = Boolean(sfw);
+  const path = kitsuCatalogPath(kind, page, safeSfw);
   if (!path) return [];
   try {
-    const json = await fetchJson(`${KITSU_BASE_URL}${path}`, {
-      headers: { accept: 'application/vnd.api+json' },
-    });
-    const included = Array.isArray(json && json.included) ? json.included : [];
-    const genreNameById = new Map();
-    for (const inc of included) {
-      if (inc && inc.type === 'genres' && inc.attributes && inc.attributes.name) {
-        genreNameById.set(String(inc.id), inc.attributes.name);
+    return await caches.kitsuCatalog.getOrLoad(`${kind}:${page}:${safeSfw ? 'sfw' : 'all'}`, async () => {
+      const json = await fetchJson(`${KITSU_BASE_URL}${path}`, { headers: KITSU_JSON_HEADERS });
+      const included = Array.isArray(json && json.included) ? json.included : [];
+      const genreNameById = new Map();
+      for (const inc of included) {
+        if (inc && inc.type === 'genres' && inc.attributes && inc.attributes.name) {
+          genreNameById.set(String(inc.id), inc.attributes.name);
+        }
       }
-    }
-    const entries = Array.isArray(json && json.data) ? json.data : [];
-    const results = [];
-    for (const entry of entries) {
-      const kitsuId = intOrNull(entry && entry.id);
-      if (!kitsuId) continue;
-      const attrs = entry.attributes || {};
-      const genreIds = entry.relationships && entry.relationships.genres && Array.isArray(entry.relationships.genres.data)
-        ? entry.relationships.genres.data
-        : [];
-      const genres = genreIds.map((g) => genreNameById.get(String(g && g.id))).filter(Boolean);
-      const avg = Number(attrs.averageRating);
-      results.push({
-        kitsuId,
-        name: attrs.canonicalTitle || (attrs.titles && (attrs.titles.en_us || attrs.titles.en_jp)) || null,
-        poster: (attrs.posterImage && (attrs.posterImage.large || attrs.posterImage.original)) || null,
-        year: attrs.startDate ? Number.parseInt(String(attrs.startDate).slice(0, 4), 10) || null : null,
-        rating: Number.isFinite(avg) && avg > 0 ? (avg / 20).toFixed(1) : null,
-        genres,
-      });
-    }
-    return results.filter((e) => e.name);
+      // The provider filter is best-effort (trending may ignore it), so drop
+      // adult entries by their attributes as well.
+      const entries = (Array.isArray(json && json.data) ? json.data : [])
+        .filter((entry) => !safeSfw || !isAdultKitsuEntry(entry));
+      const results = [];
+      for (const entry of entries) {
+        const kitsuId = intOrNull(entry && entry.id);
+        if (!kitsuId) continue;
+        const attrs = entry.attributes || {};
+        const genreIds = entry.relationships && entry.relationships.genres && Array.isArray(entry.relationships.genres.data)
+          ? entry.relationships.genres.data
+          : [];
+        const genres = genreIds.map((g) => genreNameById.get(String(g && g.id))).filter(Boolean);
+        const avg = Number(attrs.averageRating);
+        const titles = kitsuTitlesOf(attrs);
+        const abbreviatedTitles = Array.isArray(attrs.abbreviatedTitles)
+          ? attrs.abbreviatedTitles.filter((title) => typeof title === 'string' && title)
+          : [];
+        const result = {
+          kitsuId,
+          name: attrs.canonicalTitle || titles.en_us || titles.en_jp || titles.en || null,
+          poster: (attrs.posterImage && (attrs.posterImage.large || attrs.posterImage.original)) || null,
+          year: attrs.startDate ? Number.parseInt(String(attrs.startDate).slice(0, 4), 10) || null : null,
+          rating: Number.isFinite(avg) && avg > 0 ? (avg / 20).toFixed(1) : null,
+          genres,
+        };
+        // Alternate titles so catalog consumers can pick a language.
+        if (Object.keys(titles).length) result.titles = titles;
+        if (abbreviatedTitles.length) result.abbreviatedTitles = abbreviatedTitles;
+        results.push(result);
+      }
+      return results.filter((e) => e.name);
+    });
   } catch (err) {
-    console.warn('[anime-meta] kitsu catalog failed:', err.message);
+    warnProvider('kitsu catalog', err);
     return [];
   }
 }
 
-const logoCache = new Map();
-
 async function findLogoByTvdbId(tvdbId) {
   if (!FANART_API_KEY || !Number.isInteger(tvdbId) || tvdbId <= 0) return null;
-  if (logoCache.has(tvdbId)) return logoCache.get(tvdbId);
-  let result = null;
   try {
-    const res = await fetch(`${FANART_API_BASE}/tv/${tvdbId}?api_key=${FANART_API_KEY}`, {
-      signal: AbortSignal.timeout(3000),
-      headers: { accept: 'application/json' },
-    });
-    if (res.ok) {
+    return await caches.logo.getOrLoad(String(tvdbId), async () => {
+      const res = await fetch(`${FANART_API_BASE}/tv/${tvdbId}?api_key=${FANART_API_KEY}`, {
+        signal: AbortSignal.timeout(3000),
+        headers: { accept: 'application/json' },
+      });
+      if (res.status === 404) return null; // definitive miss: cache it negative
+      if (!res.ok) {
+        const err = new Error(`fanart -> ${res.status}`);
+        err.status = res.status;
+        throw err;
+      }
       const json = await res.json();
       const logos = json && Array.isArray(json.clearlogo) ? json.clearlogo : [];
       const pick = logos.find((l) => l && l.lang === 'en' && l.url) || logos.find((l) => l && l.url) || null;
-      if (pick) result = pick.url;
-    }
+      return pick ? pick.url : null;
+    });
   } catch (err) {
-    result = null;
+    warnProvider('fanart logo', err);
+    return null;
   }
-  if (logoCache.size >= 10000) logoCache.clear();
-  logoCache.set(tvdbId, result);
-  return result;
 }
+
+/**
+ * AniList banner (landscape artwork) for a verified MAL id. Keyed and
+ * queried by MAL id, cached in the bounded TTL/LRU cache, and only an
+ * absolute https URL is ever returned. Optional: any failure is null
+ * within ANILIST_BANNER_TIMEOUT_MS and never blocks the meta.
+ */
+async function getAnilistBanner(malId) {
+  const id = intOrNull(malId);
+  if (!id) return null;
+  try {
+    return await caches.anilistBanner.getOrLoad(String(id), async () => {
+      const json = await fetchJson(ANILIST_URL, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        signal: AbortSignal.timeout(ANILIST_BANNER_TIMEOUT_MS),
+        body: JSON.stringify({
+          query: 'query ($idMal: Int) { Media(idMal: $idMal, type: ANIME) { idMal bannerImage } }',
+          variables: { idMal: id },
+        }),
+      });
+      const media = json && json.data && json.data.Media;
+      // Trust a banner only from the entry AniList maps to this MAL id.
+      if (!media || media.idMal !== id) return null;
+      return safeHttpsUrl(media.bannerImage);
+    });
+  } catch (err) {
+    warnProvider('anilist banner', err);
+    return null;
+  }
+}
+
+// Test hook: the cache instances (to clear between tests) - not used in production.
+const __test = {
+  caches,
+  resetCaches() {
+    for (const cache of Object.values(caches)) cache.clear();
+  },
+};
 
 module.exports = {
   getMappings,
@@ -322,4 +650,8 @@ module.exports = {
   findImdbIdByTitle,
   getKitsuCatalog,
   findLogoByTvdbId,
+  extractEpisodeData,
+  getEpisodeData,
+  getAnilistBanner,
+  __test,
 };

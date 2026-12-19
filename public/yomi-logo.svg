@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Yomi">
+  <title>Yomi</title>
+  <defs>
+    <radialGradient id="yomi-logo-glow" cx="50%" cy="44%" r="60%">
+      <stop offset="0" stop-color="#5fbef3" stop-opacity=".38"/>
+      <stop offset="1" stop-color="#5fbef3" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="64" height="64" rx="15" fill="#0c0f15"/>
+  <circle cx="32" cy="34" r="27" fill="url(#yomi-logo-glow)"/>
+
+  <!-- ears -->
+  <path d="M15 24 L20 9 L32 19 Z" fill="#050507" stroke="#d9e1ee" stroke-opacity=".4" stroke-width="1.6" stroke-linejoin="round"/>
+  <path d="M49 24 L44 9 L32 19 Z" fill="#050507" stroke="#d9e1ee" stroke-opacity=".4" stroke-width="1.6" stroke-linejoin="round"/>
+  <path d="M18.6 21.4 L21.4 13.6 L28.4 18.6 Z" fill="#1a1216"/>
+  <path d="M45.4 21.4 L42.6 13.6 L35.6 18.6 Z" fill="#1a1216"/>
+
+  <!-- head -->
+  <circle cx="32" cy="35" r="16.5" fill="#050507" stroke="#d9e1ee" stroke-opacity=".4" stroke-width="1.8"/>
+
+  <!-- eyes -->
+  <ellipse cx="26" cy="35" rx="4.2" ry="4.8" fill="#c6f36b" opacity=".92"/>
+  <ellipse cx="38" cy="35" rx="4.2" ry="4.8" fill="#c6f36b" opacity=".92"/>
+  <ellipse cx="26.4" cy="36" rx="1.3" ry="3.4" fill="#0a0c05"/>
+  <ellipse cx="38.4" cy="36" rx="1.3" ry="3.4" fill="#0a0c05"/>
+  <circle cx="27.2" cy="33.4" r=".8" fill="#fff" opacity=".85"/>
+  <circle cx="39.2" cy="33.4" r=".8" fill="#fff" opacity=".85"/>
+
+  <!-- nose and mouth -->
+  <path d="M30.6 41.5 L33.4 41.5 L32 43 Z" fill="#4a3238"/>
+  <path d="M32 43 q -2 2 -4 1.4 M32 43 q 2 2 4 1.4" fill="none" stroke="#d9e1ee" stroke-opacity=".3" stroke-width=".9" stroke-linecap="round"/>
+
+  <!-- whiskers -->
+  <g stroke="#d9e1ee" stroke-opacity=".35" stroke-width=".9" stroke-linecap="round">
+    <path d="M24 40 L16.5 38.8"/>
+    <path d="M24 42.4 L17 43.4"/>
+    <path d="M40 40 L47.5 38.8"/>
+    <path d="M40 42.4 L47 43.4"/>
+  </g>
+
+  <!-- collar -->
+  <path d="M24 52 q 8 4 16 0" fill="none" stroke="#5fbef3" stroke-opacity=".75" stroke-width="1.6" stroke-linecap="round"/>
+  <circle cx="32" cy="55" r="1.8" fill="#F5C842"/>
+</svg>
