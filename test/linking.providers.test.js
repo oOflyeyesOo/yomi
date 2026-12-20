@@ -357,6 +357,35 @@ test('completeMalByState matches the authorize URL state and links automatically
   assert.strictEqual(accounts.linked[0].record.accessToken, 'mal-access-2');
 });
 
+test('anilist supports custom redirectUri with state and completeAnilistByState', async () => {
+  const fetchImpl = fakeFetch({
+    'https://anilist.co/api/v2/oauth/token': (options) => {
+      const sent = JSON.parse(options.body);
+      assert.strictEqual(sent.redirect_uri, 'http://localhost:3000/callback');
+      return { body: { access_token: 'al-cb-access', token_type: 'Bearer', expires_in: 3600 } };
+    },
+    'https://graphql.anilist.co': () => ({
+      body: { data: { Viewer: { id: 55, name: 'alcb' } } },
+    }),
+  });
+  const { accounts, flow } = flowWith({
+    fetchImpl,
+    settings: fakeSettings({
+      'anilist:clientId': 'al-id',
+      'anilist:clientSecret': 'al-secret',
+      'anilist:redirectUri': 'http://localhost:3000/callback',
+    }),
+    now: () => 5000,
+  });
+  const started = await flow.start('anilist');
+  assert.strictEqual(started.auth.autoCallback, true);
+  const state = new URL(started.auth.url).searchParams.get('state');
+  assert.ok(state && state.length > 0);
+  const done = await flow.completeAnilistByState(state, 'al-code-cb');
+  assert.strictEqual(done.status, 'linked');
+  assert.strictEqual(accounts.linked[0].record.accessToken, 'al-cb-access');
+});
+
 test('kitsu start requires no credentials and completeKitsuUsername resolves a public profile', async () => {
   const fetchImpl = fakeFetch({
     'https://kitsu.io/api/edge/users?filter[slug]=kitsu-user': () => ({

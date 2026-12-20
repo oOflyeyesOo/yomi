@@ -99,3 +99,21 @@ test('invalid ids and slugs are ignored, valid fields of the same row kept', () 
   assert.deepStrictEqual(mappings.byAnimePlanetSlug.get(longSlug), [6]);
   assert.strictEqual(mappings.byAnimePlanetSlug.size, 2);
 });
+
+test('writeLocalMappingsFile validates strictly and round-trips cleanly', () => {
+  const { readLocalMappingsFile, writeLocalMappingsFile } = require('../src/addon/localMappings');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yomi-lm-write-'));
+  try {
+    const rows = [
+      { malId: 1, simklId: 12 },
+      { malId: 2, animePlanetSlug: 'cowboy-bebop' },
+    ];
+    const saved = writeLocalMappingsFile(dir, rows);
+    assert.deepStrictEqual(saved, rows);
+    assert.deepStrictEqual(readLocalMappingsFile(dir), rows);
+    assert.throws(() => writeLocalMappingsFile(dir, [{ malId: 0, simklId: 1 }]), /malId/);
+    assert.throws(() => writeLocalMappingsFile(dir, [{ malId: 1 }]), /needs simklId or animePlanetSlug/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

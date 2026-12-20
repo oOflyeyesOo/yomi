@@ -21,8 +21,10 @@ const CREDS = {
   anilist: {
     id: 'anilist:clientId',
     secret: 'anilist:clientSecret',
+    redirectUri: 'anilist:redirectUri',
     envId: 'ANILIST_CLIENT_ID',
     envSecret: 'ANILIST_CLIENT_SECRET',
+    envRedirectUri: 'ANILIST_REDIRECT_URI',
     secretRequired: true,
   },
   trakt: {
@@ -146,16 +148,28 @@ function createFlow({ accounts, settings, fetchImpl = fetch, now = () => Date.no
     }
 
     if (provider === 'anilist') {
+      const redirectUri = credential(creds.redirectUri, creds.envRedirectUri) || def.redirectUri;
+      const state = redirectUri !== def.redirectUri ? randomBytes(16).toString('base64url') : null;
       const handle = await createPending(provider);
-      pending.set(handle, { provider, clientId, clientSecret, expiresAt: now() + ANILIST_PENDING_TTL_MS });
+      pending.set(handle, {
+        provider,
+        clientId,
+        clientSecret,
+        redirectUri,
+        ...(state ? { state } : {}),
+        expiresAt: now() + ANILIST_PENDING_TTL_MS,
+      });
       return {
         handle,
         provider,
         status: 'pending',
         auth: {
           type: 'code',
-          url: providers.anilistAuthorizeUrl(clientId),
-          instructions: 'Approve access, then paste the code shown by AniList.',
+          url: providers.anilistAuthorizeUrl(clientId, redirectUri, state),
+          autoCallback: Boolean(state),
+          instructions: state
+            ? 'Approve access on AniList and this card will finish automatically.'
+            : 'Approve access, then paste the code shown by AniList.',
         },
       };
     }
@@ -369,7 +383,7 @@ function createFlow({ accounts, settings, fetchImpl = fetch, now = () => Date.no
         grant_type: 'authorization_code',
         client_id: record.clientId,
         client_secret: record.clientSecret,
-        redirect_uri: providers.PROVIDERS.anilist.redirectUri,
+        redirect_uri: record.redirectUri || providers.PROVIDERS.anilist.redirectUri,
         code: code.trim(),
       }),
     });
@@ -472,18 +486,21 @@ function createFlow({ accounts, settings, fetchImpl = fetch, now = () => Date.no
     );
   }
 
-  async function completeMalByState(state, code) {
+  async function completeByState(provider, state, code) {
     if (typeof state !== 'string' || !state.trim()) {
       throw new LinkError('unknown_handle', 'missing state parameter');
     }
     const target = state.trim();
     for (const [handle, record] of pending) {
-      if (record.provider === 'mal' && record.state === target) {
-        return completeMalCode(handle, code);
+      if (record.provider === provider && record.state === target) {
+        return provider === 'mal' ? completeMalCode(handle, code) : completeAnilistCode(handle, code);
       }
     }
     throw new LinkError('unknown_handle', 'unknown or expired link state');
   }
+
+  const completeMalByState = (state, code) => completeByState('mal', state, code);
+  const completeAnilistByState = (state, code) => completeByState('anilist', state, code);
 
   // Drops in-memory pending details for a handle. The caller owns the stored
   // row (src/server.js removes it after this), so cancelling an unknown or
@@ -493,7 +510,16 @@ function createFlow({ accounts, settings, fetchImpl = fetch, now = () => Date.no
     return { handle: id, cancelled: id ? pending.delete(id) : false };
   }
 
-  return { start, poll, completeAnilistCode, completeMalCode, completeMalByState, completeKitsuUsername, cancel };
+  return {
+    start,
+    poll,
+    completeAnilistCode,
+    completeAnilistByState,
+    completeMalCode,
+    completeMalByState,
+    completeKitsuUsername,
+    cancel,
+  };
 }
 
 module.exports = { createFlow, LinkError, CREDS };

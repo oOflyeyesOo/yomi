@@ -589,12 +589,15 @@ function requireAdmin(req, res, next) {
   next();
 }
 
-app.get('/api/stats', requireAdmin, (req, res) => {
+function sendStats(req, res) {
   res.json({
     ...cacheStats(),
     uptime_seconds: Math.round((Date.now() - STARTED_AT) / 1000),
   });
-});
+}
+
+app.get('/api/stats', requireAdmin, sendStats);
+app.post('/api/stats', requireAdmin, sendStats);
 
 app.post('/api/cache/clear', requireAdmin, (req, res) => {
   res.json(clearCache());
@@ -930,28 +933,35 @@ app.get('/callback', async (req, res) => {
     );
   }
   if (state) {
-    try {
-      const linked = await accountFlow.completeMalByState(state, code);
-      const who = linked && linked.account && linked.account.label ? ` (${linked.account.label})` : '';
-      return res.status(200).send(
-        renderCallbackPage({
-          title: 'MyAnimeList connected',
-          heading: 'MyAnimeList connected',
-          message: `Your account${who} is now linked and encrypted in Yomi. You can close this tab and refresh the admin console.`,
-          tone: 'ok',
-        })
-      );
-    } catch (err) {
-      if (err && err.code !== 'unknown_handle') {
-        return res.status(400).send(
+    let lastNonUnknown = null;
+    for (const [label, fn] of [
+      ['MyAnimeList', () => accountFlow.completeMalByState(state, code)],
+      ['AniList', () => accountFlow.completeAnilistByState(state, code)],
+    ]) {
+      try {
+        const linked = await fn();
+        const who = linked && linked.account && linked.account.label ? ` (${linked.account.label})` : '';
+        return res.status(200).send(
           renderCallbackPage({
-            title: 'Link failed',
-            heading: 'Could not finish linking',
-            message: 'The provider rejected the authorization code or it expired. Return to the admin console and start a fresh link.',
-            tone: 'error',
+            title: `${label} connected`,
+            heading: `${label} connected`,
+            message: `Your account${who} is now linked and encrypted in Yomi. You can close this tab and refresh the admin console.`,
+            tone: 'ok',
           })
         );
+      } catch (err) {
+        if (err && err.code !== 'unknown_handle') lastNonUnknown = err;
       }
+    }
+    if (lastNonUnknown) {
+      return res.status(400).send(
+        renderCallbackPage({
+          title: 'Link failed',
+          heading: 'Could not finish linking',
+          message: 'The provider rejected the authorization code or it expired. Return to the admin console and start a fresh link.',
+          tone: 'error',
+        })
+      );
     }
   }
   return res.status(200).send(
@@ -1029,8 +1039,75 @@ function sendAccountManifestUrl(req, res, next) {
   }
 }
 
+app.post('/api/accounts/combined-manifest-url', requireAdminApi, (req, res, next) => {
+  res.set('Cache-Control', 'no-store');
+  try {
+    const linked = accounts.list().filter((entry) => entry && entry.status === 'linked');
+    if (!linked.length) {
+      return sendJsonError(res, 409, 'ConflictException', 'No linked accounts available');
+    }
+    const { encodePreferences } = require('./addon/preferences');
+    const { accountCatalogs } = require('./addon/manifest');
+    // One handle per provider (most recently updated wins, matching list() sort order).
+    const chosen = [];
+    const seenProviders = new Set();
+    for (const entry of linked) {
+      if (seenProviders.has(entry.provider) || chosen.length >= 5) continue;
+      seenProviders.add(entry.provider);
+      chosen.push(entry);
+    }
+    const providers = chosen.map((entry) => entry.provider);
+    const token = encodePreferences({
+      catalogs: [
+        'yomi-popular', 'yomi-rating', 'yomi-top-airing', 'yomi-upcoming', 'yomi-top-movie',
+        ...accountCatalogs(providers).map((catalog) => catalog.id),
+      ],
+      sfw: false,
+      language: 'english',
+      pageSize: 25,
+      idPreference: 'mal',
+      accounts: chosen.map((entry) => entry.handle),
+    });
+    res.json({
+      data: {
+        url: `${capabilityBase(req)}/${token}/manifest.json`,
+        count: chosen.length,
+        providers,
+      },
+    });
+  } catch (err) {
+    return sendAccountsError(res, err, next);
+  }
+});
+
 app.get('/api/accounts/:handle/manifest-url', requireAdminApi, sendAccountManifestUrl);
 app.post('/api/accounts/:handle/manifest-url', requireAdminApi, sendAccountManifestUrl);
+
+// Operator-managed local-mappings.json editor (Simkl / Anime-Planet overrides).
+app.post('/api/local-mappings/list', requireAdminApi, (_req, res) => {
+  res.set('Cache-Control', 'no-store');
+  const { ANIME_META_DATA_DIR } = require('./config');
+  const { readLocalMappingsFile } = require('./addon/localMappings');
+  res.json({ data: readLocalMappingsFile(ANIME_META_DATA_DIR) });
+});
+
+app.put('/api/local-mappings', requireAdminApi, jsonBody, (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  const rows = req.body && typeof req.body === 'object' ? req.body.rows : undefined;
+  const { ANIME_META_DATA_DIR } = require('./config');
+  const { writeLocalMappingsFile, loadLocalMappings } = require('./addon/localMappings');
+  const { state: addonState } = require('./addon/state');
+  try {
+    const clean = writeLocalMappingsFile(ANIME_META_DATA_DIR, rows);
+    addonState.localMappings = loadLocalMappings(ANIME_META_DATA_DIR);
+    return res.json({ data: clean });
+  } catch (err) {
+    if (err && err.code === 'INVALID_LOCAL_MAPPINGS') {
+      return sendJsonError(res, 400, 'BadRequestException', err.message);
+    }
+    return sendJsonError(res, 500, 'Exception', 'Could not save local mappings');
+  }
+});
 
 // ---- Auto-load endpoints from src/api -------------------------------------
 // To extend the API, drop a new file into src/api exporting

@@ -361,6 +361,35 @@
             overflow-wrap: anywhere;
         }
         .lookup-result[hidden] { display: none; }
+        .cache-stats { font-size: .82rem; color: var(--muted); margin: 0; font-variant-numeric: tabular-nums; }
+        .tool-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+        .preview-controls { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+        .preview-controls select {
+            flex: 1 1 140px;
+            min-height: 32px;
+            padding: 0 8px;
+            border: 1px solid var(--line-strong);
+            border-radius: 8px;
+            background: var(--surface-2);
+            color: var(--text);
+            font: inherit;
+            font-size: .82rem;
+        }
+        .preview-controls input[type="text"] { flex: 1 1 120px; min-height: 32px; font-size: .82rem; }
+        .sfw-check { display: inline-flex; align-items: center; gap: 4px; font-size: .78rem; color: var(--muted); cursor: pointer; }
+        .mapping-form { display: flex; flex-wrap: wrap; gap: 6px; }
+        .mapping-form input { flex: 1 1 120px; min-height: 32px; font-size: .82rem; }
+        .mapping-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            padding: 7px 10px;
+            border: 1px solid var(--line);
+            border-radius: 8px;
+            background: var(--surface-2);
+            font: 12.5px/1.4 var(--mono);
+        }
 
         .health-json {
             margin: 0;
@@ -439,10 +468,12 @@
             <div class="section-head">
                 <h2 id="providers-title">Providers</h2>
                 <div class="section-actions">
+                    <button id="combined-manifest-btn" class="action small secondary" type="button" hidden>Copy combined manifest URL</button>
                     <button id="accounts-clear-pending" class="link-button" type="button" hidden>Clear pending</button>
                     <button id="providers-reload" class="link-button" type="button">Reload</button>
                 </div>
             </div>
+            <div id="combined-copy-host"></div>
             <div id="providers-grid" class="provider-grid"></div>
         </section>
 
@@ -468,6 +499,17 @@
             </div>
             <div class="tool-card">
                 <div class="tool-head">
+                    <h3>SQLite cache</h3>
+                    <button id="cache-reload" class="link-button" type="button">Stats</button>
+                </div>
+                <p id="cache-stats" class="cache-stats">Unlock to inspect cache usage.</p>
+                <div class="tool-actions">
+                    <button id="cache-prune" class="action small secondary" type="button">Prune expired</button>
+                    <button id="cache-clear" class="action small ghost danger" type="button">Clear cache</button>
+                </div>
+            </div>
+            <div class="tool-card">
+                <div class="tool-head">
                     <h3>ID lookup tester</h3>
                 </div>
                 <form id="lookup-form" class="lookup-row">
@@ -476,6 +518,43 @@
                 </form>
                 <pre id="lookup-result" class="lookup-result" hidden></pre>
             </div>
+            <div class="tool-card">
+                <div class="tool-head">
+                    <h3>Catalog preview</h3>
+                </div>
+                <form id="preview-form" class="preview-controls">
+                    <select id="preview-catalog" aria-label="Catalog to preview">
+                        <option value="yomi-top-airing">Top Airing</option>
+                        <option value="yomi-popular">Most Popular</option>
+                        <option value="yomi-rating">Highest Rated</option>
+                        <option value="yomi-top-movie">Top Movies</option>
+                        <option value="yomi-search">Anime Search</option>
+                    </select>
+                    <input id="preview-query" type="text" placeholder="Search (optional)" aria-label="Search query">
+                    <label class="sfw-check"><input id="preview-sfw" type="checkbox">SFW</label>
+                    <button class="action small secondary" type="submit">Preview</button>
+                </form>
+                <pre id="preview-result" class="lookup-result" hidden></pre>
+            </div>
+        </section>
+
+        <section aria-labelledby="local-mappings-title">
+            <details id="local-mappings-details" class="collapse-panel">
+                <summary>
+                    <span class="collapse-title" id="local-mappings-title">Local ID overrides (local-mappings.json)</span>
+                    <span id="local-mappings-badge" class="badge">—</span>
+                </summary>
+                <div class="collapse-body">
+                    <p class="empty-hint">Manual Simkl ID or Anime-Planet slug → MAL ID overrides. Changes apply immediately without restarting.</p>
+                    <form id="local-mapping-form" class="mapping-form">
+                        <input id="lm-mal" type="text" inputmode="numeric" placeholder="MAL ID (required)" aria-label="MAL ID">
+                        <input id="lm-simkl" type="text" inputmode="numeric" placeholder="Simkl ID (optional)" aria-label="Simkl ID">
+                        <input id="lm-ap" type="text" placeholder="anime-planet-slug (optional)" aria-label="Anime-Planet slug">
+                        <button class="action small" type="submit">Add override</button>
+                    </form>
+                    <div id="local-mappings-list" style="display: grid; gap: 6px;"></div>
+                </div>
+            </details>
         </section>
 
         <section aria-labelledby="diagnostics-title">
@@ -513,15 +592,32 @@
             const providersGrid = document.getElementById('providers-grid');
             const providersReload = document.getElementById('providers-reload');
             const accountsClearPending = document.getElementById('accounts-clear-pending');
+            const combinedManifestBtn = document.getElementById('combined-manifest-btn');
+            const combinedCopyHost = document.getElementById('combined-copy-host');
             const coreSettings = document.getElementById('core-settings');
             const coreBadge = document.getElementById('core-badge');
             const refreshNow = document.getElementById('refresh-now');
             const refreshStatus = document.getElementById('refresh-status');
+            const cacheReload = document.getElementById('cache-reload');
+            const cacheStatsEl = document.getElementById('cache-stats');
+            const cachePrune = document.getElementById('cache-prune');
+            const cacheClear = document.getElementById('cache-clear');
             const diagnosticsReload = document.getElementById('diagnostics-reload');
             const healthJson = document.getElementById('health-json');
             const lookupForm = document.getElementById('lookup-form');
             const lookupInput = document.getElementById('lookup-input');
             const lookupResult = document.getElementById('lookup-result');
+            const previewForm = document.getElementById('preview-form');
+            const previewCatalog = document.getElementById('preview-catalog');
+            const previewQuery = document.getElementById('preview-query');
+            const previewSfw = document.getElementById('preview-sfw');
+            const previewResult = document.getElementById('preview-result');
+            const localMappingsBadge = document.getElementById('local-mappings-badge');
+            const localMappingsList = document.getElementById('local-mappings-list');
+            const localMappingForm = document.getElementById('local-mapping-form');
+            const lmMal = document.getElementById('lm-mal');
+            const lmSimkl = document.getElementById('lm-simkl');
+            const lmAp = document.getElementById('lm-ap');
             const summaryDb = document.getElementById('summary-db');
             const summaryDatasets = document.getElementById('summary-datasets');
             const summarySettings = document.getElementById('summary-settings');
@@ -557,6 +653,7 @@
                 { id: 'kitsu', name: 'Kitsu', desc: 'Public username only (no password)' },
             ];
             const OPTIONAL_SETTINGS = new Set([
+                'anilist:redirectUri',
                 'trakt:clientSecret',
                 'trakt:redirectUri',
                 'mal:clientSecret',
@@ -565,6 +662,7 @@
             const SETTING_DESCRIPTIONS = {
                 'anilist:clientId': 'Required to link AniList and read your anime lists.',
                 'anilist:clientSecret': 'Required — AniList requires a secret when exchanging the authorization code.',
+                'anilist:redirectUri': 'Optional — defaults to https://anilist.co/api/v2/oauth/pin. Set to http(s)://<host>/callback for one-click auto-complete.',
                 'trakt:clientId': 'Required to start Trakt device linking and call Trakt endpoints.',
                 'trakt:clientSecret': 'Optional — deprecated by Trakt for device apps; only needed if your app requires it on refresh.',
                 'trakt:redirectUri': 'Optional — defaults to urn:ietf:wg:oauth:2.0:oob. Set this only if your Trakt app registers a different URL (e.g. Production https://).',
@@ -860,7 +958,7 @@
                     const handle = data && typeof data.handle === 'string' ? data.handle : '';
                     if (!handle) { showStatus('Could not start link flow.', 'error'); return; }
                     stopFlow(provider);
-                    const mode = provider === 'mal'
+                    const mode = (provider === 'mal' || (provider === 'anilist' && data && data.auth && data.auth.autoCallback))
                         ? 'callback'
                         : (provider === 'anilist' || provider === 'kitsu') ? 'manual' : 'poll';
                     const state = {
@@ -869,7 +967,7 @@
                         auth: (data && data.auth) || {},
                         mode,
                         note: mode === 'callback'
-                            ? 'Open MyAnimeList, click Allow, and this card will switch to Connected automatically.'
+                            ? 'Approve access in the new tab and this card will switch to Connected automatically.'
                             : mode === 'poll'
                                 ? 'Waiting for approval — polling automatically.'
                                 : '',
@@ -1146,6 +1244,7 @@
                         : 'Clear ' + pendingAccountHandles.length + ' pending';
                     const linkedCount = entries.filter((entry) => entry && entry.status === 'linked').length;
                     summaryAccounts.textContent = linkedCount + ' linked';
+                    combinedManifestBtn.hidden = linkedCount < 2;
                     renderProviders();
                 } catch {
                     showStatus('Could not reach the accounts API.', 'error');
@@ -1187,6 +1286,82 @@
                 }
             };
 
+            let localMappingsRows = [];
+
+            const formatBytes = (bytes) => {
+                if (!Number.isFinite(bytes) || bytes < 0) return '—';
+                if (bytes < 1024) return bytes + ' B';
+                if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+                return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
+            };
+
+            const loadCacheStats = async () => {
+                if (!token) { cacheStatsEl.textContent = 'Unlock to inspect cache usage.'; return; }
+                try {
+                    const response = await api('/api/stats', { method: 'POST' });
+                    if (!response.ok) { cacheStatsEl.textContent = failure('Could not load cache stats', response); return; }
+                    const data = await response.json();
+                    const count = Number.isFinite(data.entries) ? data.entries.toLocaleString() : '—';
+                    const size = formatBytes(data.bytes);
+                    const age = Number.isFinite(data.oldest_age_seconds) ? Math.round(data.oldest_age_seconds / 3600) + 'h oldest' : '';
+                    cacheStatsEl.textContent = count + ' entries · ' + size + (age ? ' · ' + age : '');
+                } catch {
+                    cacheStatsEl.textContent = 'Could not reach /api/stats.';
+                }
+            };
+
+            const renderLocalMappings = () => {
+                localMappingsList.textContent = '';
+                localMappingsBadge.textContent = token ? localMappingsRows.length + ' rows' : '—';
+                if (!token) return;
+                if (!localMappingsRows.length) {
+                    const p = document.createElement('p');
+                    p.className = 'empty-hint';
+                    p.textContent = 'No custom overrides yet.';
+                    localMappingsList.append(p);
+                    return;
+                }
+                localMappingsRows.forEach((row, index) => {
+                    const el = document.createElement('div');
+                    el.className = 'mapping-row';
+                    const parts = ['mal:' + row.malId];
+                    if (row.simklId) parts.push('simkl:' + row.simklId);
+                    if (row.animePlanetSlug) parts.push('animeplanet:' + row.animePlanetSlug);
+                    const label = document.createElement('span');
+                    label.textContent = parts.join(' ↔ ');
+                    const rm = button('Remove', 'link-button', async () => {
+                        const next = localMappingsRows.filter((_, i) => i !== index);
+                        await saveLocalMappings(next);
+                    });
+                    el.append(label, rm);
+                    localMappingsList.append(el);
+                });
+            };
+
+            const loadLocalMappings = async () => {
+                if (!token) { localMappingsRows = []; renderLocalMappings(); return; }
+                try {
+                    const response = await api('/api/local-mappings/list', { method: 'POST' });
+                    if (!response.ok) return;
+                    const data = unwrap(await readJson(response));
+                    localMappingsRows = Array.isArray(data) ? data : [];
+                    renderLocalMappings();
+                } catch { /* ignore */ }
+            };
+
+            const saveLocalMappings = async (rows) => {
+                const response = await api('/api/local-mappings', {
+                    method: 'PUT',
+                    body: JSON.stringify({ rows }),
+                });
+                if (!response.ok) { showStatus(failure('Could not save local mappings', response), 'error'); return false; }
+                const data = unwrap(await readJson(response));
+                localMappingsRows = Array.isArray(data) ? data : [];
+                renderLocalMappings();
+                showStatus('Local overrides saved and applied.', 'ok');
+                return true;
+            };
+
             const unlock = () => {
                 token = tokenInput.value.trim();
                 tokenStore.write(token);
@@ -1195,6 +1370,8 @@
                     showStatus('', '');
                     loadSettings();
                     loadAccounts();
+                    loadCacheStats();
+                    loadLocalMappings();
                 }
             };
             const lock = () => {
@@ -1205,6 +1382,8 @@
                 showStatus('Token cleared from this tab.', '');
                 loadSettings();
                 loadAccounts();
+                loadCacheStats();
+                loadLocalMappings();
             };
 
             tokenSave.addEventListener('click', unlock);
@@ -1213,6 +1392,80 @@
             tokenLock.addEventListener('click', lock);
             providersReload.addEventListener('click', () => { loadSettings(); loadAccounts(); });
             accountsClearPending.addEventListener('click', clearPendingAccounts);
+            cacheReload.addEventListener('click', loadCacheStats);
+            cachePrune.addEventListener('click', async () => {
+                if (!token) { showStatus('Enter your ADMIN_TOKEN to prune the cache.', 'error'); return; }
+                cachePrune.disabled = true;
+                try {
+                    const response = await api('/api/cache/prune', { method: 'POST' });
+                    if (!response.ok) { showStatus(failure('Cache prune failed', response), 'error'); return; }
+                    const body = await response.json().catch(() => ({}));
+                    showStatus('Pruned ' + (body.removed ?? 0) + ' expired cache rows.', 'ok');
+                    await loadCacheStats();
+                } finally { cachePrune.disabled = false; }
+            });
+            cacheClear.addEventListener('click', async () => {
+                if (!token) { showStatus('Enter your ADMIN_TOKEN to clear the cache.', 'error'); return; }
+                if (!window.confirm('Clear all cached API responses? (Settings and linked accounts are kept.)')) return;
+                cacheClear.disabled = true;
+                try {
+                    const response = await api('/api/cache/clear', { method: 'POST' });
+                    if (!response.ok) { showStatus(failure('Cache clear failed', response), 'error'); return; }
+                    showStatus('Cache cleared.', 'ok');
+                    await loadCacheStats();
+                } finally { cacheClear.disabled = false; }
+            });
+            combinedManifestBtn.addEventListener('click', async () => {
+                combinedManifestBtn.disabled = true;
+                try {
+                    const response = await api('/api/accounts/combined-manifest-url', { method: 'POST' });
+                    const body = await response.json().catch(() => ({}));
+                    if (!response.ok) { showStatus(failure('Could not build combined manifest URL', response), 'error'); return; }
+                    const url = body && body.data && body.data.url;
+                    if (typeof url !== 'string' || !url) { showStatus('Combined manifest URL unavailable.', 'error'); return; }
+                    if (await copyText(url)) {
+                        showStatus('Combined manifest URL copied (' + (body.data.count || 0) + ' providers). Treat it like a password.', 'ok');
+                    } else {
+                        showManualCopy(combinedCopyHost, url);
+                        showStatus('Clipboard unavailable - copy the combined manifest URL below. Treat it like a password.', 'error');
+                    }
+                } finally { combinedManifestBtn.disabled = false; }
+            });
+            previewForm.addEventListener('submit', async (event) => {
+                event.preventDefault();
+                const id = previewCatalog.value;
+                const q = previewQuery.value.trim();
+                const extras = [];
+                if (q) extras.push('search=' + encodeURIComponent(q));
+                if (previewSfw.checked) extras.push('sfw=true');
+                const path = '/catalog/anime/' + encodeURIComponent(id) + (extras.length ? '/' + extras.join('&') : '') + '.json';
+                previewResult.hidden = false;
+                previewResult.textContent = 'Loading…';
+                try {
+                    const response = await fetch(basePath + path, { cache: 'no-store' });
+                    const payload = await response.json().catch(() => ({}));
+                    const metas = Array.isArray(payload.metas) ? payload.metas : [];
+                    const lines = ['HTTP ' + response.status + ' · ' + metas.length + ' items'];
+                    for (const meta of metas.slice(0, 5)) {
+                        lines.push('• ' + (meta.name || meta.id) + ' (' + meta.id + ')');
+                    }
+                    previewResult.textContent = lines.join('\n');
+                } catch {
+                    previewResult.textContent = 'Could not load catalog preview.';
+                }
+            });
+            localMappingForm.addEventListener('submit', async (event) => {
+                event.preventDefault();
+                if (!token) { showStatus('Enter your ADMIN_TOKEN to edit local mappings.', 'error'); return; }
+                const row = { malId: Number.parseInt(lmMal.value.trim(), 10) };
+                if (lmSimkl.value.trim()) row.simklId = Number.parseInt(lmSimkl.value.trim(), 10);
+                if (lmAp.value.trim()) row.animePlanetSlug = lmAp.value.trim().toLowerCase();
+                if (await saveLocalMappings([...localMappingsRows, row])) {
+                    lmMal.value = '';
+                    lmSimkl.value = '';
+                    lmAp.value = '';
+                }
+            });
             diagnosticsReload.addEventListener('click', (event) => {
                 event.preventDefault();
                 event.stopPropagation();
@@ -1278,6 +1531,8 @@
             if (token) {
                 loadSettings();
                 loadAccounts();
+                loadCacheStats();
+                loadLocalMappings();
             }
         })();
     </script>

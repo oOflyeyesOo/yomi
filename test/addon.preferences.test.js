@@ -236,6 +236,16 @@ test('encodePreferences writes deduped catalogs', () => {
   assert.deepEqual(decodePreferences(encodePreferences({ ...VALID, catalogs: ['a', 'a', 'b'] })).catalogs, ['a', 'b']);
 });
 
+test('accounts array round-trips uniquely and rejects mixing with account', () => {
+  const h1 = 'ya_' + 'a'.repeat(24);
+  const h2 = 'ya_' + 'b'.repeat(24);
+  const token = encodePreferences({ ...VALID, accounts: [h1, h2, h1] });
+  const decoded = decodePreferences(token);
+  assert.deepEqual(decoded.accounts, [h1, h2]);
+  assert.equal(decoded.account, null);
+  assert.throws(() => encodePreferences({ ...VALID, account: h1, accounts: [h2] }), TypeError);
+});
+
 // ---- configure.html codec -------------------------------------------------
 
 function loadConfigureCodec() {

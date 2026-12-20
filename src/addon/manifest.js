@@ -184,14 +184,48 @@ function publicOrigin(publicUrl, req) {
   return publicOriginFromValue(publicUrl) || requestOrigin(req);
 }
 
-function accountCatalogs() {
-  return [
-    { id: 'yomi-acct-watching', name: 'Watching', type: 'anime', extra: [{ name: 'skip' }] },
-    { id: 'yomi-acct-plan', name: 'Plan to Watch', type: 'anime', extra: [{ name: 'skip' }] },
-    { id: 'yomi-acct-completed', name: 'Completed', type: 'anime', extra: [{ name: 'skip' }] },
-    { id: 'yomi-acct-hold', name: 'On Hold', type: 'anime', extra: [{ name: 'skip' }] },
-    { id: 'yomi-acct-dropped', name: 'Dropped', type: 'anime', extra: [{ name: 'skip' }] },
-  ];
+const PROVIDER_DISPLAY = Object.freeze({
+  anilist: 'AniList',
+  trakt: 'Trakt',
+  simkl: 'Simkl',
+  mal: 'MAL',
+  kitsu: 'Kitsu',
+});
+
+const ACCOUNT_STATUSES = Object.freeze([
+  ['watching', 'Watching'],
+  ['plan', 'Plan to Watch'],
+  ['completed', 'Completed'],
+  ['hold', 'On Hold'],
+  ['dropped', 'Dropped'],
+]);
+
+function accountCatalogs(providers = null) {
+  if (!Array.isArray(providers) || providers.length === 0) {
+    return ACCOUNT_STATUSES.map(([status, label]) => ({
+      id: `yomi-acct-${status}`,
+      name: label,
+      type: 'anime',
+      extra: [{ name: 'skip' }],
+    }));
+  }
+  const out = [];
+  const seen = new Set();
+  for (const raw of providers) {
+    const id = typeof raw === 'string' ? raw : raw && raw.provider;
+    if (!id || !Object.prototype.hasOwnProperty.call(PROVIDER_DISPLAY, id) || seen.has(id)) continue;
+    seen.add(id);
+    const prefix = PROVIDER_DISPLAY[id];
+    for (const [status, label] of ACCOUNT_STATUSES) {
+      out.push({
+        id: `yomi-acct-${id}-${status}`,
+        name: `${prefix} · ${label}`,
+        type: 'anime',
+        extra: [{ name: 'skip' }],
+      });
+    }
+  }
+  return out;
 }
 
 /**

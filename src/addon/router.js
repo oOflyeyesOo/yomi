@@ -606,6 +606,37 @@ const ACCOUNT_CATALOG_STATUS = {
   'yomi-acct-dropped': 'dropped',
 };
 
+const ACCOUNT_STATUS_SET = new Set(['watching', 'plan', 'completed', 'hold', 'dropped']);
+const ACCOUNT_PROVIDER_SET = new Set(['anilist', 'trakt', 'simkl', 'mal', 'kitsu']);
+
+function parseAccountCatalog(id) {
+  if (typeof id !== 'string') return null;
+  if (Object.prototype.hasOwnProperty.call(ACCOUNT_CATALOG_STATUS, id)) {
+    return { provider: null, status: ACCOUNT_CATALOG_STATUS[id] };
+  }
+  const match = /^yomi-acct-([a-z]+)-([a-z]+)$/.exec(id);
+  if (!match) return null;
+  const [, provider, status] = match;
+  if (!ACCOUNT_PROVIDER_SET.has(provider) || !ACCOUNT_STATUS_SET.has(status)) return null;
+  return { provider, status };
+}
+
+function accountHandleFor(preferences, provider) {
+  if (!preferences || typeof preferences !== 'object') return null;
+  if (provider && Array.isArray(preferences.accounts)) {
+    for (const handle of preferences.accounts) {
+      try {
+        const account = accounts.get(handle);
+        if (account && account.status === 'linked' && account.provider === provider) return handle;
+      } catch {
+        // Ignore invalid/missing handles.
+      }
+    }
+    return null;
+  }
+  return typeof preferences.account === 'string' ? preferences.account : null;
+}
+
 // Account catalogs fan out one /full enrichment per returned row on top of the
 // provider list call. One request gets a total budget (list + enrichment) and a
 // small worker pool, so a slow provider or a huge library cannot hold the
@@ -715,8 +746,9 @@ async function handleAccountCatalog(res, catalog, ctx, extras, preferences) {
   // Capability URL: the opaque handle in the token authorizes read-only list
   // access. Every answer - empty, partial or failed - is private to the user.
   const sendPrivate = (body) => sendJson(res, 200, body, 'private, no-store');
-  const status = ACCOUNT_CATALOG_STATUS[catalog.id];
-  const handle = preferences && typeof preferences.account === 'string' ? preferences.account : null;
+  const parsed = parseAccountCatalog(catalog.id);
+  const status = parsed ? parsed.status : null;
+  const handle = parsed ? accountHandleFor(preferences, parsed.provider) : null;
   // Local exits first: no handle, an unknown status or a revoked account never
   // reaches a provider.
   if (!handle || !status || !accountStillLinked(handle)) return sendPrivate({ metas: [] });
@@ -775,7 +807,7 @@ async function handleAccountCatalog(res, catalog, ctx, extras, preferences) {
 async function handleCatalog(res, requestedType, id, extraSegment, query, preferences) {
   const prefs = preferences && typeof preferences === 'object' ? preferences : {};
   let catalog = CATALOGS.find((c) => c.id === id);
-  if (!catalog && Object.prototype.hasOwnProperty.call(ACCOUNT_CATALOG_STATUS, id)) {
+  if (!catalog && parseAccountCatalog(id)) {
     catalog = { id, type: requestedType === 'movie' ? 'movie' : 'series' };
   }
   if (!catalog || !catalogSelected(catalog, prefs)) return sendJson(res, 404, { metas: [] });
@@ -793,7 +825,7 @@ async function handleCatalog(res, requestedType, id, extraSegment, query, prefer
   };
 
   try {
-    if (Object.prototype.hasOwnProperty.call(ACCOUNT_CATALOG_STATUS, catalog.id)) {
+    if (parseAccountCatalog(catalog.id)) {
       return await handleAccountCatalog(res, catalog, ctx, extras, prefs);
     }
     if (catalog.discovery) {

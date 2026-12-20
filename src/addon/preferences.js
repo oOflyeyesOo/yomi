@@ -40,21 +40,24 @@ const PAGE_SIZES = [10, 20, 25];
 const ID_PREFERENCES = ['mal', 'kitsu', 'anilist'];
 const KEYS = ['catalogs', 'sfw', 'language', 'pageSize', 'idPreference'];
 const ACCOUNT_KEY = 'account';
+const ACCOUNTS_KEY = 'accounts';
+const MAX_ACCOUNTS = 5;
 
 const BASE64URL = /^[A-Za-z0-9_-]+$/;
 
 /**
  * Validate and normalize a preference object.
- * Returns a fresh object with the five required keys plus an account
- * handle (null when absent), or null.
- * Duplicate catalog ids are collapsed (first occurrence wins).
+ * Returns a fresh object with the five required keys plus an optional account
+ * handle (null when absent) and optional accounts array (null when absent),
+ * or null. Duplicate catalog ids are collapsed (first occurrence wins).
  */
 function validatePreferences(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
 
   const keys = Object.keys(value);
   if (keys.length > KEYS.length + 1) return null;
-  if (!keys.every((key) => key === ACCOUNT_KEY || KEYS.includes(key))) return null;
+  if (!keys.every((key) => key === ACCOUNT_KEY || key === ACCOUNTS_KEY || KEYS.includes(key))) return null;
+  if (keys.includes(ACCOUNT_KEY) && keys.includes(ACCOUNTS_KEY)) return null;
   if (!KEYS.every((key) => keys.includes(key))) return null;
 
   const { catalogs, sfw, language, pageSize, idPreference } = value;
@@ -78,7 +81,31 @@ function validatePreferences(value) {
   const account = keys.includes(ACCOUNT_KEY) ? value.account : undefined;
   if (account !== undefined && (typeof account !== 'string' || !ACCOUNT_HANDLE.test(account))) return null;
 
-  return { catalogs: ids, sfw, language, pageSize, idPreference, account: account === undefined ? null : account };
+  let accounts = undefined;
+  if (keys.includes(ACCOUNTS_KEY)) {
+    if (!Array.isArray(value.accounts) || value.accounts.length === 0 || value.accounts.length > MAX_ACCOUNTS) {
+      return null;
+    }
+    const seenAccounts = new Set();
+    accounts = [];
+    for (const handle of value.accounts) {
+      if (typeof handle !== 'string' || !ACCOUNT_HANDLE.test(handle)) return null;
+      if (seenAccounts.has(handle)) continue;
+      seenAccounts.add(handle);
+      accounts.push(handle);
+    }
+  }
+
+  const out = {
+    catalogs: ids,
+    sfw,
+    language,
+    pageSize,
+    idPreference,
+    account: account === undefined ? null : account,
+  };
+  if (accounts !== undefined) out.accounts = accounts;
+  return out;
 }
 
 /**
@@ -115,14 +142,17 @@ function decodePreferences(token) {
  */
 function encodePreferences(preferences) {
   let candidate = preferences;
-  if (candidate && typeof candidate === 'object' && !Array.isArray(candidate) && candidate.account === null) {
-    candidate = { ...candidate };
-    delete candidate.account;
+  if (candidate && typeof candidate === 'object' && !Array.isArray(candidate)) {
+    if (candidate.account === null || candidate.accounts === null) {
+      candidate = { ...candidate };
+      if (candidate.account === null) delete candidate.account;
+      if (candidate.accounts === null) delete candidate.accounts;
+    }
   }
   const value = validatePreferences(candidate);
   if (!value) throw new TypeError('Invalid Yomi preferences');
-  const { account, ...base } = value;
-  const payload = account === null ? base : value;
+  const { account, accounts, ...base } = value;
+  const payload = accounts ? { ...base, accounts } : account === null ? base : { ...base, account };
   return TOKEN_PREFIX + Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
 }
 

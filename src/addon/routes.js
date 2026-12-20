@@ -24,7 +24,21 @@ function publicUrlFor(settings) {
 
 // Account rows are only exposed while the account is linked: pending,
 // expired and errored rows have no usable list access.
-function linkedAccountCatalogs(handle, accounts) {
+function linkedAccountCatalogs(preferences, accounts) {
+  if (!preferences || typeof preferences !== 'object') return [];
+  if (Array.isArray(preferences.accounts) && preferences.accounts.length > 0) {
+    const linked = [];
+    for (const handle of preferences.accounts) {
+      try {
+        const account = accounts.get(handle);
+        if (account && account.status === 'linked') linked.push(account.provider);
+      } catch {
+        // Skip invalid/revoked handles.
+      }
+    }
+    return linked.length ? accountCatalogs(linked) : [];
+  }
+  const handle = preferences.account;
   if (typeof handle !== 'string' || !handle) return [];
   try {
     const account = accounts.get(handle);
@@ -123,7 +137,7 @@ function addonRoutes({ manifest, state, handler, settings = null, accountStore =
   });
   addon.get('/manifest.json', (req, res) => {
     const base = { ...manifest, idPrefixes: prefixesFor(state.crosswalk, state.localMappings, state.idIndex) };
-    const extra = linkedAccountCatalogs(req.preferences && req.preferences.account, accounts);
+    const extra = linkedAccountCatalogs(req.preferences, accounts);
     res
       .set('Cache-Control', 'no-store')
       .json(buildManifest(base, req, req.preferences, publicUrlFor(settings), { accountCatalogs: extra }));
@@ -132,7 +146,7 @@ function addonRoutes({ manifest, state, handler, settings = null, accountStore =
   // catalogs by the token's own selection, so the editor cannot rebuild its
   // list from that response alone. Account rows follow the same linked gate.
   addon.get('/configure/catalogs.json', (req, res) => {
-    const extra = linkedAccountCatalogs(req.preferences && req.preferences.account, accounts);
+    const extra = linkedAccountCatalogs(req.preferences, accounts);
     const full = buildManifest(manifest, null, null, null, { accountCatalogs: extra });
     res.set('Cache-Control', 'no-store').json({ catalogs: full ? full.catalogs : [] });
   });

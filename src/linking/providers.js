@@ -60,12 +60,13 @@ function isHttpsUrl(value) {
   return typeof value === 'string' && /^https:\/\/[^\s]+$/.test(value);
 }
 
-function anilistAuthorizeUrl(clientId) {
+function anilistAuthorizeUrl(clientId, redirectUri, state) {
   const params = new URLSearchParams({
     client_id: clientId,
     response_type: 'code',
-    redirect_uri: PROVIDERS.anilist.redirectUri,
+    redirect_uri: redirectUri || PROVIDERS.anilist.redirectUri,
   });
+  if (state) params.set('state', state);
   return `${PROVIDERS.anilist.authorizeUrl}?${params.toString()}`;
 }
 
