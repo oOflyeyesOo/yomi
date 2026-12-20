@@ -280,17 +280,17 @@
         .setting {
             display: flex;
             flex-direction: column;
-            gap: 6px;
-            padding: 10px 12px;
+            gap: 8px;
+            padding: 14px;
             border: 1px solid var(--line);
-            border-radius: 8px;
+            border-radius: 10px;
             background: var(--surface-2);
         }
         .setting-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-        .setting-name { font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
-        .setting-optional { font-size: .75rem; color: var(--faint); }
-        .setting-help { margin: 0; font-size: .8rem; line-height: 1.4; color: var(--muted); }
-        .setting-controls { display: flex; flex-wrap: wrap; gap: 8px; }
+        .setting-name { font-size: .9rem; font-weight: 600; color: var(--text); letter-spacing: -.01em; }
+        .setting-optional { font-size: .72rem; color: var(--faint); margin-left: auto; }
+        .setting-help { margin: 0; font-size: .8rem; line-height: 1.45; color: var(--muted); }
+        .setting-controls { display: flex; flex-wrap: wrap; gap: 8px; margin-top: auto; padding-top: 2px; }
         .setting-controls input { flex: 1 1 200px; }
 
         /* Account inline copy box */
@@ -754,7 +754,7 @@
             </div>
             <div class="panel-card">
                 <div class="section-head" style="margin: 0;">
-                    <h2 id="diagnostics-title">Diagnostics (/health)</h2>
+                    <h2 id="diagnostics-title">Server diagnostics</h2>
                     <button id="diagnostics-reload" class="link-button" type="button">Reload</button>
                 </div>
                 <pre id="health-json" class="health-json" tabindex="0" aria-label="Health JSON">Loading…</pre>
@@ -874,6 +874,25 @@
                 'mal:clientSecret',
                 'mal:redirectUri',
             ]);
+            const SETTING_LABELS = {
+                'anilist:clientId': 'Client ID',
+                'anilist:clientSecret': 'Client Secret',
+                'anilist:redirectUri': 'Redirect URL',
+                'trakt:clientId': 'Client ID',
+                'trakt:clientSecret': 'Client Secret',
+                'trakt:redirectUri': 'Redirect URL',
+                'simkl:clientId': 'Client ID',
+                'mal:clientId': 'Client ID',
+                'mal:clientSecret': 'Client Secret',
+                'mal:redirectUri': 'Redirect URL',
+                'fanart:apiKey': 'FanArt.tv API Key',
+                'lumiere:apiBase': 'LumiereDB Base URL',
+                'tmdb:token': 'TMDB Read Token',
+                'tvdb:apiKey': 'TVDB API Key',
+                'yomi:publicUrl': 'Public URL',
+                'yomi:posterUrlTemplate': 'Poster URL Template',
+            };
+            const settingLabel = (name) => SETTING_LABELS[name] || name;
             const SETTING_DESCRIPTIONS = {
                 'anilist:clientId': 'Required to link AniList and read your anime lists.',
                 'anilist:clientSecret': 'Required — AniList requires a secret when exchanging the authorization code.',
@@ -996,34 +1015,38 @@
             };
 
             const setSetting = async (name, input) => {
+                const label = settingLabel(name);
                 const value = input.value.trim();
-                if (!value) { showStatus('Enter a value for ' + name + ' first.', 'error'); return; }
+                if (!value) { showStatus('Enter a value for ' + label + ' first.', 'error'); return; }
                 const response = await api('/api/settings/' + encodeURIComponent(name), {
                     method: 'PUT',
                     body: JSON.stringify({ value }),
                 });
-                if (!response.ok) { showStatus(failure('Could not save ' + name, response), 'error'); return; }
+                if (!response.ok) { showStatus(failure('Could not save ' + label, response), 'error'); return; }
                 input.value = '';
-                showStatus(name + ' saved.', 'ok');
+                showStatus(label + ' saved.', 'ok');
                 await loadSettings();
             };
 
             const deleteSetting = async (name) => {
+                const label = settingLabel(name);
                 const response = await api('/api/settings/' + encodeURIComponent(name), { method: 'DELETE' });
-                if (!response.ok) { showStatus(failure('Could not delete ' + name, response), 'error'); return; }
-                showStatus(name + ' deleted; it now falls back to the environment.', 'ok');
+                if (!response.ok) { showStatus(failure('Could not delete ' + label, response), 'error'); return; }
+                showStatus(label + ' deleted; it now falls back to the environment.', 'ok');
                 await loadSettings();
             };
 
             const renderSettingRow = (entry) => {
                 const item = document.createElement('div');
                 item.className = 'setting';
+                const label = settingLabel(entry.name);
 
                 const head = document.createElement('div');
                 head.className = 'setting-head';
-                const name = document.createElement('code');
+                const name = document.createElement('span');
                 name.className = 'setting-name';
-                name.textContent = entry.name;
+                name.textContent = label;
+                name.title = entry.name;
                 const source = typeof entry.source === 'string' && entry.source ? entry.source : 'unknown';
                 const sourceClass = entry.set ? 'stored' : (source === 'env' ? 'env' : 'default');
                 const badge = document.createElement('span');
@@ -1033,7 +1056,7 @@
                 if (OPTIONAL_SETTINGS.has(entry.name)) {
                     const opt = document.createElement('span');
                     opt.className = 'setting-optional';
-                    opt.textContent = 'optional';
+                    opt.textContent = 'Optional';
                     head.append(opt);
                 }
 
@@ -1053,7 +1076,7 @@
                 input.autocomplete = 'off';
                 input.spellcheck = false;
                 input.placeholder = entry.set ? 'Stored — enter a new value to replace' : 'Not stored';
-                input.setAttribute('aria-label', 'New value for ' + entry.name);
+                input.setAttribute('aria-label', 'New value for ' + label);
                 input.addEventListener('keydown', (event) => {
                     if (event.key === 'Enter') setSetting(entry.name, input);
                 });
