@@ -44,6 +44,16 @@ const SEARCH_EXTRA = [{ name: 'search', isRequired: true }, { name: 'skip' }];
 // `sfw` is forwarded to the Jikan-compatible API where it is supported;
 // top/anime has no sfw view, so sfwViaSearch swaps in the equivalent /anime
 // query (sfw=true, same identity, no genre).
+const DECADE_RANGES = Object.freeze({
+  '2020s': { start: '2020-01-01', end: '2029-12-31' },
+  '2010s': { start: '2010-01-01', end: '2019-12-31' },
+  '2000s': { start: '2000-01-01', end: '2009-12-31' },
+  '1990s': { start: '1990-01-01', end: '1999-12-31' },
+  '1980s': { start: '1980-01-01', end: '1989-12-31' },
+  classic: { start: '1917-01-01', end: '1979-12-31' },
+});
+const DECADE_EXTRA = [{ name: 'decade', options: ['2020s', '2010s', '2000s', '1990s', '1980s', 'Classic'] }];
+
 const CATALOGS = [
   {
     id: 'yomi-top-airing',
@@ -58,7 +68,7 @@ const CATALOGS = [
     id: 'yomi-popular',
     name: 'Yomi Most Popular',
     type: 'anime',
-    extra: GENRE_EXTRA,
+    extra: [...GENRE_EXTRA, ...DECADE_EXTRA],
     path: (page) => `/top/anime?filter=bypopularity&page=${page}&limit=${CATALOG_PAGE_SIZE}`,
     genreQuery: { order_by: 'members' },
     sfwViaSearch: true,
@@ -67,7 +77,7 @@ const CATALOGS = [
     id: 'yomi-rating',
     name: 'Yomi Highest Rated',
     type: 'anime',
-    extra: GENRE_EXTRA,
+    extra: [...GENRE_EXTRA, ...DECADE_EXTRA],
     path: (page) => `/top/anime?page=${page}&limit=${CATALOG_PAGE_SIZE}`,
     genreQuery: { order_by: 'score' },
     sfwViaSearch: true,
@@ -76,7 +86,7 @@ const CATALOGS = [
     id: 'yomi-top-movie',
     name: 'Yomi Top Movies',
     type: 'movie',
-    extra: GENRE_EXTRA,
+    extra: [...GENRE_EXTRA, ...DECADE_EXTRA],
     path: (page) => `/top/anime?type=movie&page=${page}&limit=${CATALOG_PAGE_SIZE}`,
     genreQuery: { type: 'movie', order_by: 'score' },
     sfwViaSearch: true,
@@ -293,18 +303,35 @@ async function resolveGenreId(name) {
 
 // Genre browsing and sfw browsing of ranked catalogs go through /anime, so
 // carry the catalog's identity (type/status/order) into that query.
-function identitySearchPath(catalog, page, sfw, genreId) {
+function identitySearchPath(catalog, page, sfw, genreId, decadeRange = null) {
   const identity = catalog.genreQuery || {};
   const params = new URLSearchParams();
   if (genreId) params.set('genres', String(genreId));
   if (identity.type) params.set('type', identity.type);
   if (identity.status) params.set('status', identity.status);
+  if (decadeRange) {
+    params.set('start_date', decadeRange.start);
+    params.set('end_date', decadeRange.end);
+  }
   params.set('order_by', identity.order_by || 'members');
   params.set('sort', identity.sort || 'desc');
   if (sfw) params.set('sfw', 'true');
   params.set('page', String(page));
   params.set('limit', String(CATALOG_PAGE_SIZE));
   return `/anime?${params.toString()}`;
+}
+
+function dedupeGrouped(metas, preferences) {
+  if (!preferences || preferences.seasonGrouping !== 'grouped') return metas;
+  const seen = new Set();
+  const out = [];
+  for (const meta of metas) {
+    if (!meta || !meta.id) continue;
+    if (seen.has(meta.id)) continue;
+    seen.add(meta.id);
+    out.push(meta);
+  }
+  return out;
 }
 
 function searchPathFor(catalog, term, page, sfw) {
@@ -329,7 +356,7 @@ async function sendYomiCatalog(res, ctx, pathForPage) {
     },
     { skip: ctx.skip, pageSize: CATALOG_PAGE_SIZE, windowSize: ctx.windowSize }
   );
-  const metas = entries.map((entry) => previewOf(entry, ctx)).filter(Boolean);
+  const metas = dedupeGrouped(entries.map((entry) => previewOf(entry, ctx)).filter(Boolean), ctx.preferences);
   return sendJson(res, 200, { metas }, CATALOG_CACHE);
 }
 
@@ -594,7 +621,7 @@ async function handleDiscoveryCatalog(res, catalog, ctx, extras, sfw) {
     },
     { skip: ctx.skip, pageSize, windowSize: ctx.windowSize }
   );
-  const metas = entries.map((entry) => previewOf(entry, ctx)).filter(Boolean);
+  const metas = dedupeGrouped(entries.map((entry) => previewOf(entry, ctx)).filter(Boolean), ctx.preferences);
   return sendJson(res, 200, { metas }, CATALOG_CACHE);
 }
 
@@ -804,11 +831,52 @@ async function handleAccountCatalog(res, catalog, ctx, extras, preferences) {
  *   over the request extra, pageSize caps the returned window to 10/20/25,
  *   and language/idPreference reach the preview mappers.
  */
+const { fetchCustomListItems } = require('./customLists');
+const CUSTOM_LIST_CACHE = new Map();
+const CUSTOM_LIST_TTL_MS = 30 * 60 * 1000;
+
+async function handleCustomListCatalog(res, catalog, ctx) {
+  const lists = Array.isArray(state.customLists) ? state.customLists : [];
+  const list = lists.find((entry) => `yomi-list-${entry.slug}` === catalog.id);
+  if (!list) return sendJson(res, 404, { metas: [] });
+  const cacheKey = `${list.slug}:${list.url}`;
+  const cached = CUSTOM_LIST_CACHE.get(cacheKey);
+  let items;
+  if (cached && Date.now() - cached.at < CUSTOM_LIST_TTL_MS) {
+    items = cached.items;
+  } else {
+    let traktClientId = null;
+    try {
+      const settings = require('../settings');
+      traktClientId = settings.resolve('trakt:clientId', process.env.TRAKT_CLIENT_ID || '').value || null;
+    } catch {
+      traktClientId = process.env.TRAKT_CLIENT_ID || null;
+    }
+    try {
+      items = await fetchCustomListItems(list, { traktClientId });
+    } catch {
+      items = [];
+    }
+    CUSTOM_LIST_CACHE.set(cacheKey, { at: Date.now(), items });
+  }
+  const start = ctx.skip || 0;
+  const limit = ctx.windowSize || CATALOG_PAGE_SIZE;
+  const slice = items.slice(start, start + limit).map((item) => ({
+    ...item,
+    type: ctx.type || item.type,
+  }));
+  return sendJson(res, 200, { metas: slice }, CATALOG_CACHE);
+}
+
 async function handleCatalog(res, requestedType, id, extraSegment, query, preferences) {
   const prefs = preferences && typeof preferences === 'object' ? preferences : {};
   let catalog = CATALOGS.find((c) => c.id === id);
+  const isCustomList = typeof id === 'string' && id.startsWith('yomi-list-');
   if (!catalog && parseAccountCatalog(id)) {
     catalog = { id, type: requestedType === 'movie' ? 'movie' : 'series' };
+  }
+  if (!catalog && isCustomList) {
+    catalog = { id, type: requestedType === 'movie' ? 'movie' : 'series', customList: true };
   }
   if (!catalog || !catalogSelected(catalog, prefs)) return sendJson(res, 404, { metas: [] });
   // AIOStreams forwards type overrides for a known catalog id; echo the
@@ -825,6 +893,9 @@ async function handleCatalog(res, requestedType, id, extraSegment, query, prefer
   };
 
   try {
+    if (catalog.customList) {
+      return await handleCustomListCatalog(res, catalog, ctx);
+    }
     if (parseAccountCatalog(catalog.id)) {
       return await handleAccountCatalog(res, catalog, ctx, extras, prefs);
     }
@@ -837,10 +908,17 @@ async function handleCatalog(res, requestedType, id, extraSegment, query, prefer
     if (catalog.search) {
       return await handleSearchCatalog(res, catalog, ctx, extras, sfw);
     }
-    if (extras.genre && catalog.genreQuery) {
-      const genreId = await resolveGenreId(extras.genre);
-      if (!genreId) return sendJson(res, 200, { metas: [] });
-      return await sendYomiCatalog(res, ctx, (page) => identitySearchPath(catalog, page, sfw, genreId));
+    const decadeKey = typeof extras.decade === 'string' ? extras.decade.trim().toLowerCase() : '';
+    const decadeRange = decadeKey && Object.prototype.hasOwnProperty.call(DECADE_RANGES, decadeKey)
+      ? DECADE_RANGES[decadeKey]
+      : null;
+    if ((extras.genre || decadeRange) && catalog.genreQuery) {
+      let genreId = null;
+      if (extras.genre) {
+        genreId = await resolveGenreId(extras.genre);
+        if (!genreId) return sendJson(res, 200, { metas: [] });
+      }
+      return await sendYomiCatalog(res, ctx, (page) => identitySearchPath(catalog, page, sfw, genreId, decadeRange));
     }
     if (catalog.anilistSort) {
       return await sendAnilistCatalog(res, catalog, ctx, sfw);

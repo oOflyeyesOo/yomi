@@ -12,6 +12,7 @@ const refreshModule = require('./refresh');
 const { startNightlyRefresh, readIdIndex, getRefreshStatus } = refreshModule;
 const { createAliasIndex } = require('./aliasIndex');
 const { loadLocalMappings } = require('./localMappings');
+const { readCustomLists } = require('./customLists');
 const { ANIME_META_DATA_DIR: DATA_DIR } = require('../config');
 
 function readJsonIfExists(filePath) {
@@ -67,6 +68,8 @@ const state = {
   // idPrefixes; startup only, refresh never replaces them. The operator JSON
   // dataset is optional, so an empty result is a valid "not configured".
   localMappings: loadLocalMappings(DATA_DIR),
+  // Operator-configured custom external lists (MDBList / public Trakt lists).
+  customLists: readCustomLists(DATA_DIR),
 };
 try {
   state.datasetUpdatedAt = fs.statSync(dataCrosswalkPath).mtime.toISOString();

@@ -1109,6 +1109,32 @@ app.put('/api/local-mappings', requireAdminApi, jsonBody, (req, res) => {
   }
 });
 
+// Operator-managed custom external lists (MDBList / public Trakt lists).
+app.post('/api/custom-lists/list', requireAdminApi, (_req, res) => {
+  res.set('Cache-Control', 'no-store');
+  const { ANIME_META_DATA_DIR } = require('./config');
+  const { readCustomLists } = require('./addon/customLists');
+  res.json({ data: readCustomLists(ANIME_META_DATA_DIR) });
+});
+
+app.put('/api/custom-lists', requireAdminApi, jsonBody, (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  const rows = req.body && typeof req.body === 'object' ? req.body.rows : undefined;
+  const { ANIME_META_DATA_DIR } = require('./config');
+  const { writeCustomLists } = require('./addon/customLists');
+  const { state: addonState } = require('./addon/state');
+  try {
+    const clean = writeCustomLists(ANIME_META_DATA_DIR, rows);
+    addonState.customLists = clean;
+    return res.json({ data: clean });
+  } catch (err) {
+    if (err && err.code === 'INVALID_CUSTOM_LISTS') {
+      return sendJsonError(res, 400, 'BadRequestException', err.message);
+    }
+    return sendJsonError(res, 500, 'Exception', 'Could not save custom lists');
+  }
+});
+
 // ---- Auto-load endpoints from src/api -------------------------------------
 // To extend the API, drop a new file into src/api exporting
 // function(v4Router) { v4Router.get(...) }.

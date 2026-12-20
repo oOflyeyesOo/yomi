@@ -389,12 +389,29 @@ async function resolveTitleId(state, input) {
  */
 function preferredPreview(state, preview, preferences) {
   if (!preview || typeof preview !== 'object' || Array.isArray(preview)) return preview;
-  const preference = preferences && preferences.idPreference;
-  if (preference !== 'kitsu' && preference !== 'anilist') return preview;
   const match = /^mal:(\d+)$/.exec(typeof preview.id === 'string' ? preview.id : '');
   if (!match) return preview;
   const malId = Number.parseInt(match[1], 10);
   const crosswalk = crosswalkOf(state);
+
+  // When grouped season mode is enabled, prefer a show-level IMDb tt id when
+  // the crosswalk supplies one so sibling seasons collapse onto one entry.
+  if (preferences && preferences.seasonGrouping === 'grouped') {
+    const forward = crosswalkResolve(crosswalk, 'mal', malId);
+    const records = Array.isArray(forward && forward.candidates) ? forward.candidates : [];
+    const imdbIds = new Set();
+    for (const rec of records) {
+      const tt = rec && typeof rec.imdbId === 'string' ? rec.imdbId.trim().toLowerCase() : '';
+      if (/^tt\d+$/.test(tt)) imdbIds.add(tt);
+    }
+    if (imdbIds.size === 1) {
+      const [tt] = imdbIds;
+      return { ...preview, id: tt };
+    }
+  }
+
+  const preference = preferences && preferences.idPreference;
+  if (preference !== 'kitsu' && preference !== 'anilist') return preview;
   const forward = crosswalkResolve(crosswalk, 'mal', malId);
   const records = Array.isArray(forward && forward.candidates) ? forward.candidates : [];
   const target = agreedId(records, preference === 'kitsu' ? 'kitsuId' : 'anilistId');

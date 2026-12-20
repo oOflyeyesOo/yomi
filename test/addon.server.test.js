@@ -340,7 +340,7 @@ const lumiere = http.createServer((req, res) => {
   assert.ok(catalogIds.includes('anilist-trending') && catalogIds.includes('anilist-popular'));
   assert.ok(catalogIds.includes('yomi-search-series') && catalogIds.includes('yomi-search-movie'));
   const popular = r.body.catalogs.find((c) => c.id === 'yomi-popular');
-  assert.deepStrictEqual(popular.extra.map((e) => e.name), ['genre', 'skip']);
+  assert.deepStrictEqual(popular.extra.map((e) => e.name), ['genre', 'skip', 'decade']);
 
   // mal: meta — MAL's episode count is preserved, rich Kitsu episodes fill
   // the matching slots, and ids stay mal:

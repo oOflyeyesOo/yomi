@@ -532,7 +532,7 @@
                     <span id="builder-badge" class="badge">—</span>
                 </summary>
                 <div class="collapse-body">
-                    <div class="builder-grid">
+                    <div class="builder-grid" style="grid-template-columns: repeat(4, minmax(0, 1fr));">
                         <label class="builder-field">Title language
                             <select id="b-lang">
                                 <option value="english">English</option>
@@ -554,19 +554,32 @@
                                 <option value="anilist">AniList</option>
                             </select>
                         </label>
+                        <label class="builder-field">Season grouping
+                            <select id="b-grouping">
+                                <option value="separate">Separate (MAL)</option>
+                                <option value="grouped">Grouped (IMDb)</option>
+                            </select>
+                        </label>
                     </div>
                     <div class="builder-bar">
-                        <div style="display: flex; flex-wrap: wrap; gap: 12px; align-items: center;">
-                            <label class="sfw-check"><input id="b-sfw" type="checkbox">SFW only</label>
-                            <label class="sfw-check"><input id="b-include-accts" type="checkbox" checked>Include connected accounts</label>
-                        </div>
+                        <label class="sfw-check"><input id="b-sfw" type="checkbox">SFW only</label>
                         <div style="display: flex; gap: 10px;">
                             <button id="b-all" class="link-button" type="button">Select all</button>
                             <button id="b-none" class="link-button" type="button">Clear</button>
                         </div>
                     </div>
                     <div id="b-catalogs" class="catalog-checks" aria-label="Catalog selection"></div>
-                    <p id="b-acct-summary" class="acct-preview-note" hidden></p>
+                    <div id="b-acct-picker-wrap" hidden>
+                        <div class="builder-bar" style="margin-top: 2px;">
+                            <span class="empty-hint">Connected account lists</span>
+                            <div style="display: flex; gap: 10px;">
+                                <button id="b-acct-core" class="link-button" type="button">Watching + Plan</button>
+                                <button id="b-acct-all" class="link-button" type="button">All</button>
+                                <button id="b-acct-none" class="link-button" type="button">None</button>
+                            </div>
+                        </div>
+                        <div id="b-acct-checks" class="catalog-checks" style="margin-top: 6px; max-height: 180px;" aria-label="Connected account list selection"></div>
+                    </div>
                     <div class="builder-bar">
                         <span class="empty-hint">Builds a <code>y1-</code> manifest URL for AIOStreams, Stremio, or Nuvio.</span>
                         <button id="b-copy" class="action small" type="button">Copy manifest URL</button>
@@ -630,11 +643,39 @@
                         <option value="yomi-search">Anime Search</option>
                     </select>
                     <input id="preview-query" type="text" placeholder="Search (optional)" aria-label="Search query">
+                    <select id="preview-decade" aria-label="Decade filter">
+                        <option value="">Any decade</option>
+                        <option value="2020s">2020s</option>
+                        <option value="2010s">2010s</option>
+                        <option value="2000s">2000s</option>
+                        <option value="1990s">1990s</option>
+                        <option value="1980s">1980s</option>
+                        <option value="Classic">Classic</option>
+                    </select>
                     <label class="sfw-check"><input id="preview-sfw" type="checkbox">SFW</label>
                     <button class="action small secondary" type="submit">Preview</button>
                 </form>
                 <pre id="preview-result" class="lookup-result" hidden></pre>
             </div>
+        </section>
+
+        <section aria-labelledby="custom-lists-title">
+            <details id="custom-lists-details" class="collapse-panel">
+                <summary>
+                    <span class="collapse-title" id="custom-lists-title">Custom external lists (MDBList / Trakt)</span>
+                    <span id="custom-lists-badge" class="badge">—</span>
+                </summary>
+                <div class="collapse-body">
+                    <p class="empty-hint">Turn any MDBList URL or public Trakt list URL into a Yomi catalog row. Short ID is optional and auto-created from the list name.</p>
+                    <form id="custom-list-form" class="mapping-form">
+                        <input id="cl-name" type="text" placeholder="List name (e.g. Cozy Fantasy)" aria-label="Custom list name">
+                        <input id="cl-slug" type="text" placeholder="Short ID (optional)" aria-label="Short list identifier">
+                        <input id="cl-url" type="url" placeholder="https://mdblist.com/lists/... or https://trakt.tv/users/.../lists/..." aria-label="Custom list URL" style="flex: 2 1 240px;">
+                        <button class="action small" type="submit">Add list</button>
+                    </form>
+                    <div id="custom-lists-list" style="display: grid; gap: 6px;"></div>
+                </div>
+            </details>
         </section>
 
         <section aria-labelledby="local-mappings-title">
@@ -644,11 +685,11 @@
                     <span id="local-mappings-badge" class="badge">—</span>
                 </summary>
                 <div class="collapse-body">
-                    <p class="empty-hint">Manual Simkl ID or Anime-Planet slug → MAL ID overrides. Changes apply immediately without restarting.</p>
+                    <p class="empty-hint">Most anime match automatically via Fribb, Otaku-Mappings, and AniBridge. Only add an override here if a Simkl or Anime-Planet link fails to resolve in the ID lookup tester above. Example: MAL ID <code>1</code> ↔ Simkl ID <code>21107</code> or Anime-Planet URL name <code>cowboy-bebop</code> (the part after <code>anime-planet.com/anime/</code>). Changes apply immediately.</p>
                     <form id="local-mapping-form" class="mapping-form">
                         <input id="lm-mal" type="text" inputmode="numeric" placeholder="MAL ID (required)" aria-label="MAL ID">
                         <input id="lm-simkl" type="text" inputmode="numeric" placeholder="Simkl ID (optional)" aria-label="Simkl ID">
-                        <input id="lm-ap" type="text" placeholder="anime-planet-slug (optional)" aria-label="Anime-Planet slug">
+                        <input id="lm-ap" type="text" placeholder="Anime-Planet URL name (optional, e.g. cowboy-bebop)" aria-label="Anime-Planet URL name">
                         <button class="action small" type="submit">Add override</button>
                     </form>
                     <div id="local-mappings-list" style="display: grid; gap: 6px;"></div>
@@ -709,8 +750,15 @@
             const previewForm = document.getElementById('preview-form');
             const previewCatalog = document.getElementById('preview-catalog');
             const previewQuery = document.getElementById('preview-query');
+            const previewDecade = document.getElementById('preview-decade');
             const previewSfw = document.getElementById('preview-sfw');
             const previewResult = document.getElementById('preview-result');
+            const customListsBadge = document.getElementById('custom-lists-badge');
+            const customListsList = document.getElementById('custom-lists-list');
+            const customListForm = document.getElementById('custom-list-form');
+            const clName = document.getElementById('cl-name');
+            const clSlug = document.getElementById('cl-slug');
+            const clUrl = document.getElementById('cl-url');
             const localMappingsBadge = document.getElementById('local-mappings-badge');
             const localMappingsList = document.getElementById('local-mappings-list');
             const localMappingForm = document.getElementById('local-mapping-form');
@@ -720,10 +768,14 @@
             const bLang = document.getElementById('b-lang');
             const bSize = document.getElementById('b-size');
             const bIdPref = document.getElementById('b-idpref');
+            const bGrouping = document.getElementById('b-grouping');
             const bSfw = document.getElementById('b-sfw');
-            const bIncludeAccts = document.getElementById('b-include-accts');
             const bCatalogs = document.getElementById('b-catalogs');
-            const bAcctSummary = document.getElementById('b-acct-summary');
+            const bAcctPickerWrap = document.getElementById('b-acct-picker-wrap');
+            const bAcctChecks = document.getElementById('b-acct-checks');
+            const bAcctCore = document.getElementById('b-acct-core');
+            const bAcctAll = document.getElementById('b-acct-all');
+            const bAcctNone = document.getElementById('b-acct-none');
             const bAll = document.getElementById('b-all');
             const bNone = document.getElementById('b-none');
             const bCopy = document.getElementById('b-copy');
@@ -781,8 +833,8 @@
                 'mal:clientId': 'Required for MyAnimeList OAuth 2.0 + PKCE linking and list reads.',
                 'mal:clientSecret': 'Optional — only needed if your MAL app is a confidential client.',
                 'mal:redirectUri': 'Optional — defaults to http://localhost:3000/callback (auto-completes when pointed at this Yomi server).',
-                'fanart:apiKey': 'Optional — enables FanArt.tv clearlogos on title pages when a TVDB ID is known.',
-                'lumiere:apiBase': 'Optional — local LumiereDB base URL for filling missing IMDb IDs.',
+                'fanart:apiKey': 'Optional — clearlogos only (not posters). Skip if you use a dedicated poster addon.',
+                'lumiere:apiBase': 'Optional — local LumiereDB base URL. Fills missing IMDb IDs using exact normalized title, type, and year matching (never guesses).',
                 'tmdb:token': 'Optional — TMDB read token for supplemental metadata lookups.',
                 'tvdb:apiKey': 'Optional — TVDB API key for supplemental metadata lookups.',
                 'yomi:publicUrl': 'Optional — public origin (with optional proxy path prefix) used in manifest and capability URLs.',
@@ -1484,6 +1536,7 @@
                     loadAccounts();
                     loadCacheStats();
                     loadLocalMappings();
+                    loadCustomLists();
                 }
             };
             const lock = () => {
@@ -1496,6 +1549,7 @@
                 loadAccounts();
                 loadCacheStats();
                 loadLocalMappings();
+                loadCustomLists();
             };
 
             tokenSave.addEventListener('click', unlock);
@@ -1547,8 +1601,10 @@
                 event.preventDefault();
                 const id = previewCatalog.value;
                 const q = previewQuery.value.trim();
+                const decade = previewDecade.value;
                 const extras = [];
                 if (q) extras.push('search=' + encodeURIComponent(q));
+                if (decade) extras.push('decade=' + encodeURIComponent(decade));
                 if (previewSfw.checked) extras.push('sfw=true');
                 const path = '/catalog/anime/' + encodeURIComponent(id) + (extras.length ? '/' + extras.join('&') : '') + '.json';
                 previewResult.hidden = false;
@@ -1689,24 +1745,136 @@
             };
             const ACCT_SOURCE_NAMES = { anilist: 'AniList', trakt: 'Trakt', simkl: 'Simkl', mal: 'MAL', kitsu: 'Kitsu' };
 
-            const updateBuilderBadge = () => {
-                const linked = bIncludeAccts.checked ? linkedHandlesUniqueByProvider() : [];
-                const acctExtra = linked.length * 5;
-                const total = builderSelected.size + acctExtra;
-                bBadge.textContent = total + ' catalogs';
-                if (linked.length) {
-                    const labels = linked.map((e) => (ACCT_SOURCE_NAMES[e.provider] || e.provider) + ' (Watching, Plan, Completed, On Hold, Dropped)');
-                    bAcctSummary.hidden = false;
-                    bAcctSummary.textContent = 'Account lists included: ' + labels.join(' · ');
-                } else {
-                    bAcctSummary.hidden = true;
-                    bAcctSummary.textContent = '';
+            let customListsRows = [];
+            const builderAcctSelected = new Set(); // "yomi-acct-<provider>-<status>"
+            let builderAcctSeeded = false;
+
+            const renderCustomLists = () => {
+                customListsList.textContent = '';
+                customListsBadge.textContent = token ? customListsRows.length + ' lists' : '—';
+                if (!token) return;
+                if (!customListsRows.length) {
+                    const p = document.createElement('p');
+                    p.className = 'empty-hint';
+                    p.textContent = 'No custom lists configured yet.';
+                    customListsList.append(p);
+                    return;
                 }
+                customListsRows.forEach((row, index) => {
+                    const el = document.createElement('div');
+                    el.className = 'mapping-row';
+                    const label = document.createElement('span');
+                    label.textContent = row.name + ' (' + row.source.toUpperCase() + ' · yomi-list-' + row.slug + ')';
+                    const rm = button('Remove', 'link-button', async () => {
+                        await saveCustomLists(customListsRows.filter((_, i) => i !== index));
+                    });
+                    el.append(label, rm);
+                    customListsList.append(el);
+                });
+            };
+
+            const loadCustomLists = async () => {
+                if (!token) { customListsRows = []; renderCustomLists(); return; }
+                try {
+                    const response = await api('/api/custom-lists/list', { method: 'POST' });
+                    if (!response.ok) return;
+                    const data = unwrap(await readJson(response));
+                    customListsRows = Array.isArray(data) ? data : [];
+                    renderCustomLists();
+                    loadBuilderCatalogs();
+                } catch { /* ignore */ }
+            };
+
+            const saveCustomLists = async (rows) => {
+                const response = await api('/api/custom-lists', {
+                    method: 'PUT',
+                    body: JSON.stringify({ rows }),
+                });
+                if (!response.ok) { showStatus(failure('Could not save custom lists', response), 'error'); return false; }
+                const data = unwrap(await readJson(response));
+                customListsRows = Array.isArray(data) ? data : [];
+                renderCustomLists();
+                await loadBuilderCatalogs();
+                showStatus('Custom lists saved and added to the manifest builder.', 'ok');
+                return true;
+            };
+
+            customListForm.addEventListener('submit', async (event) => {
+                event.preventDefault();
+                if (!token) { showStatus('Enter your ADMIN_TOKEN to edit custom lists.', 'error'); return; }
+                const name = clName.value.trim();
+                const slug = (clSlug.value.trim() || name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')).slice(0, 48);
+                const url = clUrl.value.trim();
+                if (await saveCustomLists([...customListsRows, { name, slug, url }])) {
+                    clName.value = '';
+                    clSlug.value = '';
+                    clUrl.value = '';
+                }
+            });
+
+            const availableAccountListOptions = () => {
+                const linked = linkedHandlesUniqueByProvider();
+                const out = [];
+                for (const entry of linked) {
+                    const statuses = entry.provider === 'trakt'
+                        ? ACCT_STATUS_LABELS.filter(([s]) => s === 'watching' || s === 'plan' || s === 'completed')
+                        : ACCT_STATUS_LABELS;
+                    for (const [status, label] of statuses) {
+                        out.push({
+                            id: 'yomi-acct-' + entry.provider + '-' + status,
+                            provider: entry.provider,
+                            status,
+                            name: (ACCT_SOURCE_NAMES[entry.provider] || entry.provider) + ' · ' + label,
+                            source: ACCT_SOURCE_NAMES[entry.provider] || entry.provider,
+                        });
+                    }
+                }
+                return out;
+            };
+
+            const renderAccountPicker = () => {
+                const options = availableAccountListOptions();
+                if (!builderAcctSeeded && options.length) {
+                    for (const opt of options) {
+                        if (opt.status === 'watching' || opt.status === 'plan') builderAcctSelected.add(opt.id);
+                    }
+                    builderAcctSeeded = true;
+                }
+                bAcctPickerWrap.hidden = options.length === 0;
+                bAcctChecks.textContent = '';
+                for (const opt of options) {
+                    const label = document.createElement('label');
+                    label.className = 'catalog-check';
+                    const cb = document.createElement('input');
+                    cb.type = 'checkbox';
+                    cb.checked = builderAcctSelected.has(opt.id);
+                    cb.addEventListener('change', () => {
+                        if (cb.checked) builderAcctSelected.add(opt.id);
+                        else builderAcctSelected.delete(opt.id);
+                        updateBuilderBadge();
+                    });
+                    const span = document.createElement('span');
+                    span.textContent = opt.name;
+                    const src = document.createElement('span');
+                    src.className = 'cat-src';
+                    src.textContent = opt.source;
+                    label.append(cb, span, src);
+                    bAcctChecks.append(label);
+                }
+            };
+
+            const updateBuilderBadge = () => {
+                renderAccountPicker();
+                const options = availableAccountListOptions();
+                const acctCount = options.filter((o) => builderAcctSelected.has(o.id)).length;
+                const total = builderSelected.size + acctCount;
+                bBadge.textContent = total + ' catalogs';
             };
 
             const renderBuilderCatalogs = () => {
                 bCatalogs.textContent = '';
                 for (const cat of builderCatalogList) {
+                    if (typeof cat.id === 'string' && cat.id.startsWith('yomi-acct-')) continue;
                     const label = document.createElement('label');
                     label.className = 'catalog-check';
                     const cb = document.createElement('input');
@@ -1721,12 +1889,29 @@
                     span.textContent = cat.name || cat.id;
                     const src = document.createElement('span');
                     src.className = 'cat-src';
-                    src.textContent = CATALOG_SOURCES[cat.id] || 'Yomi';
+                    const customMatch = customListsRows.find((r) => 'yomi-list-' + r.slug === cat.id);
+                    src.textContent = customMatch ? customMatch.source.toUpperCase() : (CATALOG_SOURCES[cat.id] || 'Yomi');
                     label.append(cb, span, src);
                     bCatalogs.append(label);
                 }
                 updateBuilderBadge();
             };
+
+            bAcctCore.addEventListener('click', () => {
+                builderAcctSelected.clear();
+                for (const opt of availableAccountListOptions()) {
+                    if (opt.status === 'watching' || opt.status === 'plan') builderAcctSelected.add(opt.id);
+                }
+                updateBuilderBadge();
+            });
+            bAcctAll.addEventListener('click', () => {
+                for (const opt of availableAccountListOptions()) builderAcctSelected.add(opt.id);
+                updateBuilderBadge();
+            });
+            bAcctNone.addEventListener('click', () => {
+                builderAcctSelected.clear();
+                updateBuilderBadge();
+            });
 
             const loadBuilderCatalogs = async () => {
                 try {
@@ -1739,23 +1924,26 @@
             };
 
             bAll.addEventListener('click', () => {
-                for (const cat of builderCatalogList) builderSelected.add(cat.id);
+                for (const cat of builderCatalogList) {
+                    if (!(typeof cat.id === 'string' && cat.id.startsWith('yomi-acct-'))) builderSelected.add(cat.id);
+                }
                 renderBuilderCatalogs();
             });
             bNone.addEventListener('click', () => {
                 builderSelected.clear();
                 renderBuilderCatalogs();
             });
-            bIncludeAccts.addEventListener('change', updateBuilderBadge);
             bCopy.addEventListener('click', async () => {
-                const linked = bIncludeAccts.checked ? linkedHandlesUniqueByProvider() : [];
-                const catalogs = [...builderSelected];
-                for (const entry of linked) {
-                    for (const [status] of ACCT_STATUS_LABELS) {
-                        const id = 'yomi-acct-' + entry.provider + '-' + status;
-                        if (!catalogs.includes(id)) catalogs.push(id);
-                    }
-                }
+                const chosenAccountIds = availableAccountListOptions()
+                    .filter((opt) => builderAcctSelected.has(opt.id))
+                    .map((opt) => opt.id);
+                const chosenProviders = new Set(
+                    availableAccountListOptions()
+                        .filter((opt) => builderAcctSelected.has(opt.id))
+                        .map((opt) => opt.provider)
+                );
+                const linked = linkedHandlesUniqueByProvider().filter((e) => chosenProviders.has(e.provider));
+                const catalogs = [...builderSelected, ...chosenAccountIds];
                 const payload = {
                     catalogs: catalogs.slice(0, 64),
                     sfw: bSfw.checked,
@@ -1763,12 +1951,13 @@
                     pageSize: Number.parseInt(bSize.value, 10),
                     idPreference: bIdPref.value,
                 };
+                if (bGrouping.value === 'grouped') payload.seasonGrouping = 'grouped';
                 if (linked.length) payload.accounts = linked.map((e) => e.handle);
                 const url = location.origin + basePath + '/' + encodePrefToken(payload) + '/manifest.json';
                 if (await copyText(url)) {
                     showStatus(
                         linked.length
-                            ? 'Manifest URL copied (includes ' + linked.length + ' connected accounts). Treat it like a password.'
+                            ? 'Manifest URL copied (' + chosenAccountIds.length + ' account lists from ' + linked.length + ' providers). Treat it like a password.'
                             : 'Manifest URL copied.',
                         'ok'
                     );
@@ -1787,6 +1976,7 @@
                 loadAccounts();
                 loadCacheStats();
                 loadLocalMappings();
+                loadCustomLists();
             }
         })();
     </script>

@@ -313,6 +313,6 @@ test('default manifest is unaffected by configured requests', async () => {
   }
   assert.deepStrictEqual(
     before.body.catalogs.find((c) => c.id === 'yomi-popular').extra.map((e) => e.name),
-    ['genre', 'skip']
+    ['genre', 'skip', 'decade']
   );
 });

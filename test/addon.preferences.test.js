@@ -246,6 +246,14 @@ test('accounts array round-trips uniquely and rejects mixing with account', () =
   assert.throws(() => encodePreferences({ ...VALID, account: h1, accounts: [h2] }), TypeError);
 });
 
+test('seasonGrouping accepts separate/grouped and rejects invalid values', () => {
+  const groupedToken = encodePreferences({ ...VALID, seasonGrouping: 'grouped' });
+  assert.equal(decodePreferences(groupedToken).seasonGrouping, 'grouped');
+  const sepToken = encodePreferences({ ...VALID, seasonGrouping: 'separate' });
+  assert.equal(decodePreferences(sepToken).seasonGrouping, undefined);
+  assert.throws(() => encodePreferences({ ...VALID, seasonGrouping: 'franchise' }), TypeError);
+});
+
 // ---- configure.html codec -------------------------------------------------
 
 function loadConfigureCodec() {

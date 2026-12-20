@@ -2,6 +2,7 @@ const path = require('node:path');
 const express = require('express');
 const { decodePreferences } = require('./preferences');
 const { buildManifest, accountCatalogs } = require('./manifest');
+const { customListCatalogs } = require('./customLists');
 const { prefixesFor, titleIdOf } = require('./ids');
 const { resolveTitleId } = require('./resolution');
 
@@ -137,7 +138,10 @@ function addonRoutes({ manifest, state, handler, settings = null, accountStore =
   });
   addon.get('/manifest.json', (req, res) => {
     const base = { ...manifest, idPrefixes: prefixesFor(state.crosswalk, state.localMappings, state.idIndex) };
-    const extra = linkedAccountCatalogs(req.preferences, accounts);
+    const extra = [
+      ...linkedAccountCatalogs(req.preferences, accounts),
+      ...customListCatalogs(state.customLists),
+    ];
     res
       .set('Cache-Control', 'no-store')
       .json(buildManifest(base, req, req.preferences, publicUrlFor(settings), { accountCatalogs: extra }));
@@ -146,7 +150,10 @@ function addonRoutes({ manifest, state, handler, settings = null, accountStore =
   // catalogs by the token's own selection, so the editor cannot rebuild its
   // list from that response alone. Account rows follow the same linked gate.
   addon.get('/configure/catalogs.json', (req, res) => {
-    const extra = linkedAccountCatalogs(req.preferences, accounts);
+    const extra = [
+      ...linkedAccountCatalogs(req.preferences, accounts),
+      ...customListCatalogs(state.customLists),
+    ];
     const full = buildManifest(manifest, null, null, null, { accountCatalogs: extra });
     res.set('Cache-Control', 'no-store').json({ catalogs: full ? full.catalogs : [] });
   });

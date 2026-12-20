@@ -41,6 +41,8 @@ const ID_PREFERENCES = ['mal', 'kitsu', 'anilist'];
 const KEYS = ['catalogs', 'sfw', 'language', 'pageSize', 'idPreference'];
 const ACCOUNT_KEY = 'account';
 const ACCOUNTS_KEY = 'accounts';
+const SEASON_GROUPING_KEY = 'seasonGrouping';
+const SEASON_GROUPINGS = ['separate', 'grouped'];
 const MAX_ACCOUNTS = 5;
 
 const BASE64URL = /^[A-Za-z0-9_-]+$/;
@@ -48,15 +50,16 @@ const BASE64URL = /^[A-Za-z0-9_-]+$/;
 /**
  * Validate and normalize a preference object.
  * Returns a fresh object with the five required keys plus an optional account
- * handle (null when absent) and optional accounts array (null when absent),
- * or null. Duplicate catalog ids are collapsed (first occurrence wins).
+ * handle (null when absent) and optional accounts/seasonGrouping fields, or null.
+ * Duplicate catalog ids are collapsed (first occurrence wins).
  */
 function validatePreferences(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
 
   const keys = Object.keys(value);
-  if (keys.length > KEYS.length + 1) return null;
-  if (!keys.every((key) => key === ACCOUNT_KEY || key === ACCOUNTS_KEY || KEYS.includes(key))) return null;
+  const allowedOptional = new Set([ACCOUNT_KEY, ACCOUNTS_KEY, SEASON_GROUPING_KEY]);
+  if (keys.length > KEYS.length + 2) return null;
+  if (!keys.every((key) => allowedOptional.has(key) || KEYS.includes(key))) return null;
   if (keys.includes(ACCOUNT_KEY) && keys.includes(ACCOUNTS_KEY)) return null;
   if (!KEYS.every((key) => keys.includes(key))) return null;
 
@@ -96,6 +99,12 @@ function validatePreferences(value) {
     }
   }
 
+  let seasonGrouping = undefined;
+  if (keys.includes(SEASON_GROUPING_KEY)) {
+    if (!SEASON_GROUPINGS.includes(value.seasonGrouping)) return null;
+    seasonGrouping = value.seasonGrouping;
+  }
+
   const out = {
     catalogs: ids,
     sfw,
@@ -105,6 +114,7 @@ function validatePreferences(value) {
     account: account === undefined ? null : account,
   };
   if (accounts !== undefined) out.accounts = accounts;
+  if (seasonGrouping !== undefined) out.seasonGrouping = seasonGrouping;
   return out;
 }
 
@@ -151,8 +161,9 @@ function encodePreferences(preferences) {
   }
   const value = validatePreferences(candidate);
   if (!value) throw new TypeError('Invalid Yomi preferences');
-  const { account, accounts, ...base } = value;
+  const { account, accounts, seasonGrouping, ...base } = value;
   const payload = accounts ? { ...base, accounts } : account === null ? base : { ...base, account };
+  if (seasonGrouping && seasonGrouping !== 'separate') payload.seasonGrouping = seasonGrouping;
   return TOKEN_PREFIX + Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
 }
 

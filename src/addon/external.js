@@ -552,12 +552,21 @@ async function findImdbIdByTitle(title, year, options = {}) {
       const candidates = new Map();
       for (const query of [title, ...alternates.map((a) => a.query)]) {
         for (const item of await searchLumiere(base, query)) {
-          if (!item || typeof item.tconst !== 'string' || !/^tt\d+$/.test(item.tconst)) continue;
+          const tconst = item && typeof item.tconst === 'string' ? item.tconst.trim().toLowerCase() : '';
+          if (!/^tt\d+$/.test(tconst)) continue;
           if (!candidateTitles(item).some((name) => accepted.has(name))) continue;
-          candidates.set(item.tconst, item);
+          candidates.set(tconst, { ...item, tconst });
         }
-        const pick = pickImdbCandidate([...candidates.values()], yearKey, titleType);
-        if (pick) return pick;
+        // Only short-circuit early on an exact-year match (or unique undated
+        // match); let alternate titles run before accepting a ±1 year match.
+        const pool = [...candidates.values()].filter((item) => !titleType || matchesTitleType(item.titleType, titleType));
+        if (yearKey !== null) {
+          const exact = pool.filter((item) => item.startYear === yearKey);
+          if (exact.length === 1) return exact[0].tconst;
+          if (exact.length > 1) return null;
+        } else if (pool.length === 1) {
+          return pool[0].tconst;
+        }
       }
       return pickImdbCandidate([...candidates.values()], yearKey, titleType);
     }, { ttlMs: (value) => (value ? DAY_MS : 30 * MINUTE_MS) });
