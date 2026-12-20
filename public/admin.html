@@ -390,6 +390,44 @@
             background: var(--surface-2);
             font: 12.5px/1.4 var(--mono);
         }
+        .builder-grid {
+            display: grid;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: 8px;
+        }
+        .builder-field { display: flex; flex-direction: column; gap: 4px; font-size: .78rem; color: var(--muted); }
+        .builder-field select {
+            min-height: 34px;
+            padding: 0 8px;
+            border: 1px solid var(--line-strong);
+            border-radius: 8px;
+            background: var(--surface-2);
+            color: var(--text);
+            font: inherit;
+            font-size: .85rem;
+        }
+        .catalog-checks {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+            gap: 6px;
+            max-height: 220px;
+            overflow: auto;
+            padding: 8px;
+            border: 1px solid var(--line);
+            border-radius: 8px;
+            background: var(--surface-2);
+        }
+        .catalog-check {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            font-size: .8125rem;
+            color: var(--text);
+            cursor: pointer;
+        }
+        .catalog-check input { min-height: auto; accent-color: var(--blue); }
+        .builder-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+        @media (max-width: 680px) { .builder-grid { grid-template-columns: 1fr; } }
 
         .health-json {
             margin: 0;
@@ -475,6 +513,56 @@
             </div>
             <div id="combined-copy-host"></div>
             <div id="providers-grid" class="provider-grid"></div>
+        </section>
+
+        <section aria-labelledby="builder-title">
+            <details id="builder-details" class="collapse-panel" open>
+                <summary>
+                    <span class="collapse-title" id="builder-title">Addon manifest builder</span>
+                    <span id="builder-badge" class="badge">—</span>
+                </summary>
+                <div class="collapse-body">
+                    <div class="builder-grid">
+                        <label class="builder-field">Title language
+                            <select id="b-lang">
+                                <option value="english">English</option>
+                                <option value="romaji">Romaji</option>
+                                <option value="japanese">Japanese</option>
+                            </select>
+                        </label>
+                        <label class="builder-field">Items per page
+                            <select id="b-size">
+                                <option value="25">25</option>
+                                <option value="20">20</option>
+                                <option value="10">10</option>
+                            </select>
+                        </label>
+                        <label class="builder-field">ID preference
+                            <select id="b-idpref">
+                                <option value="mal">MAL</option>
+                                <option value="kitsu">Kitsu</option>
+                                <option value="anilist">AniList</option>
+                            </select>
+                        </label>
+                    </div>
+                    <div class="builder-bar">
+                        <div style="display: flex; flex-wrap: wrap; gap: 12px; align-items: center;">
+                            <label class="sfw-check"><input id="b-sfw" type="checkbox">SFW only</label>
+                            <label class="sfw-check"><input id="b-include-accts" type="checkbox" checked>Include connected accounts</label>
+                        </div>
+                        <div style="display: flex; gap: 10px;">
+                            <button id="b-all" class="link-button" type="button">Select all</button>
+                            <button id="b-none" class="link-button" type="button">Clear</button>
+                        </div>
+                    </div>
+                    <div id="b-catalogs" class="catalog-checks" aria-label="Catalog selection"></div>
+                    <div class="builder-bar">
+                        <span class="empty-hint">Builds a <code>y1-</code> manifest URL for AIOStreams, Stremio, or Nuvio.</span>
+                        <button id="b-copy" class="action small" type="button">Copy manifest URL</button>
+                    </div>
+                    <div id="b-manual-host"></div>
+                </div>
+            </details>
         </section>
 
         <section aria-labelledby="core-title">
@@ -618,6 +706,17 @@
             const lmMal = document.getElementById('lm-mal');
             const lmSimkl = document.getElementById('lm-simkl');
             const lmAp = document.getElementById('lm-ap');
+            const bLang = document.getElementById('b-lang');
+            const bSize = document.getElementById('b-size');
+            const bIdPref = document.getElementById('b-idpref');
+            const bSfw = document.getElementById('b-sfw');
+            const bIncludeAccts = document.getElementById('b-include-accts');
+            const bCatalogs = document.getElementById('b-catalogs');
+            const bAll = document.getElementById('b-all');
+            const bNone = document.getElementById('b-none');
+            const bCopy = document.getElementById('b-copy');
+            const bBadge = document.getElementById('builder-badge');
+            const bManualHost = document.getElementById('b-manual-host');
             const summaryDb = document.getElementById('summary-db');
             const summaryDatasets = document.getElementById('summary-datasets');
             const summarySettings = document.getElementById('summary-settings');
@@ -1245,6 +1344,7 @@
                     const linkedCount = entries.filter((entry) => entry && entry.status === 'linked').length;
                     summaryAccounts.textContent = linkedCount + ' linked';
                     combinedManifestBtn.hidden = linkedCount < 2;
+                    updateBuilderBadge();
                     renderProviders();
                 } catch {
                     showStatus('Could not reach the accounts API.', 'error');
@@ -1525,9 +1625,116 @@
                 renderProviders();
             });
 
+            let builderCatalogList = [];
+            const builderSelected = new Set(['yomi-popular', 'yomi-rating', 'yomi-top-airing', 'yomi-upcoming', 'yomi-top-movie', 'yomi-search']);
+            const ACCT_STATUS_LABELS = [
+                ['watching', 'Watching'],
+                ['plan', 'Plan to Watch'],
+                ['completed', 'Completed'],
+                ['hold', 'On Hold'],
+                ['dropped', 'Dropped'],
+            ];
+
+            const encodePrefToken = (payload) => {
+                const bytes = new TextEncoder().encode(JSON.stringify(payload));
+                let bin = '';
+                for (let i = 0; i < bytes.length; i += 1) bin += String.fromCharCode(bytes[i]);
+                return 'y1-' + btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+            };
+
+            const linkedHandlesUniqueByProvider = () => {
+                const chosen = [];
+                const seen = new Set();
+                for (const entry of accountEntries) {
+                    if (!entry || entry.status !== 'linked' || !entry.handle) continue;
+                    if (seen.has(entry.provider) || chosen.length >= 5) continue;
+                    seen.add(entry.provider);
+                    chosen.push(entry);
+                }
+                return chosen;
+            };
+
+            const updateBuilderBadge = () => {
+                const acctExtra = bIncludeAccts.checked ? linkedHandlesUniqueByProvider().length * 5 : 0;
+                const total = builderSelected.size + acctExtra;
+                bBadge.textContent = total + ' catalogs';
+            };
+
+            const renderBuilderCatalogs = () => {
+                bCatalogs.textContent = '';
+                for (const cat of builderCatalogList) {
+                    const label = document.createElement('label');
+                    label.className = 'catalog-check';
+                    const cb = document.createElement('input');
+                    cb.type = 'checkbox';
+                    cb.checked = builderSelected.has(cat.id);
+                    cb.addEventListener('change', () => {
+                        if (cb.checked) builderSelected.add(cat.id);
+                        else builderSelected.delete(cat.id);
+                        updateBuilderBadge();
+                    });
+                    const span = document.createElement('span');
+                    span.textContent = cat.name || cat.id;
+                    label.append(cb, span);
+                    bCatalogs.append(label);
+                }
+                updateBuilderBadge();
+            };
+
+            const loadBuilderCatalogs = async () => {
+                try {
+                    const response = await fetch(basePath + '/configure/catalogs.json', { cache: 'no-store' });
+                    if (!response.ok) return;
+                    const payload = await response.json();
+                    builderCatalogList = Array.isArray(payload.catalogs) ? payload.catalogs : [];
+                    renderBuilderCatalogs();
+                } catch { /* ignore */ }
+            };
+
+            bAll.addEventListener('click', () => {
+                for (const cat of builderCatalogList) builderSelected.add(cat.id);
+                renderBuilderCatalogs();
+            });
+            bNone.addEventListener('click', () => {
+                builderSelected.clear();
+                renderBuilderCatalogs();
+            });
+            bIncludeAccts.addEventListener('change', updateBuilderBadge);
+            bCopy.addEventListener('click', async () => {
+                const linked = bIncludeAccts.checked ? linkedHandlesUniqueByProvider() : [];
+                const catalogs = [...builderSelected];
+                for (const entry of linked) {
+                    for (const [status] of ACCT_STATUS_LABELS) {
+                        const id = 'yomi-acct-' + entry.provider + '-' + status;
+                        if (!catalogs.includes(id)) catalogs.push(id);
+                    }
+                }
+                const payload = {
+                    catalogs: catalogs.slice(0, 64),
+                    sfw: bSfw.checked,
+                    language: bLang.value,
+                    pageSize: Number.parseInt(bSize.value, 10),
+                    idPreference: bIdPref.value,
+                };
+                if (linked.length) payload.accounts = linked.map((e) => e.handle);
+                const url = location.origin + basePath + '/' + encodePrefToken(payload) + '/manifest.json';
+                if (await copyText(url)) {
+                    showStatus(
+                        linked.length
+                            ? 'Manifest URL copied (includes ' + linked.length + ' connected accounts). Treat it like a password.'
+                            : 'Manifest URL copied.',
+                        'ok'
+                    );
+                } else {
+                    showManualCopy(bManualHost, url);
+                    showStatus('Clipboard unavailable - copy the manifest URL below.', 'error');
+                }
+            });
+
             syncTokenUi();
             renderProviders();
             loadHealth();
+            loadBuilderCatalogs();
             if (token) {
                 loadSettings();
                 loadAccounts();
