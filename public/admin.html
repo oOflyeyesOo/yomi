@@ -426,6 +426,16 @@
             cursor: pointer;
         }
         .catalog-check input { min-height: auto; accent-color: var(--blue); }
+        .catalog-check .cat-src {
+            margin-left: auto;
+            font-size: .68rem;
+            padding: 1px 6px;
+            border: 1px solid var(--line);
+            border-radius: 999px;
+            color: var(--faint);
+            flex: none;
+        }
+        .acct-preview-note { font-size: .78rem; color: var(--muted); margin: 0; }
         .builder-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
         @media (max-width: 680px) { .builder-grid { grid-template-columns: 1fr; } }
 
@@ -556,6 +566,7 @@
                         </div>
                     </div>
                     <div id="b-catalogs" class="catalog-checks" aria-label="Catalog selection"></div>
+                    <p id="b-acct-summary" class="acct-preview-note" hidden></p>
                     <div class="builder-bar">
                         <span class="empty-hint">Builds a <code>y1-</code> manifest URL for AIOStreams, Stremio, or Nuvio.</span>
                         <button id="b-copy" class="action small" type="button">Copy manifest URL</button>
@@ -712,6 +723,7 @@
             const bSfw = document.getElementById('b-sfw');
             const bIncludeAccts = document.getElementById('b-include-accts');
             const bCatalogs = document.getElementById('b-catalogs');
+            const bAcctSummary = document.getElementById('b-acct-summary');
             const bAll = document.getElementById('b-all');
             const bNone = document.getElementById('b-none');
             const bCopy = document.getElementById('b-copy');
@@ -1654,10 +1666,42 @@
                 return chosen;
             };
 
+            const CATALOG_SOURCES = {
+                'yomi-top-airing': 'MAL',
+                'yomi-popular': 'MAL',
+                'yomi-rating': 'MAL',
+                'yomi-top-movie': 'MAL',
+                'yomi-search': 'MAL',
+                'yomi-search-series': 'MAL',
+                'yomi-search-movie': 'MAL',
+                'yomi-seasonal': 'MAL',
+                'yomi-airing-today': 'MAL',
+                'yomi-studio': 'MAL',
+                'yomi-hidden-gems': 'MAL',
+                'yomi-random': 'MAL',
+                'yomi-trending': 'Kitsu',
+                'yomi-upcoming': 'Kitsu',
+                'yomi-ova': 'Kitsu',
+                'yomi-special': 'Kitsu',
+                'anilist-trending': 'AniList',
+                'anilist-popular': 'AniList',
+                'yomi-last-videos': 'Stremio',
+            };
+            const ACCT_SOURCE_NAMES = { anilist: 'AniList', trakt: 'Trakt', simkl: 'Simkl', mal: 'MAL', kitsu: 'Kitsu' };
+
             const updateBuilderBadge = () => {
-                const acctExtra = bIncludeAccts.checked ? linkedHandlesUniqueByProvider().length * 5 : 0;
+                const linked = bIncludeAccts.checked ? linkedHandlesUniqueByProvider() : [];
+                const acctExtra = linked.length * 5;
                 const total = builderSelected.size + acctExtra;
                 bBadge.textContent = total + ' catalogs';
+                if (linked.length) {
+                    const labels = linked.map((e) => (ACCT_SOURCE_NAMES[e.provider] || e.provider) + ' (Watching, Plan, Completed, On Hold, Dropped)');
+                    bAcctSummary.hidden = false;
+                    bAcctSummary.textContent = 'Account lists included: ' + labels.join(' · ');
+                } else {
+                    bAcctSummary.hidden = true;
+                    bAcctSummary.textContent = '';
+                }
             };
 
             const renderBuilderCatalogs = () => {
@@ -1675,7 +1719,10 @@
                     });
                     const span = document.createElement('span');
                     span.textContent = cat.name || cat.id;
-                    label.append(cb, span);
+                    const src = document.createElement('span');
+                    src.className = 'cat-src';
+                    src.textContent = CATALOG_SOURCES[cat.id] || 'Yomi';
+                    label.append(cb, span, src);
                     bCatalogs.append(label);
                 }
                 updateBuilderBadge();
