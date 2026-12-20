@@ -55,15 +55,37 @@ function buildPosterUrl(template, ids = {}, mediaType = 'series') {
   }
 }
 
-function resolvePosterTemplate(settings) {
-  const fallback = process.env.POSTER_URL_TEMPLATE || '';
+function resolveKey(store, name, envName) {
+  const fallback = process.env[envName] || '';
   try {
-    const store = settings || require('../settings');
-    const resolved = store.resolve('yomi:posterUrlTemplate', fallback);
-    return normalizeTemplate(resolved && resolved.value);
+    const resolved = store.resolve(name, fallback);
+    const val = resolved && typeof resolved.value === 'string' ? resolved.value.trim() : '';
+    return val || null;
   } catch {
-    return normalizeTemplate(fallback);
+    const val = typeof fallback === 'string' ? fallback.trim() : '';
+    return val || null;
   }
+}
+
+function resolvePosterTemplate(settings) {
+  let store = settings;
+  if (!store) {
+    try { store = require('../settings'); } catch { store = null; }
+  }
+  const explicit = normalizeTemplate(store ? resolveKey(store, 'yomi:posterUrlTemplate', 'POSTER_URL_TEMPLATE') : (process.env.POSTER_URL_TEMPLATE || ''));
+  if (explicit) return explicit;
+
+  const rpdbKey = store ? resolveKey(store, 'rpdb:apiKey', 'RPDB_APIKEY') : (process.env.RPDB_APIKEY || '').trim() || null;
+  if (rpdbKey) {
+    return `https://api.ratingposterdb.com/${encodeURIComponent(rpdbKey)}/imdb/poster-default/{imdb_id}.jpg`;
+  }
+
+  const topPostersKey = store ? resolveKey(store, 'topposters:apiKey', 'TOPPOSTERS_APIKEY') : (process.env.TOPPOSTERS_APIKEY || '').trim() || null;
+  if (topPostersKey) {
+    return `https://top-posters.com/${encodeURIComponent(topPostersKey)}/imdb/poster/{imdb_id}.jpg`;
+  }
+
+  return null;
 }
 
 module.exports = { normalizeTemplate, buildPosterUrl, resolvePosterTemplate };

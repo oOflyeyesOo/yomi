@@ -19,7 +19,9 @@ const storeGuard = require('./lib/storeGuard');
 const KNOWN_NAMES = new Set([
   'fanart:apiKey',
   'lumiere:apiBase',
+  'rpdb:apiKey',
   'tmdb:token',
+  'topposters:apiKey',
   'tvdb:apiKey',
   'mal:clientId',
   'mal:clientSecret',
@@ -40,7 +42,9 @@ const KNOWN_NAMES = new Set([
 const ENV_FALLBACKS = Object.freeze({
   'fanart:apiKey': 'FANART_APIKEY',
   'lumiere:apiBase': 'LUMIERE_API_BASE',
+  'rpdb:apiKey': 'RPDB_APIKEY',
   'tmdb:token': 'TMDB_TOKEN',
+  'topposters:apiKey': 'TOPPOSTERS_APIKEY',
   'tvdb:apiKey': 'TVDB_APIKEY',
   'mal:clientId': 'MAL_CLIENT_ID',
   'mal:clientSecret': 'MAL_CLIENT_SECRET',

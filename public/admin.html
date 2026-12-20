@@ -687,7 +687,7 @@
                     <h2 id="core-title">Metadata &amp; instance settings</h2>
                     <span id="core-badge" class="badge">—</span>
                 </div>
-                <p class="empty-hint">Optional API keys, universal poster URL template (Pictorium, Posters+, RPDB, Top Posters), and public URL override. All values are encrypted at rest.</p>
+                <p class="empty-hint">Optional API keys (including standalone RPDB and Top Posters keys), custom poster URL templates (Pictorium, Posters+), and public URL override. All values are encrypted at rest.</p>
                 <div id="core-settings" class="settings-grid">
                     <p class="empty-hint">Unlock with your admin token to manage these settings.</p>
                 </div>
@@ -887,7 +887,9 @@
                 'mal:redirectUri': 'Redirect URL',
                 'fanart:apiKey': 'FanArt.tv API Key',
                 'lumiere:apiBase': 'LumiereDB Base URL',
+                'rpdb:apiKey': 'RPDB API Key',
                 'tmdb:token': 'TMDB Read Token',
+                'topposters:apiKey': 'Top Posters API Key',
                 'tvdb:apiKey': 'TVDB API Key',
                 'yomi:publicUrl': 'Public URL',
                 'yomi:posterUrlTemplate': 'Poster URL Template',
@@ -906,10 +908,12 @@
                 'mal:redirectUri': 'Optional — defaults to http://localhost:3000/callback (auto-completes when pointed at this Yomi server).',
                 'fanart:apiKey': 'Optional — enables FanArt.tv clearlogos and posters when a TVDB ID is known.',
                 'lumiere:apiBase': 'Optional — local LumiereDB base URL. Fills missing IMDb IDs using exact normalized title, type, and year matching (never guesses).',
+                'rpdb:apiKey': 'Optional — standalone Rating Poster DB API key (uses IMDb IDs). Used automatically if no custom Poster URL Template is set.',
                 'tmdb:token': 'Optional — TMDB read token for supplemental metadata lookups.',
+                'topposters:apiKey': 'Optional — standalone Top Posters API key (uses IMDb IDs). Used automatically if no custom template or RPDB key is set.',
                 'tvdb:apiKey': 'Optional — TVDB API key for supplemental metadata lookups.',
                 'yomi:publicUrl': 'Optional — public origin (with optional proxy path prefix) used in manifest and capability URLs.',
-                'yomi:posterUrlTemplate': 'Optional — universal poster URL pattern for Pictorium, Posters+, RPDB, or Top Posters. Supports {imdb_id}, {tmdb_id}, {tvdb_id}, {mal_id}, and {type}.',
+                'yomi:posterUrlTemplate': 'Optional — custom poster URL pattern for Pictorium, Posters+, or other URL-based services. Supports {imdb_id}, {tmdb_id}, {tvdb_id}, {mal_id}, and {type}. Overrides RPDB and Top Posters when set.',
             };
 
             const showStatus = (message, state = '') => {

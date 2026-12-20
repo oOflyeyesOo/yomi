@@ -2,7 +2,7 @@
 
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { normalizeTemplate, buildPosterUrl } = require('../src/addon/posterTemplate');
+const { normalizeTemplate, buildPosterUrl, resolvePosterTemplate } = require('../src/addon/posterTemplate');
 
 test('normalizeTemplate accepts valid http(s) templates and rejects invalid ones', () => {
   assert.equal(
@@ -42,4 +42,36 @@ test('buildPosterUrl returns null when any referenced placeholder is missing', (
     buildPosterUrl('https://pictorium.local/poster?tmdb_id={tmdb_id}', { imdbId: 'tt1355642' }, 'series'),
     null
   );
+});
+
+test('resolvePosterTemplate applies template > rpdb:apiKey > topposters:apiKey precedence', () => {
+  const makeStore = (map) => ({
+    resolve: (name) => ({ value: map[name] || '' }),
+  });
+
+  assert.equal(
+    resolvePosterTemplate(makeStore({
+      'yomi:posterUrlTemplate': 'https://pictorium.local/p/{imdb_id}.jpg',
+      'rpdb:apiKey': 'rpdb-key',
+      'topposters:apiKey': 'tp-key',
+    })),
+    'https://pictorium.local/p/{imdb_id}.jpg'
+  );
+
+  assert.equal(
+    resolvePosterTemplate(makeStore({
+      'rpdb:apiKey': 't0-free-rpdb',
+      'topposters:apiKey': 'tp-key',
+    })),
+    'https://api.ratingposterdb.com/t0-free-rpdb/imdb/poster-default/{imdb_id}.jpg'
+  );
+
+  assert.equal(
+    resolvePosterTemplate(makeStore({
+      'topposters:apiKey': 'tp key/1',
+    })),
+    'https://top-posters.com/tp%20key%2F1/imdb/poster/{imdb_id}.jpg'
+  );
+
+  assert.equal(resolvePosterTemplate(makeStore({})), null);
 });
