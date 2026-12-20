@@ -42,7 +42,7 @@
             font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
         }
 
-        main { width: min(880px, 100%); }
+        main { width: min(1280px, 100%); }
         a { color: var(--blue); text-decoration-thickness: 1px; text-underline-offset: 3px; }
         a:hover { color: #8fd3f8; }
         :focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; border-radius: 6px; }
@@ -326,11 +326,23 @@
         .collapse-panel[open] .collapse-title::before { content: '▾'; }
         .collapse-body { padding: 0 16px 14px; display: grid; gap: 10px; }
 
+        /* Two-column main workspace */
+        .workspace-grid {
+            display: grid;
+            grid-template-columns: minmax(0, 1.05fr) minmax(0, .95fr);
+            gap: 20px;
+            align-items: start;
+        }
+        .workspace-col { display: grid; gap: 14px; min-width: 0; }
+        .workspace-col .section-head { margin: 4px 0 0; }
+        .workspace-col .collapse-panel { margin-top: 0; }
+
         /* Tools row */
+        .tools-section { margin-top: 20px; }
         .tools-grid {
             display: grid;
-            grid-template-columns: repeat(2, minmax(0, 1fr));
-            gap: 10px;
+            grid-template-columns: repeat(4, minmax(0, 1fr));
+            gap: 12px;
             margin-top: 10px;
         }
         .tool-card {
@@ -455,6 +467,10 @@
 
         .empty-hint { margin: 0; font-size: .84rem; color: var(--faint); }
 
+        @media (max-width: 1060px) {
+            .workspace-grid { grid-template-columns: 1fr; }
+            .tools-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        }
         @media (max-width: 680px) {
             body { padding: 20px 14px 32px; }
             .summary-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -475,7 +491,6 @@
                 <span class="brand-sub">Admin console</span>
             </a>
             <nav class="nav-links" aria-label="Primary">
-                <a href="/configure">Configure addon</a>
                 <a href="/">Home</a>
             </nav>
         </header>
@@ -512,189 +527,194 @@
             <button id="token-lock" class="link-button" type="button">Lock / forget token</button>
         </div>
 
-        <section aria-labelledby="providers-title">
-            <div class="section-head">
-                <h2 id="providers-title">Providers</h2>
-                <div class="section-actions">
-                    <button id="combined-manifest-btn" class="action small secondary" type="button" hidden>Copy combined manifest URL</button>
-                    <button id="accounts-clear-pending" class="link-button" type="button" hidden>Clear pending</button>
-                    <button id="providers-reload" class="link-button" type="button">Reload</button>
+        <div class="workspace-grid">
+            <div class="workspace-col">
+                <div class="section-head">
+                    <h2 id="providers-title">Providers</h2>
+                    <div class="section-actions">
+                        <button id="combined-manifest-btn" class="action small secondary" type="button" hidden>Copy combined URL</button>
+                        <button id="accounts-clear-pending" class="link-button" type="button" hidden>Clear pending</button>
+                        <button id="providers-reload" class="link-button" type="button">Reload</button>
+                    </div>
                 </div>
-            </div>
-            <div id="combined-copy-host"></div>
-            <div id="providers-grid" class="provider-grid"></div>
-        </section>
+                <div id="combined-copy-host"></div>
+                <div id="providers-grid" class="provider-grid"></div>
 
-        <section aria-labelledby="builder-title">
-            <details id="builder-details" class="collapse-panel" open>
-                <summary>
-                    <span class="collapse-title" id="builder-title">Addon manifest builder</span>
+                <details id="core-details" class="collapse-panel">
+                    <summary>
+                        <span class="collapse-title" id="core-title">Metadata &amp; instance settings</span>
+                        <span id="core-badge" class="badge">—</span>
+                    </summary>
+                    <div id="core-settings" class="collapse-body">
+                        <p class="empty-hint">Unlock with your admin token to manage optional API keys, poster URL template, and public URL settings.</p>
+                    </div>
+                </details>
+            </div>
+
+            <div class="workspace-col">
+                <div class="section-head">
+                    <h2 id="builder-title">Addon manifest builder</h2>
                     <span id="builder-badge" class="badge">—</span>
-                </summary>
-                <div class="collapse-body">
-                    <div class="builder-grid" style="grid-template-columns: repeat(4, minmax(0, 1fr));">
-                        <label class="builder-field">Title language
-                            <select id="b-lang">
-                                <option value="english">English</option>
-                                <option value="romaji">Romaji</option>
-                                <option value="japanese">Japanese</option>
-                            </select>
-                        </label>
-                        <label class="builder-field">Items per page
-                            <select id="b-size">
-                                <option value="25">25</option>
-                                <option value="20">20</option>
-                                <option value="10">10</option>
-                            </select>
-                        </label>
-                        <label class="builder-field">ID preference
-                            <select id="b-idpref">
-                                <option value="mal">MAL</option>
-                                <option value="kitsu">Kitsu</option>
-                                <option value="anilist">AniList</option>
-                            </select>
-                        </label>
-                        <label class="builder-field">Season grouping
-                            <select id="b-grouping">
-                                <option value="separate">Separate (MAL)</option>
-                                <option value="grouped">Grouped (IMDb)</option>
-                            </select>
-                        </label>
-                    </div>
-                    <div class="builder-bar">
-                        <label class="sfw-check"><input id="b-sfw" type="checkbox">SFW only</label>
-                        <div style="display: flex; gap: 10px;">
-                            <button id="b-all" class="link-button" type="button">Select all</button>
-                            <button id="b-none" class="link-button" type="button">Clear</button>
+                </div>
+                <details id="builder-details" class="collapse-panel" open>
+                    <summary>
+                        <span class="collapse-title">Manifest options &amp; catalogs</span>
+                        <span class="empty-hint" style="font-weight: 400;">AIOStreams / Stremio / Nuvio</span>
+                    </summary>
+                    <div class="collapse-body">
+                        <div class="builder-grid" style="grid-template-columns: repeat(2, minmax(0, 1fr));">
+                            <label class="builder-field">Title language
+                                <select id="b-lang">
+                                    <option value="english">English</option>
+                                    <option value="romaji">Romaji</option>
+                                    <option value="japanese">Japanese</option>
+                                </select>
+                            </label>
+                            <label class="builder-field">Items per page
+                                <select id="b-size">
+                                    <option value="25">25</option>
+                                    <option value="20">20</option>
+                                    <option value="10">10</option>
+                                </select>
+                            </label>
+                            <label class="builder-field">ID preference
+                                <select id="b-idpref">
+                                    <option value="mal">MAL</option>
+                                    <option value="kitsu">Kitsu</option>
+                                    <option value="anilist">AniList</option>
+                                </select>
+                            </label>
+                            <label class="builder-field">Season grouping
+                                <select id="b-grouping">
+                                    <option value="separate">Separate (MAL)</option>
+                                    <option value="grouped">Grouped (IMDb)</option>
+                                </select>
+                            </label>
                         </div>
-                    </div>
-                    <div id="b-catalogs" class="catalog-checks" aria-label="Catalog selection"></div>
-                    <div id="b-acct-picker-wrap" hidden>
-                        <div class="builder-bar" style="margin-top: 2px;">
-                            <span class="empty-hint">Connected account lists</span>
+                        <div class="builder-bar">
+                            <label class="sfw-check"><input id="b-sfw" type="checkbox">SFW only</label>
                             <div style="display: flex; gap: 10px;">
-                                <button id="b-acct-core" class="link-button" type="button">Watching + Plan</button>
-                                <button id="b-acct-all" class="link-button" type="button">All</button>
-                                <button id="b-acct-none" class="link-button" type="button">None</button>
+                                <button id="b-all" class="link-button" type="button">Select all</button>
+                                <button id="b-none" class="link-button" type="button">Clear</button>
                             </div>
                         </div>
-                        <div id="b-acct-checks" class="catalog-checks" style="margin-top: 6px; max-height: 180px;" aria-label="Connected account list selection"></div>
+                        <div id="b-catalogs" class="catalog-checks" aria-label="Catalog selection"></div>
+                        <div id="b-acct-picker-wrap" hidden>
+                            <div class="builder-bar" style="margin-top: 2px;">
+                                <span class="empty-hint">Connected account lists</span>
+                                <div style="display: flex; gap: 10px;">
+                                    <button id="b-acct-core" class="link-button" type="button">Watching + Plan</button>
+                                    <button id="b-acct-all" class="link-button" type="button">All</button>
+                                    <button id="b-acct-none" class="link-button" type="button">None</button>
+                                </div>
+                            </div>
+                            <div id="b-acct-checks" class="catalog-checks" style="margin-top: 6px; max-height: 180px;" aria-label="Connected account list selection"></div>
+                        </div>
+                        <div class="builder-bar">
+                            <span class="empty-hint">Builds a <code>y1-</code> manifest URL.</span>
+                            <button id="b-copy" class="action small" type="button">Copy manifest URL</button>
+                        </div>
+                        <div id="b-manual-host"></div>
                     </div>
-                    <div class="builder-bar">
-                        <span class="empty-hint">Builds a <code>y1-</code> manifest URL for AIOStreams, Stremio, or Nuvio.</span>
-                        <button id="b-copy" class="action small" type="button">Copy manifest URL</button>
+                </details>
+
+                <details id="custom-lists-details" class="collapse-panel">
+                    <summary>
+                        <span class="collapse-title" id="custom-lists-title">Custom external lists (MDBList / Trakt)</span>
+                        <span id="custom-lists-badge" class="badge">—</span>
+                    </summary>
+                    <div class="collapse-body">
+                        <p class="empty-hint">Turn any MDBList URL or public Trakt list URL into a Yomi catalog row. Short ID is optional and auto-created from the list name.</p>
+                        <form id="custom-list-form" class="mapping-form">
+                            <input id="cl-name" type="text" placeholder="List name (e.g. Cozy Fantasy)" aria-label="Custom list name">
+                            <input id="cl-slug" type="text" placeholder="Short ID (optional)" aria-label="Short list identifier">
+                            <input id="cl-url" type="url" placeholder="https://mdblist.com/lists/... or https://trakt.tv/users/.../lists/..." aria-label="Custom list URL" style="flex: 2 1 240px;">
+                            <button class="action small" type="submit">Add list</button>
+                        </form>
+                        <div id="custom-lists-list" style="display: grid; gap: 6px;"></div>
                     </div>
-                    <div id="b-manual-host"></div>
-                </div>
-            </details>
-        </section>
+                </details>
 
-        <section aria-labelledby="core-title">
-            <details id="core-details" class="collapse-panel">
-                <summary>
-                    <span class="collapse-title" id="core-title">Metadata &amp; instance settings</span>
-                    <span id="core-badge" class="badge">—</span>
-                </summary>
-                <div id="core-settings" class="collapse-body">
-                    <p class="empty-hint">Unlock with your admin token to manage optional API keys and public URL settings.</p>
-                </div>
-            </details>
-        </section>
+                <details id="local-mappings-details" class="collapse-panel">
+                    <summary>
+                        <span class="collapse-title" id="local-mappings-title">Local ID overrides (local-mappings.json)</span>
+                        <span id="local-mappings-badge" class="badge">—</span>
+                    </summary>
+                    <div class="collapse-body">
+                        <p class="empty-hint">Most anime match automatically via Fribb, Otaku-Mappings, and AniBridge. Only add an override here if a Simkl or Anime-Planet link fails to resolve in the ID lookup tester below. Example: MAL ID <code>1</code> ↔ Simkl ID <code>21107</code> or Anime-Planet URL name <code>cowboy-bebop</code> (the part after <code>anime-planet.com/anime/</code>). Changes apply immediately.</p>
+                        <form id="local-mapping-form" class="mapping-form">
+                            <input id="lm-mal" type="text" inputmode="numeric" placeholder="MAL ID (required)" aria-label="MAL ID">
+                            <input id="lm-simkl" type="text" inputmode="numeric" placeholder="Simkl ID (optional)" aria-label="Simkl ID">
+                            <input id="lm-ap" type="text" placeholder="Anime-Planet URL name (optional, e.g. cowboy-bebop)" aria-label="Anime-Planet URL name">
+                            <button class="action small" type="submit">Add override</button>
+                        </form>
+                        <div id="local-mappings-list" style="display: grid; gap: 6px;"></div>
+                    </div>
+                </details>
+            </div>
+        </div>
 
-        <section class="tools-grid" aria-label="Instance tools">
-            <div class="tool-card">
-                <div class="tool-head">
-                    <h3>Dataset refresh</h3>
-                    <button id="refresh-now" class="action small secondary" type="button">Refresh now</button>
-                </div>
-                <p id="refresh-status" class="tool-note">Rebuilds the crosswalk, AniBridge index and Kitsu snapshots in the background.</p>
+        <section class="tools-section" aria-label="Instance tools">
+            <div class="section-head">
+                <h2>Tools</h2>
             </div>
-            <div class="tool-card">
-                <div class="tool-head">
-                    <h3>SQLite cache</h3>
-                    <button id="cache-reload" class="link-button" type="button">Stats</button>
+            <div class="tools-grid">
+                <div class="tool-card">
+                    <div class="tool-head">
+                        <h3>Dataset refresh</h3>
+                        <button id="refresh-now" class="action small secondary" type="button">Refresh now</button>
+                    </div>
+                    <p id="refresh-status" class="tool-note">Rebuilds the crosswalk, AniBridge index and Kitsu snapshots.</p>
                 </div>
-                <p id="cache-stats" class="cache-stats">Unlock to inspect cache usage.</p>
-                <div class="tool-actions">
-                    <button id="cache-prune" class="action small secondary" type="button">Prune expired</button>
-                    <button id="cache-clear" class="action small ghost danger" type="button">Clear cache</button>
+                <div class="tool-card">
+                    <div class="tool-head">
+                        <h3>SQLite cache</h3>
+                        <button id="cache-reload" class="link-button" type="button">Stats</button>
+                    </div>
+                    <p id="cache-stats" class="cache-stats">Unlock to inspect cache usage.</p>
+                    <div class="tool-actions">
+                        <button id="cache-prune" class="action small secondary" type="button">Prune expired</button>
+                        <button id="cache-clear" class="action small ghost danger" type="button">Clear cache</button>
+                    </div>
                 </div>
-            </div>
-            <div class="tool-card">
-                <div class="tool-head">
-                    <h3>ID lookup tester</h3>
-                </div>
-                <form id="lookup-form" class="lookup-row">
-                    <input id="lookup-input" type="text" placeholder="mal:5114 or imdb:tt1355642" aria-label="Title ID to resolve">
-                    <button class="action small secondary" type="submit">Check</button>
-                </form>
-                <pre id="lookup-result" class="lookup-result" hidden></pre>
-            </div>
-            <div class="tool-card">
-                <div class="tool-head">
-                    <h3>Catalog preview</h3>
-                </div>
-                <form id="preview-form" class="preview-controls">
-                    <select id="preview-catalog" aria-label="Catalog to preview">
-                        <option value="yomi-top-airing">Top Airing</option>
-                        <option value="yomi-popular">Most Popular</option>
-                        <option value="yomi-rating">Highest Rated</option>
-                        <option value="yomi-top-movie">Top Movies</option>
-                        <option value="yomi-search">Anime Search</option>
-                    </select>
-                    <input id="preview-query" type="text" placeholder="Search (optional)" aria-label="Search query">
-                    <select id="preview-decade" aria-label="Decade filter">
-                        <option value="">Any decade</option>
-                        <option value="2020s">2020s</option>
-                        <option value="2010s">2010s</option>
-                        <option value="2000s">2000s</option>
-                        <option value="1990s">1990s</option>
-                        <option value="1980s">1980s</option>
-                        <option value="Classic">Classic</option>
-                    </select>
-                    <label class="sfw-check"><input id="preview-sfw" type="checkbox">SFW</label>
-                    <button class="action small secondary" type="submit">Preview</button>
-                </form>
-                <pre id="preview-result" class="lookup-result" hidden></pre>
-            </div>
-        </section>
-
-        <section aria-labelledby="custom-lists-title">
-            <details id="custom-lists-details" class="collapse-panel">
-                <summary>
-                    <span class="collapse-title" id="custom-lists-title">Custom external lists (MDBList / Trakt)</span>
-                    <span id="custom-lists-badge" class="badge">—</span>
-                </summary>
-                <div class="collapse-body">
-                    <p class="empty-hint">Turn any MDBList URL or public Trakt list URL into a Yomi catalog row. Short ID is optional and auto-created from the list name.</p>
-                    <form id="custom-list-form" class="mapping-form">
-                        <input id="cl-name" type="text" placeholder="List name (e.g. Cozy Fantasy)" aria-label="Custom list name">
-                        <input id="cl-slug" type="text" placeholder="Short ID (optional)" aria-label="Short list identifier">
-                        <input id="cl-url" type="url" placeholder="https://mdblist.com/lists/... or https://trakt.tv/users/.../lists/..." aria-label="Custom list URL" style="flex: 2 1 240px;">
-                        <button class="action small" type="submit">Add list</button>
+                <div class="tool-card">
+                    <div class="tool-head">
+                        <h3>ID lookup tester</h3>
+                    </div>
+                    <form id="lookup-form" class="lookup-row">
+                        <input id="lookup-input" type="text" placeholder="mal:5114 or imdb:tt1355642" aria-label="Title ID to resolve">
+                        <button class="action small secondary" type="submit">Check</button>
                     </form>
-                    <div id="custom-lists-list" style="display: grid; gap: 6px;"></div>
+                    <pre id="lookup-result" class="lookup-result" hidden></pre>
                 </div>
-            </details>
-        </section>
-
-        <section aria-labelledby="local-mappings-title">
-            <details id="local-mappings-details" class="collapse-panel">
-                <summary>
-                    <span class="collapse-title" id="local-mappings-title">Local ID overrides (local-mappings.json)</span>
-                    <span id="local-mappings-badge" class="badge">—</span>
-                </summary>
-                <div class="collapse-body">
-                    <p class="empty-hint">Most anime match automatically via Fribb, Otaku-Mappings, and AniBridge. Only add an override here if a Simkl or Anime-Planet link fails to resolve in the ID lookup tester above. Example: MAL ID <code>1</code> ↔ Simkl ID <code>21107</code> or Anime-Planet URL name <code>cowboy-bebop</code> (the part after <code>anime-planet.com/anime/</code>). Changes apply immediately.</p>
-                    <form id="local-mapping-form" class="mapping-form">
-                        <input id="lm-mal" type="text" inputmode="numeric" placeholder="MAL ID (required)" aria-label="MAL ID">
-                        <input id="lm-simkl" type="text" inputmode="numeric" placeholder="Simkl ID (optional)" aria-label="Simkl ID">
-                        <input id="lm-ap" type="text" placeholder="Anime-Planet URL name (optional, e.g. cowboy-bebop)" aria-label="Anime-Planet URL name">
-                        <button class="action small" type="submit">Add override</button>
+                <div class="tool-card">
+                    <div class="tool-head">
+                        <h3>Catalog preview</h3>
+                    </div>
+                    <form id="preview-form" class="preview-controls">
+                        <select id="preview-catalog" aria-label="Catalog to preview">
+                            <option value="yomi-top-airing">Top Airing</option>
+                            <option value="yomi-popular">Most Popular</option>
+                            <option value="yomi-rating">Highest Rated</option>
+                            <option value="yomi-top-movie">Top Movies</option>
+                            <option value="yomi-search">Anime Search</option>
+                        </select>
+                        <input id="preview-query" type="text" placeholder="Search (optional)" aria-label="Search query">
+                        <select id="preview-decade" aria-label="Decade filter">
+                            <option value="">Any decade</option>
+                            <option value="2020s">2020s</option>
+                            <option value="2010s">2010s</option>
+                            <option value="2000s">2000s</option>
+                            <option value="1990s">1990s</option>
+                            <option value="1980s">1980s</option>
+                            <option value="Classic">Classic</option>
+                        </select>
+                        <label class="sfw-check"><input id="preview-sfw" type="checkbox">SFW</label>
+                        <button class="action small secondary" type="submit">Preview</button>
                     </form>
-                    <div id="local-mappings-list" style="display: grid; gap: 6px;"></div>
+                    <pre id="preview-result" class="lookup-result" hidden></pre>
                 </div>
-            </details>
+            </div>
         </section>
 
         <section aria-labelledby="diagnostics-title">
