@@ -261,9 +261,42 @@ function catalogSelected(catalog, preferences) {
   return raw.includes(catalog.id);
 }
 
+const { resolvePosterTemplate, buildPosterUrl } = require('./posterTemplate');
+
+function applyPosterTemplate(preview, ctx) {
+  if (!preview || !preview.id) return preview;
+  const template = resolvePosterTemplate();
+  if (!template) return preview;
+  const ids = {};
+  const idStr = String(preview.id);
+  const malMatch = /^mal:(\d+)$/.exec(idStr);
+  const ttMatch = /^(tt\d+)$/.exec(idStr);
+  if (ttMatch) ids.imdbId = ttMatch[1];
+  if (malMatch) {
+    ids.malId = Number.parseInt(malMatch[1], 10);
+    const cw = state && state.crosswalk && typeof state.crosswalk.byMalId === 'function'
+      ? state.crosswalk.byMalId(ids.malId)
+      : null;
+    if (cw) {
+      if (cw.imdbId) ids.imdbId = cw.imdbId;
+      if (cw.tvdbId) ids.tvdbId = cw.tvdbId;
+      if (cw.tmdbId) ids.tmdbId = cw.tmdbId;
+    }
+    const ep = state && state.episodeIndex ? state.episodeIndex[String(ids.malId)] : null;
+    if (ep) {
+      if (!ids.tvdbId && ep.tvdbId) ids.tvdbId = ep.tvdbId;
+      if (!ids.tmdbId && ep.tmdbId) ids.tmdbId = ep.tmdbId;
+    }
+  }
+  const url = buildPosterUrl(template, ids, preview.type || (ctx && ctx.type));
+  return url ? { ...preview, poster: url } : preview;
+}
+
 function previewOf(entry, ctx) {
   const preview = toPreview(entry, ctx.type, ctx.preferences);
-  return preview ? preferredPreview(state, preview, ctx.preferences) : null;
+  if (!preview) return null;
+  const remapped = preferredPreview(state, preview, ctx.preferences);
+  return applyPosterTemplate(remapped, ctx);
 }
 
 function kitsuName(entry, language) {

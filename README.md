@@ -227,8 +227,10 @@ settings.
 | Continue browsing from recent activity | **Last videos**, a resume-style catalog based on the IDs Stremio provides |
 | Discovery rows | **Seasonal** (year/season), **Airing Today**, **Studio**, **Hidden Gems**, and **Random** |
 
-Several Yomi catalogs also accept a genre filter, with a curated genre list in
-the manifest so clients can render a picker. The exact rows shown depend on the
+Several Yomi catalogs also accept a genre filter (with a curated genre list in
+the manifest so clients can render a picker), and **Most Popular**, **Highest
+Rated**, and **Top Movies** also accept a **decade** filter (`2020s`, `2010s`,
+`2000s`, `1990s`, `1980s`, `Classic`). The exact rows shown depend on the
 catalog and on the data returned by its source. `skip` is treated as an item
 offset, so catalogs from providers with different page sizes (Yomi, AniList,
 Kitsu) stay consistent across pages.
@@ -242,14 +244,23 @@ its local title index, but never when the SFW filter is on.
 
 ### Configure the addon
 
-Open `/configure` (linked from the homepage) to choose which catalogs appear
-and set defaults for the manifest. The available settings are:
+Open `/configure` (or use the **Addon manifest builder** directly inside
+`/admin`) to choose which catalogs appear and set defaults for the manifest.
+The available settings are:
 
-- **Catalogs** - which catalog rows AIOStreams shows for Yomi.
+- **Catalogs** - which catalog rows AIOStreams shows for Yomi (each labeled
+  with its upstream source: `MAL`, `Kitsu`, `AniList`, `Stremio`, or your
+  custom `MDBList`/`Trakt` lists).
+- **Per-account lists** - pick individual lists from each connected tracking
+  account (for example, `Trakt · Watching` and `MAL · Plan to Watch`) instead of
+  bundling every list.
 - **Hide adult titles (SFW)** - applies the SFW filter to catalogs and search.
 - **Title language** - English, Romaji, or Japanese.
 - **Items per page** - 10, 20, or 25.
 - **ID preference** - MAL, Kitsu, or AniList.
+- **Season grouping** - `Separate (MAL)` keeps each season as its own entry;
+  `Grouped (IMDb)` collapses sibling seasons onto the unique show-level IMDb
+  `tt` ID when available.
 
 The page builds a manifest URL shaped like `/<token>/manifest.json`, where the
 token is `y1-` followed by base64url-encoded JSON. The same token can be
@@ -457,13 +468,35 @@ persistent volume. For the complete configuration list, see
 
 ### Settings and admin console
 
-`/admin` is a browser console for stored settings, linked accounts, a manual
-dataset refresh, and the `/health` diagnostics.
-Behind a `/yomi` prefix, open `/yomi/admin`; its
-API calls keep the prefix, so they only reach Yomi through a proxy that strips
-it. The page asks for `ADMIN_TOKEN`, keeps it in the tab's `sessionStorage`
-only, and sends it as an `X-Admin-Token` header - never as a cookie or in the
-URL.
+`/admin` is the unified control center for Yomi:
+
+- **Overview strip** - live storage mode (`sqlite` / `memory`), dataset count,
+  ready providers, and connected accounts.
+- **Unified provider cards** - connect **AniList**, **Trakt**, **Simkl (AUTH
+  V2)**, **MyAnimeList (OAuth 2.0 + PKCE with automatic `/callback`)**, or
+  **Kitsu (public username, no password)**, manage encrypted keys inline with
+  plain-English required/optional notes, and copy individual or combined
+  manifest URLs.
+- **Addon manifest builder** - pick catalogs (with upstream source badges),
+  select individual connected-account lists, toggle **SFW**, **Title
+  language**, **Items per page**, **ID preference**, and **Season grouping**,
+  and copy a ready-to-paste `y1-` manifest URL.
+- **Custom external lists** - turn any HTTPS **MDBList** or public **Trakt**
+  list URL into a Yomi catalog row (`POST /api/custom-lists/list`,
+  `PUT /api/custom-lists`).
+- **Local ID overrides** - manage `local-mappings.json` for manual Simkl or
+  Anime-Planet → MAL overrides directly from the browser (applies immediately
+  with no restart).
+- **Instance tools** - trigger a manual **Dataset refresh**, inspect/prune/clear
+  the **SQLite cache** (without touching settings or linked accounts), test ID
+  resolution via the **ID lookup tester** (`/v4/mappings/:kind/:value?include=episodes`),
+  preview live catalog rows with optional **search**, **decade**, and **SFW**
+  filters, and inspect collapsible `/health` diagnostics.
+
+Behind a `/yomi` prefix, open `/yomi/admin`; its API calls keep the prefix, so
+they only reach Yomi through a proxy that strips it. The page asks for
+`ADMIN_TOKEN`, keeps it in the tab's `sessionStorage` only, and sends it as an
+`X-Admin-Token` header - never as a cookie or in the URL.
 
 The console's POST, PUT and DELETE calls carry the browser's `Origin` header
 even when they target the same host. To use `/admin` from a non-local address
@@ -481,6 +514,9 @@ The same actions are available as a token-guarded JSON API:
 | `PUT /api/settings/:name` | Stores `{"value": "..."}` and returns `{data: {name, set: true}}`; the stored value overrides the environment |
 | `DELETE /api/settings/:name` | Returns `{data: {name, set: false}}`; the environment default applies again |
 | `POST /api/refresh` | `202` with `{data: {started: true}}`, or `{data: {started: false}}` when a refresh is already running |
+| `POST /api/accounts/combined-manifest-url` | Builds one `y1-` manifest URL carrying all currently linked accounts |
+| `POST /api/custom-lists/list`, `PUT /api/custom-lists` | Read or replace custom HTTPS MDBList / public Trakt list definitions |
+| `POST /api/local-mappings/list`, `PUT /api/local-mappings` | Read or replace manual Simkl / Anime-Planet → MAL overrides (hot-reloaded) |
 
 The store holds provider API keys, OAuth client credentials and a few service
 settings (for example `fanart:apiKey`, `tmdb:token` or `yomi:publicUrl`).

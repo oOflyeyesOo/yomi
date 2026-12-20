@@ -664,11 +664,11 @@ async function getKitsuCatalog(kind, page, sfw = false) {
   }
 }
 
-async function findLogoByTvdbId(tvdbId) {
+async function findFanartArtworkByTvdbId(tvdbId) {
   const apiKey = fanartApiKey();
-  if (!apiKey || !Number.isInteger(tvdbId) || tvdbId <= 0) return null;
+  if (!apiKey || !Number.isInteger(tvdbId) || tvdbId <= 0) return { logo: null, poster: null };
   try {
-    return await caches.logo.getOrLoad(String(tvdbId), async () => {
+    const cached = await caches.logo.getOrLoad(String(tvdbId), async () => {
       // The key travels in a header, never in the URL, so it cannot leak
       // through request logs or error messages that embed the URL.
       const res = await fetch(`${FANART_API_BASE}/tv/${tvdbId}`, {
@@ -684,13 +684,31 @@ async function findLogoByTvdbId(tvdbId) {
       }
       const json = await res.json();
       const logos = json && Array.isArray(json.clearlogo) ? json.clearlogo : [];
-      const pick = logos.find((l) => l && l.lang === 'en' && l.url) || logos.find((l) => l && l.url) || null;
-      return pick ? safeArtworkUrl(pick.url, apiKey) : null;
+      const pickLogo = logos.find((l) => l && l.lang === 'en' && l.url) || logos.find((l) => l && l.url) || null;
+      const posters = json && Array.isArray(json.tvposter) ? json.tvposter : [];
+      const pickPoster = posters.find((p) => p && p.lang === 'en' && p.url) || posters.find((p) => p && p.url) || null;
+      return {
+        logo: pickLogo ? safeArtworkUrl(pickLogo.url, apiKey) : null,
+        poster: pickPoster ? safeArtworkUrl(pickPoster.url, apiKey) : null,
+      };
     });
+    if (!cached) return { logo: null, poster: null };
+    if (typeof cached === 'string') return { logo: cached, poster: null };
+    return { logo: cached.logo || null, poster: cached.poster || null };
   } catch (err) {
     warnProvider('fanart logo', err);
-    return null;
+    return { logo: null, poster: null };
   }
+}
+
+async function findLogoByTvdbId(tvdbId) {
+  const artwork = await findFanartArtworkByTvdbId(tvdbId);
+  return artwork.logo;
+}
+
+async function findFanartPosterByTvdbId(tvdbId) {
+  const artwork = await findFanartArtworkByTvdbId(tvdbId);
+  return artwork.poster;
 }
 
 // --- Optional TMDB / TheTVDB credentials -----------------------------------
@@ -933,6 +951,8 @@ module.exports = {
   findImdbIdByTitle,
   getKitsuCatalog,
   findLogoByTvdbId,
+  findFanartPosterByTvdbId,
+  findFanartArtworkByTvdbId,
   tmdbFindByImdb,
   tvdbLogin,
   tvdbFetch,

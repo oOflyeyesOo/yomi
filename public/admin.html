@@ -833,11 +833,12 @@
                 'mal:clientId': 'Required for MyAnimeList OAuth 2.0 + PKCE linking and list reads.',
                 'mal:clientSecret': 'Optional — only needed if your MAL app is a confidential client.',
                 'mal:redirectUri': 'Optional — defaults to http://localhost:3000/callback (auto-completes when pointed at this Yomi server).',
-                'fanart:apiKey': 'Optional — clearlogos only (not posters). Skip if you use a dedicated poster addon.',
+                'fanart:apiKey': 'Optional — enables FanArt.tv clearlogos and posters when a TVDB ID is known.',
                 'lumiere:apiBase': 'Optional — local LumiereDB base URL. Fills missing IMDb IDs using exact normalized title, type, and year matching (never guesses).',
                 'tmdb:token': 'Optional — TMDB read token for supplemental metadata lookups.',
                 'tvdb:apiKey': 'Optional — TVDB API key for supplemental metadata lookups.',
                 'yomi:publicUrl': 'Optional — public origin (with optional proxy path prefix) used in manifest and capability URLs.',
+                'yomi:posterUrlTemplate': 'Optional — universal poster URL pattern for Pictorium, Posters+, RPDB, or Top Posters. Supports {imdb_id}, {tmdb_id}, {tvdb_id}, {mal_id}, and {type}.',
             };
 
             const showStatus = (message, state = '') => {

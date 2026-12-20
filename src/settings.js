@@ -32,6 +32,7 @@ const KNOWN_NAMES = new Set([
   'trakt:redirectUri',
   'simkl:clientId',
   'yomi:publicUrl',
+  'yomi:posterUrlTemplate',
 ]);
 
 // Environment fallbacks the resolve() callers in src/ use for each known name.
@@ -52,6 +53,7 @@ const ENV_FALLBACKS = Object.freeze({
   'trakt:redirectUri': 'TRAKT_REDIRECT_URI',
   'simkl:clientId': 'SIMKL_CLIENT_ID',
   'yomi:publicUrl': 'YOMI_PUBLIC_URL',
+  'yomi:posterUrlTemplate': 'POSTER_URL_TEMPLATE',
 });
 // namespace:key - lowercase namespace, no whitespace or path tricks.
 const NAME_PATTERN = /^[a-z][a-z0-9-]{0,31}:[A-Za-z][A-Za-z0-9_.-]{0,63}$/;
