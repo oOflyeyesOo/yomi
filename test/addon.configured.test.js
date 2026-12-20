@@ -168,6 +168,10 @@ test('serves the configure page and brand assets', async (t) => {
   assert.match(String(res.headers['content-type']), /text\/html/);
   assert.match(res.text, /<title>[^<]*Yomi/);
   assert.match(res.text, /id="manifest-url"/);
+  assert.match(res.text, /id="catalog-filter"/);
+  assert.match(res.text, /id="test-manifest"/);
+  assert.match(res.text, /Add by URL/);
+  assert.match(res.text, /<meta name="referrer" content="no-referrer">/);
 
   for (const asset of ['/yomi-logo.svg', '/yomi-banner.svg']) {
     res = await request(asset);
@@ -278,6 +282,37 @@ test('/catalog/series/yomi-popular.json emits series previews', async (t) => {
   assert.equal(res.status, 200);
   assert.ok(res.body.metas.length > 0);
   for (const meta of res.body.metas) assert.equal(meta.type, 'series');
+});
+
+// --- configure catalog list ------------------------------------------------
+
+test('the configure catalog list serves every catalog and no account rows', async (t) => {
+  mockUpstream(t);
+
+  let res = await request('/configure/catalogs.json');
+  assert.equal(res.status, 200);
+  const ids = res.body.catalogs.map((catalog) => catalog.id);
+  for (const id of ['yomi-top-airing', 'yomi-popular', 'yomi-rating', 'yomi-seasonal', 'yomi-search', 'yomi-last-videos']) {
+    assert.ok(ids.includes(id), id);
+  }
+  assert.ok(!ids.some((id) => id.startsWith('yomi-acct-')), 'no account rows without a token');
+
+  // An account handle that is not linked adds nothing, here or in the manifest.
+  const token = tokenFor({ ...PREFERENCES, catalogs: ['yomi-popular', 'yomi-acct-watching'], account: 'ya_' + 'a'.repeat(24) });
+  res = await request(`/${token}/configure/catalogs.json`);
+  assert.equal(res.status, 200);
+  assert.ok(res.body.catalogs.some((catalog) => catalog.id === 'yomi-acct-watching') === false);
+  const manifest = await request(`/${token}/manifest.json`);
+  assert.equal(manifest.status, 200);
+  assert.ok(!manifest.body.catalogs.some((catalog) => catalog.id.startsWith('yomi-acct-')));
+});
+
+test('the configure page is served no-store with no Referer', async (t) => {
+  mockUpstream(t);
+  const res = await request('/configure');
+  assert.equal(res.status, 200);
+  assert.match(String(res.headers['cache-control']), /no-store/);
+  assert.equal(res.headers['referrer-policy'], 'no-referrer');
 });
 
 test('preferences do not leak between tokens', async (t) => {

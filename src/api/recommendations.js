@@ -21,7 +21,8 @@ module.exports = function register(v4) {
           const html = await fetchPage(`/recommendations.php?s=recentrecs&t=anime${show}`);
           return parseRecentRecommendations(html);
         },
-        6 * HOUR_MS // recommendations change often
+        6 * HOUR_MS, // recommendations change often
+        { skipEmpty: true }
       );
 
       res.set('X-Cache', cache);

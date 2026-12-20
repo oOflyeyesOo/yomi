@@ -5,6 +5,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="robots" content="noindex">
+    <meta name="referrer" content="no-referrer">
     <meta name="description" content="Configure the Yomi anime addon for AIOStreams, Stremio and Nuvio: catalogs, SFW filter, title language, page size and ID preference.">
     <title>Configure Yomi - anime addon for AIOStreams</title>
     <link rel="icon" href="/yomi-logo.svg" type="image/svg+xml">
@@ -126,6 +127,29 @@
             color: var(--faint);
             font-size: .6875rem;
         }
+
+        .catalog-filter {
+            width: 100%;
+            min-height: 40px;
+            margin-bottom: 10px;
+            padding: 0 12px;
+            border: 1px solid rgba(217, 225, 238, .2);
+            border-radius: 10px;
+            background: #0a0d13;
+            color: var(--text);
+            font: inherit;
+            font-size: .9375rem;
+        }
+        .catalog-filter::placeholder { color: var(--faint); }
+        .catalog-filter:hover { border-color: rgba(95, 190, 243, .45); }
+        .catalog[hidden] { display: none; }
+
+        .test-status { margin: 0; font-size: .8125rem; color: var(--faint); }
+        .test-status[data-state="ok"] { color: #8fe0ae; }
+        .test-status[data-state="error"] { color: #f2a6a6; }
+        .action.test { background: transparent; border: 1px solid rgba(217, 225, 238, .24); color: var(--text); }
+        .action.test:hover { background: rgba(95, 190, 243, .08); border-color: rgba(95, 190, 243, .5); }
+        .action.test:disabled { opacity: .6; cursor: progress; }
 
         .link-button {
             padding: 0;
@@ -301,7 +325,7 @@
         </header>
 
         <h1>Configure your addon</h1>
-        <p class="lede">Choose the catalogs and defaults you want. Yomi packs them into a manifest URL you can add to AIOStreams - the same URL also works in Stremio or Nuvio.</p>
+        <p class="lede">Yomi is built for AIOStreams. In AIOStreams, open Addons → Add by URL and paste the manifest URL you build below. The same URL also works directly in Stremio or Nuvio.</p>
 
         <p id="notice" class="notice" hidden></p>
         <noscript><p class="notice">This page builds the manifest URL with JavaScript. Enable it, or use <code>/manifest.json</code> directly.</p></noscript>
@@ -311,6 +335,8 @@
                 <fieldset>
                     <legend>Catalogs</legend>
                     <p class="hint">The rows AIOStreams shows for Yomi. <button id="select-all" class="link-button" type="button">Select all</button> · <button id="clear-all" class="link-button" type="button">Clear</button></p>
+                    <input id="catalog-filter" class="catalog-filter" type="search" placeholder="Filter catalogs by name" aria-label="Filter catalogs by name" autocomplete="off">
+                    <p id="filter-note" class="hint" role="status" hidden></p>
                     <p id="catalog-note" class="hint" role="status" hidden></p>
                     <div id="catalog-list" class="catalog-list"></div>
                 </fieldset>
@@ -363,16 +389,18 @@
 
             <aside class="panel result" aria-labelledby="result-title">
                 <h2 id="result-title">Your manifest URL</h2>
-                <p class="hint">In AIOStreams, open Addons → Add by URL and paste this.</p>
+                <p class="hint">In AIOStreams, open Addons → Add by URL (Custom addon) and paste this.</p>
                 <code id="manifest-url" class="url" tabindex="0" aria-label="Configured manifest URL"></code>
                 <button id="copy-manifest" class="action" type="button">Copy manifest URL</button>
                 <p id="copy-status" class="note" role="status"></p>
-                <a id="open-manifest" class="secondary" href="/manifest.json" target="_blank" rel="noopener">Open manifest.json</a>
+                <button id="test-manifest" class="action test" type="button">Test manifest URL</button>
+                <p id="test-status" class="test-status" role="status"></p>
+                <a id="open-manifest" class="secondary" href="/manifest.json" target="_blank" rel="noopener noreferrer">Open manifest.json</a>
                 <details>
                     <summary>Show token</summary>
                     <code id="token"></code>
                 </details>
-                <p class="note">Settings live in the URL - no account, no secret, nothing stored on this server. Keep the URL to keep the configuration.</p>
+                <p class="note">Nothing is stored on this server: the settings live in the URL, and non-secret choices are remembered in this browser. A URL that includes a linked-account handle is a capability link - treat it like a password.</p>
             </aside>
         </div>
 
@@ -391,10 +419,12 @@
             const MAX_TOKEN_LENGTH = 8192;
             const MAX_CATALOGS = 64;
             const CATALOG_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+            const ACCOUNT_HANDLE = /^[A-Za-z0-9_-]{16,128}$/;
             const LANGUAGES = ['english', 'romaji', 'japanese'];
             const PAGE_SIZES = [10, 20, 25];
             const ID_PREFERENCES = ['mal', 'kitsu', 'anilist'];
             const KEYS = ['catalogs', 'sfw', 'language', 'pageSize', 'idPreference'];
+            const ACCOUNT_KEY = 'account';
             const BASE64URL = /^[A-Za-z0-9_-]+$/;
 
             const bytesToBase64url = (bytes) => {
@@ -415,7 +445,9 @@
             const validatePreferences = (value) => {
                 if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
                 const keys = Object.keys(value);
-                if (keys.length !== KEYS.length || !keys.every((key) => KEYS.includes(key))) return null;
+                if (keys.length > KEYS.length + 1) return null;
+                if (!keys.every((key) => key === ACCOUNT_KEY || KEYS.includes(key))) return null;
+                if (!KEYS.every((key) => keys.includes(key))) return null;
 
                 const { catalogs, sfw, language, pageSize, idPreference } = value;
                 if (!Array.isArray(catalogs) || catalogs.length > MAX_CATALOGS) return null;
@@ -433,7 +465,10 @@
                 if (!PAGE_SIZES.includes(pageSize)) return null;
                 if (!ID_PREFERENCES.includes(idPreference)) return null;
 
-                return { catalogs: ids, sfw, language, pageSize, idPreference };
+                const account = keys.includes(ACCOUNT_KEY) ? value.account : undefined;
+                if (account !== undefined && (typeof account !== 'string' || !ACCOUNT_HANDLE.test(account))) return null;
+
+                return { catalogs: ids, sfw, language, pageSize, idPreference, account: account === undefined ? null : account };
             };
 
             const decode = (token) => {
@@ -452,12 +487,144 @@
             };
 
             const encode = (preferences) => {
-                const value = validatePreferences(preferences);
+                let candidate = preferences;
+                if (candidate && typeof candidate === 'object' && !Array.isArray(candidate) && candidate.account === null) {
+                    candidate = { ...candidate };
+                    delete candidate.account;
+                }
+                const value = validatePreferences(candidate);
                 if (!value) throw new TypeError('Invalid Yomi preferences');
-                return TOKEN_PREFIX + bytesToBase64url(new TextEncoder().encode(JSON.stringify(value)));
+                const { account, ...base } = value;
+                const payload = account === null ? base : value;
+                return TOKEN_PREFIX + bytesToBase64url(new TextEncoder().encode(JSON.stringify(payload)));
             };
 
             window.YomiPreferences = { encode, decode };
+        })();
+    </script>
+
+    <script id="configure-helpers">
+        (() => {
+            'use strict';
+
+            // One versioned localStorage key holds non-secret display choices.
+            // Tokens, account references and provider keys are never stored.
+            const STORAGE_KEY = 'yomi-configure:v1';
+            const LANGUAGES = ['english', 'romaji', 'japanese'];
+            const PAGE_SIZES = [10, 20, 25];
+            const ID_PREFERENCES = ['mal', 'kitsu', 'anilist'];
+            const CATALOG_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+            const MAX_CATALOGS = 64;
+            // Linked-account rows are personal to the capability link that
+            // carried them: never persisted in this browser.
+            const PERSONAL_CATALOG_PREFIX = 'yomi-acct-';
+
+            const isPersonalCatalog = (id) => typeof id === 'string' && id.startsWith(PERSONAL_CATALOG_PREFIX);
+            const publicCatalogs = (catalogs) => (Array.isArray(catalogs) ? catalogs : []).filter((id) => !isPersonalCatalog(id));
+
+            const sanitizeSaved = (value) => {
+                if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+                const { catalogs, sfw, language, pageSize, idPreference } = value;
+                if (!Array.isArray(catalogs) || catalogs.length > MAX_CATALOGS) return null;
+                const seen = new Set();
+                const ids = [];
+                for (const id of catalogs) {
+                    if (typeof id !== 'string' || !CATALOG_ID.test(id)) return null;
+                    // Personal rows belong to the link that carried them,
+                    // never to this browser's saved state.
+                    if (isPersonalCatalog(id)) continue;
+                    if (seen.has(id)) continue;
+                    seen.add(id);
+                    ids.push(id);
+                }
+                if (typeof sfw !== 'boolean') return null;
+                if (!LANGUAGES.includes(language)) return null;
+                if (!PAGE_SIZES.includes(pageSize)) return null;
+                if (!ID_PREFERENCES.includes(idPreference)) return null;
+                // Rebuild field by field: unknown keys never survive.
+                return { catalogs: ids, sfw, language, pageSize, idPreference };
+            };
+
+            const readSaved = (storage) => {
+                if (!storage || typeof storage.getItem !== 'function') return null;
+                try {
+                    const raw = storage.getItem(STORAGE_KEY);
+                    if (!raw) return null;
+                    return sanitizeSaved(JSON.parse(raw));
+                } catch {
+                    return null;
+                }
+            };
+
+            const writeSaved = (storage, value) => {
+                if (!storage || typeof storage.setItem !== 'function') return false;
+                const saved = sanitizeSaved(value);
+                if (!saved) return false;
+                try {
+                    storage.setItem(STORAGE_KEY, JSON.stringify(saved));
+                    return true;
+                } catch {
+                    return false;
+                }
+            };
+
+            // Every whitespace-separated term must appear in the catalog name.
+            const matchesFilter = (name, query) => {
+                const haystack = String(name || '').toLowerCase();
+                const terms = String(query || '').toLowerCase().split(/\s+/).filter(Boolean);
+                return terms.every((term) => haystack.includes(term));
+            };
+
+            const describeManifestResponse = (status, statusText, catalogCount) => {
+                const label = `${status} ${statusText || ''}`.trim();
+                if (status === 400) {
+                    return { ok: false, message: `${label} - the manifest URL was rejected. Its configuration token is invalid, so rebuild it from the options above.` };
+                }
+                if (status < 200 || status >= 300) {
+                    return { ok: false, message: `${label} - the manifest did not load.` };
+                }
+                if (!Number.isInteger(catalogCount)) {
+                    return { ok: true, message: `${label} - the manifest did not include a catalog list.` };
+                }
+                return { ok: true, message: `${label} - ${catalogCount} catalog${catalogCount === 1 ? '' : 's'}` };
+            };
+
+            // Ids a link selected that the current manifest no longer lists
+            // (for example linked-account rows while the account is
+            // unavailable). They stay in the rebuilt token so editing another
+            // option cannot silently drop them.
+            const unlistedCatalogs = (catalogs, available) => {
+                if (!Array.isArray(catalogs)) return [];
+                const known = new Set(Array.isArray(available) ? available : []);
+                const seen = new Set();
+                const out = [];
+                for (const id of catalogs) {
+                    if (typeof id !== 'string' || known.has(id) || seen.has(id)) continue;
+                    seen.add(id);
+                    out.push(id);
+                }
+                return out;
+            };
+
+            // Location of the full catalog list, keeping any proxy prefix and
+            // the token scope that authorizes linked-account rows.
+            const configureDataPath = (basePath, token) => {
+                const base = typeof basePath === 'string' ? basePath : '';
+                const scope = typeof token === 'string' && token ? `/${token}` : '';
+                return `${base}${scope}/configure/catalogs.json`;
+            };
+
+            // Saved catalogs follow catalog edits, except that a selection
+            // made only of personal rows must not erase the public choice
+            // saved earlier from an unrelated page.
+            const nextSavedCatalogs = (boxed, saved, catalogTouched) => {
+                const current = Array.isArray(saved) ? saved : [];
+                const publicBoxed = publicCatalogs(boxed);
+                if (current.length && (!catalogTouched || (boxed.length && !publicBoxed.length))) return current;
+                return publicBoxed;
+            };
+
+            window.YomiConfigureHelpers = { STORAGE_KEY, sanitizeSaved, readSaved, writeSaved, matchesFilter, describeManifestResponse, unlistedCatalogs, configureDataPath, isPersonalCatalog, publicCatalogs, nextSavedCatalogs };
         })();
     </script>
 
@@ -466,6 +633,7 @@
             'use strict';
 
             const codec = window.YomiPreferences;
+            const helpers = window.YomiConfigureHelpers;
             const DEFAULTS = { sfw: false, language: 'english', pageSize: 25, idPreference: 'mal' };
 
             // A reverse proxy may mount Yomi under a path prefix (/yomi/...):
@@ -483,6 +651,8 @@
             const form = document.getElementById('settings');
             const catalogList = document.getElementById('catalog-list');
             const catalogNote = document.getElementById('catalog-note');
+            const catalogFilter = document.getElementById('catalog-filter');
+            const filterNote = document.getElementById('filter-note');
             const notice = document.getElementById('notice');
             const sfw = document.getElementById('sfw');
             const language = document.getElementById('language');
@@ -493,6 +663,8 @@
             const tokenField = document.getElementById('token');
             const copyButton = document.getElementById('copy-manifest');
             const copyStatus = document.getElementById('copy-status');
+            const testButton = document.getElementById('test-manifest');
+            const testStatus = document.getElementById('test-status');
             const resetButton = document.getElementById('reset');
             const selectAll = document.getElementById('select-all');
             const clearAll = document.getElementById('clear-all');
@@ -504,58 +676,135 @@
             const tokenMatch = /^\/(y1-[A-Za-z0-9_-]+)\/configure\/?$/.exec(pathRemainder);
             const initialToken = tokenMatch ? tokenMatch[1] : null;
             const initial = initialToken ? codec.decode(initialToken) : null;
+            const initialAccount = initial && initial.account ? initial.account : null;
+            // Read the catalog list from the same token scope as this page: the
+            // plain manifest cannot show linked-account rows.
+            const catalogsPath = helpers.configureDataPath(basePath, initial ? initialToken : null);
 
             if (initialToken && !initial) {
-                notice.textContent = 'That configuration link is not valid, so this page started from the defaults.';
+                notice.textContent = 'That configuration link is not valid, so this page started from your saved choices or the defaults.';
                 notice.hidden = false;
             }
 
-            if (initial) {
-                sfw.checked = initial.sfw;
-                language.value = initial.language;
-                pageSize.value = String(initial.pageSize);
-                idPreference.value = initial.idPreference;
+            // Restore non-secret choices from the versioned localStorage entry.
+            // A configuration link wins over saved choices; tokens are never saved.
+            let storage = null;
+            try {
+                storage = window.localStorage;
+            } catch {
+                // Storage can be blocked (privacy mode); the page still works.
+            }
+            const saved = storage ? helpers.readSaved(storage) : null;
+            const applied = initial || saved;
+            if (applied) {
+                sfw.checked = applied.sfw;
+                language.value = applied.language;
+                pageSize.value = String(applied.pageSize);
+                idPreference.value = applied.idPreference;
             }
 
             let manifestCatalogs = [];
+            let preservedCatalogs = [];
+            let catalogSelectionReady = false;
+            let catalogTouched = false;
 
             const catalogBoxes = () => [...catalogList.querySelectorAll('input[name="catalog"]')];
 
+            const boxedCatalogs = () => catalogBoxes().filter((box) => box.checked).map((box) => box.value);
+
             const chosenCatalogs = () => {
-                const boxes = catalogBoxes();
-                if (boxes.length) return boxes.filter((box) => box.checked).map((box) => box.value);
-                // The manifest could not be read: keep the selection the link carried.
-                return initial ? [...initial.catalogs] : [];
+                if (!catalogSelectionReady) {
+                    // The catalog list could not be read: keep the selection the link or storage carried.
+                    if (initial) return [...initial.catalogs];
+                    return saved ? [...saved.catalogs] : [];
+                }
+                const ids = boxedCatalogs();
+                const seen = new Set(ids);
+                for (const id of preservedCatalogs) {
+                    if (seen.has(id)) continue;
+                    seen.add(id);
+                    ids.push(id);
+                }
+                return ids;
             };
 
-            const preferences = () => ({
-                catalogs: chosenCatalogs(),
-                sfw: sfw.checked,
-                language: language.value,
-                pageSize: Number(pageSize.value),
-                idPreference: idPreference.value,
-            });
+            const preferences = () => {
+                const value = {
+                    catalogs: chosenCatalogs(),
+                    sfw: sfw.checked,
+                    language: language.value,
+                    pageSize: Number(pageSize.value),
+                    idPreference: idPreference.value,
+                };
+                // Capability handle is carried by the token, never stored locally.
+                if (initialAccount) value.account = initialAccount;
+                return value;
+            };
+
+            const persist = () => {
+                // Wait for the catalog list: writing before it renders would
+                // store an empty selection over the saved one.
+                if (!storage || !catalogSelectionReady) return;
+                const value = preferences();
+                const savedNow = helpers.readSaved(storage);
+                // Personal rows are never stored, and a token page that
+                // starts with only personal rows selected must not erase
+                // the public selection saved earlier.
+                value.catalogs = helpers.nextSavedCatalogs(
+                    boxedCatalogs(),
+                    savedNow ? savedNow.catalogs : [],
+                    catalogTouched
+                );
+                helpers.writeSaved(storage, value);
+            };
 
             const update = () => {
                 let token;
                 try {
                     token = codec.encode(preferences());
                 } catch {
+                    // Never leave a stale URL that no longer matches the form.
+                    manifestUrl.textContent = '';
+                    tokenField.textContent = '';
+                    openManifest.removeAttribute('href');
                     copyStatus.textContent = 'This selection cannot be encoded into a manifest URL.';
                     return;
                 }
+                copyStatus.textContent = '';
                 const url = location.origin + basePath + '/' + token + '/manifest.json';
                 manifestUrl.textContent = url;
                 openManifest.href = url;
                 tokenField.textContent = token;
             };
 
+            const applyFilter = () => {
+                const query = catalogFilter.value;
+                let visible = 0;
+                for (const label of catalogList.querySelectorAll('.catalog')) {
+                    const match = helpers.matchesFilter(label.dataset.name || '', query);
+                    label.hidden = !match;
+                    if (match) visible += 1;
+                }
+                const total = catalogBoxes().length;
+                if (query.trim() && total) {
+                    filterNote.textContent = visible
+                        ? `Showing ${visible} of ${total} catalogs.`
+                        : `No catalogs match "${query.trim()}".`;
+                    filterNote.hidden = false;
+                } else {
+                    filterNote.hidden = true;
+                }
+            };
+
             const renderCatalogs = () => {
                 catalogList.textContent = '';
-                const selected = new Set(initial ? initial.catalogs : manifestCatalogs.map((catalog) => catalog.id));
+                const availableIds = manifestCatalogs.map((catalog) => catalog.id);
+                const selected = new Set(initial ? initial.catalogs : saved ? saved.catalogs : availableIds);
+                preservedCatalogs = initial ? helpers.unlistedCatalogs(initial.catalogs, availableIds) : [];
                 for (const catalog of manifestCatalogs) {
                     const label = document.createElement('label');
                     label.className = 'catalog';
+                    label.dataset.name = catalog.name;
 
                     const input = document.createElement('input');
                     input.type = 'checkbox';
@@ -574,39 +823,73 @@
                     label.append(input, name, type);
                     catalogList.append(label);
                 }
-                catalogNote.hidden = true;
+                if (preservedCatalogs.length) {
+                    const count = preservedCatalogs.length;
+                    catalogNote.textContent = `${count} selected catalog${count === 1 ? '' : 's'} from this link ${count === 1 ? 'is' : 'are'} not in the current manifest and ${count === 1 ? 'stays' : 'stay'} until you clear or reset.`;
+                    catalogNote.hidden = false;
+                } else {
+                    catalogNote.hidden = true;
+                }
+                catalogSelectionReady = true;
+                applyFilter();
                 update();
+            };
+
+            const fetchCatalogList = async (pathname) => {
+                const response = await fetch(pathname, {
+                    cache: 'no-store',
+                    headers: { accept: 'application/json' },
+                    referrerPolicy: 'no-referrer',
+                });
+                if (!response.ok) throw new Error('HTTP ' + response.status);
+                const manifest = await response.json();
+                return (Array.isArray(manifest.catalogs) ? manifest.catalogs : [])
+                    .filter((catalog) => catalog && typeof catalog.id === 'string')
+                    .map((catalog) => ({
+                        id: catalog.id,
+                        name: typeof catalog.name === 'string' && catalog.name ? catalog.name : catalog.id,
+                        type: typeof catalog.type === 'string' && catalog.type ? catalog.type : 'anime',
+                    }));
             };
 
             const loadCatalogs = async () => {
                 try {
-                    const response = await fetch(basePath + '/manifest.json', {
-                        cache: 'no-store',
-                        headers: { accept: 'application/json' },
-                    });
-                    if (!response.ok) throw new Error('HTTP ' + response.status);
-                    const manifest = await response.json();
-                    manifestCatalogs = (Array.isArray(manifest.catalogs) ? manifest.catalogs : [])
-                        .filter((catalog) => catalog && typeof catalog.id === 'string')
-                        .map((catalog) => ({
-                            id: catalog.id,
-                            name: typeof catalog.name === 'string' && catalog.name ? catalog.name : catalog.id,
-                            type: typeof catalog.type === 'string' && catalog.type ? catalog.type : 'anime',
-                        }));
+                    let catalogs;
+                    try {
+                        catalogs = await fetchCatalogList(catalogsPath);
+                    } catch {
+                        // Older deployments only serve the plain manifest.
+                        catalogs = await fetchCatalogList(basePath + '/manifest.json');
+                    }
+                    manifestCatalogs = catalogs;
                     renderCatalogs();
                 } catch (error) {
-                    catalogNote.textContent = 'Could not read /manifest.json (' + error.message + '). Catalog selection is unavailable here; the other options still work.';
+                    catalogNote.textContent = 'Could not read the catalog list (' + error.message + '). Catalog selection is unavailable here; the other options still work.';
                     catalogNote.hidden = false;
                 }
             };
 
             const checkAll = (checked) => {
                 for (const box of catalogBoxes()) box.checked = checked;
+                catalogTouched = true;
+                if (!checked) preservedCatalogs = [];
                 update();
+                persist();
             };
 
-            form.addEventListener('input', update);
-            form.addEventListener('change', update);
+            form.addEventListener('input', (event) => {
+                if (event.target === catalogFilter) {
+                    applyFilter();
+                    return;
+                }
+                if (event.target.name === 'catalog') catalogTouched = true;
+                update();
+                persist();
+            });
+            form.addEventListener('change', () => {
+                update();
+                persist();
+            });
             form.addEventListener('submit', (event) => event.preventDefault());
             selectAll.addEventListener('click', () => checkAll(true));
             clearAll.addEventListener('click', () => checkAll(false));
@@ -616,7 +899,12 @@
                 pageSize.value = String(DEFAULTS.pageSize);
                 idPreference.value = DEFAULTS.idPreference;
                 for (const box of catalogBoxes()) box.checked = true;
+                catalogTouched = true;
+                preservedCatalogs = [];
+                catalogFilter.value = '';
+                applyFilter();
                 update();
+                persist();
             });
 
             const selectUrl = () => {
@@ -648,6 +936,34 @@
                     return;
                 }
                 navigator.clipboard.writeText(url).then(markCopied, offerSelection);
+            });
+
+            testButton.addEventListener('click', async () => {
+                const url = manifestUrl.textContent;
+                if (!url) return;
+                testButton.disabled = true;
+                testStatus.dataset.state = '';
+                testStatus.textContent = 'Testing the manifest URL…';
+                try {
+                    const response = await fetch(url, { cache: 'no-store', headers: { accept: 'application/json' }, referrerPolicy: 'no-referrer' });
+                    let catalogCount = null;
+                    if (response.ok) {
+                        try {
+                            const manifest = await response.json();
+                            if (Array.isArray(manifest.catalogs)) catalogCount = manifest.catalogs.length;
+                        } catch {
+                            catalogCount = null;
+                        }
+                    }
+                    const result = helpers.describeManifestResponse(response.status, response.statusText, catalogCount);
+                    testStatus.textContent = result.message;
+                    testStatus.dataset.state = result.ok ? 'ok' : 'error';
+                } catch {
+                    testStatus.textContent = 'Could not reach the manifest URL. Check that Yomi is running and the URL is complete.';
+                    testStatus.dataset.state = 'error';
+                } finally {
+                    testButton.disabled = false;
+                }
             });
 
             update();

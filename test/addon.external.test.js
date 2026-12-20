@@ -1,6 +1,20 @@
 const http = require('node:http');
 const assert = require('node:assert');
 
+// Provider credentials resolve through the settings store (SQLite) lazily:
+// without an isolated DB this test would open the repo's live data/cache.db,
+// where a stored key would override the environment values asserted below.
+const os = require('node:os');
+const fs = require('node:fs');
+const path = require('node:path');
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'yomi-external-'));
+process.env.DB_PATH = ':memory:';
+process.env.ANIME_META_DATA_DIR = tmpDir;
+delete process.env.YOMI_SECRET_KEY;
+process.on('exit', () => {
+  try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
+});
+
 // Focused tests for src/addon/external.js: TTL caching surface, single-flight,
 // negative caching, safer Lumiere matching and bounded/complete Kitsu episode
 // fetching. Runs against fake local upstreams; no network.
@@ -14,7 +28,11 @@ const state = {
   anilistRequests: [],
   lumiereQueries: [],
   fanartRequests: [],
+  fanartUrls: [],
+  fanartHeaders: [],
   fanartStatus: new Map(),
+  redirectTargetHits: [],
+  redirectLocation: '',
   kitsuMappings: new Map(),
   kitsuEpisodes: new Map(),
   kitsuSearch: [],
@@ -40,6 +58,11 @@ const kitsu = http.createServer((req, res) => {
   if (m) {
     const id = m[1];
     state.kitsuRequests.push({ kind: 'mappings', id });
+    if (id === '666') {
+      res.writeHead(302, { location: state.redirectLocation });
+      res.end();
+      return;
+    }
     const entry = state.kitsuMappings.get(id);
     const send = () => {
       if (!entry) return json(404, { error: 'nf' })(req, res);
@@ -119,6 +142,11 @@ const lumiere = http.createServer((req, res) => {
   if (url.pathname !== '/search') return json(404, { error: 'nf' })(req, res);
   const query = url.searchParams.get('query') || '';
   state.lumiereQueries.push(query);
+  if (query === 'Redirect Me') {
+    res.writeHead(302, { location: state.redirectLocation });
+    res.end();
+    return;
+  }
   return json(200, { items: state.lumiereItems.get(query) || [] })(req, res);
 });
 
@@ -127,16 +155,29 @@ const fanart = http.createServer((req, res) => {
   const m = /^\/v3\/tv\/(\d+)$/.exec(url.pathname);
   if (!m) return json(404, { error: 'nf' })(req, res);
   state.fanartRequests.push(m[1]);
+  state.fanartUrls.push(req.url);
+  state.fanartHeaders.push(req.headers['api-key'] || null);
+  if (m[1] === '888') {
+    res.writeHead(302, { location: state.redirectLocation });
+    res.end();
+    return;
+  }
   const status = state.fanartStatus.get(m[1]);
   if (status) return json(status, { error: 'status' })(req, res);
   const logos = state.fanartLogos.get(m[1]) || [];
   return json(200, { clearlogo: logos })(req, res);
 });
 
+const redirectTarget = http.createServer((req, res) => {
+  state.redirectTargetHits.push(req.url);
+  json(200, { data: [] })(req, res);
+});
+
 (async () => {
   const listen = (srv) => new Promise((resolve) => srv.listen(0, '127.0.0.1', () => resolve(srv.address().port)));
-  const [kitsuPort, yunaPort, anilistPort, lumierePort, fanartPort] = [
+  const [kitsuPort, yunaPort, anilistPort, lumierePort, fanartPort, redirectPort] = [
     await listen(kitsu), await listen(yuna), await listen(anilist), await listen(lumiere), await listen(fanart),
+    await listen(redirectTarget),
   ];
   process.env.KITSU_BASE_URL = `http://127.0.0.1:${kitsuPort}/api/edge`;
   process.env.YUNA_BASE_URL = `http://127.0.0.1:${yunaPort}/api/v2`;
@@ -163,6 +204,9 @@ const fanart = http.createServer((req, res) => {
     state.anilistRequests = [];
     state.lumiereQueries = [];
     state.fanartRequests = [];
+    state.fanartUrls = [];
+    state.fanartHeaders = [];
+    state.redirectTargetHits = [];
     state.mappingDelayMs = 0;
     inflight.active.clear();
     inflight.max = 0;
@@ -393,6 +437,83 @@ const fanart = http.createServer((req, res) => {
     assert.strictEqual(__test.caches.episodes.has('25'), false);
   });
 
+  check('a provider redirect is rejected before the target is contacted', async () => {
+    state.redirectLocation = `http://127.0.0.1:${redirectPort}/landed`;
+    const warnings = [];
+    const originalWarn = console.warn;
+    console.warn = (...args) => warnings.push(args.join(' '));
+    let mappings;
+    try {
+      mappings = await getMappings(666);
+    } finally {
+      console.warn = originalWarn;
+    }
+    assert.strictEqual(mappings, null);
+    assert.deepStrictEqual(state.redirectTargetHits, []);
+    assert.strictEqual(warnings.length, 1);
+    assert.strictEqual(warnings[0], '[anime-meta] kitsu mappings failed');
+  });
+
+  check('the Fanart key goes in a header and never reaches URLs or logs', async () => {
+    const sentinel = 'fanart-sentinel-key-9f3c';
+    const previous = process.env.FANART_APIKEY;
+    process.env.FANART_APIKEY = sentinel;
+    state.fanartStatus.set('77', 500); // force the warning path
+    const logs = [];
+    const originalWarn = console.warn;
+    const originalLog = console.log;
+    console.warn = (...args) => logs.push(args.join(' '));
+    console.log = (...args) => logs.push(args.join(' '));
+    try {
+      assert.strictEqual(await findLogoByTvdbId(77), null);
+    } finally {
+      console.warn = originalWarn;
+      console.log = originalLog;
+      if (previous === undefined) delete process.env.FANART_APIKEY;
+      else process.env.FANART_APIKEY = previous;
+    }
+    assert.ok(logs.length > 0, 'the 500 must surface a warning');
+    for (const line of logs) assert.ok(!line.includes(sentinel), line);
+    assert.ok(state.fanartUrls.length > 0);
+    for (const url of state.fanartUrls) assert.ok(!url.includes(sentinel), url);
+    assert.deepStrictEqual(state.fanartHeaders, [sentinel]);
+  });
+
+  check('the Lumiere base is read at call time', async () => {
+    const previous = process.env.LUMIERE_API_BASE;
+    process.env.LUMIERE_API_BASE = '';
+    try {
+      assert.strictEqual(await findImdbIdByTitle('Call Time Title', 2000), null);
+      assert.deepStrictEqual(state.lumiereQueries, []);
+    } finally {
+      process.env.LUMIERE_API_BASE = previous;
+    }
+  });
+
+  check('a Fanart redirect is rejected before the target is contacted', async () => {
+    state.redirectLocation = `http://127.0.0.1:${redirectPort}/landed`;
+    const warnings = [];
+    const originalWarn = console.warn;
+    console.warn = (...args) => warnings.push(args.join(' '));
+    let logo;
+    try {
+      logo = await findLogoByTvdbId(888);
+    } finally {
+      console.warn = originalWarn;
+    }
+    assert.strictEqual(logo, null);
+    assert.deepStrictEqual(state.redirectTargetHits, []);
+    assert.strictEqual(warnings.length, 1);
+    assert.strictEqual(warnings[0], '[anime-meta] fanart logo failed');
+  });
+
+  check('a Lumiere redirect is rejected before the target is contacted', async () => {
+    state.redirectLocation = `http://127.0.0.1:${redirectPort}/landed`;
+    assert.strictEqual(await findImdbIdByTitle('Redirect Me', 2000), null);
+    assert.ok(state.lumiereQueries.includes('Redirect Me'));
+    assert.deepStrictEqual(state.redirectTargetHits, []);
+  });
+
   check('fanart 404 is cached negative while server errors retry', async () => {
     state.fanartStatus.set('101', 404);
     assert.strictEqual(await findLogoByTvdbId(101), null);
@@ -410,7 +531,7 @@ const fanart = http.createServer((req, res) => {
     console.log(`ok - ${name}`);
   }
 
-  for (const srv of [kitsu, yuna, anilist, lumiere, fanart]) srv.close();
+  for (const srv of [kitsu, yuna, anilist, lumiere, fanart, redirectTarget]) srv.close();
   console.log('external.test.js: OK');
   process.exit(0);
 })().catch((err) => {

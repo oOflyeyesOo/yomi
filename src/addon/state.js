@@ -8,7 +8,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { loadCrosswalk } = require('./crosswalk');
-const { startNightlyRefresh, readIdIndex, getRefreshStatus } = require('./refresh');
+const refreshModule = require('./refresh');
+const { startNightlyRefresh, readIdIndex, getRefreshStatus } = refreshModule;
 const { createAliasIndex } = require('./aliasIndex');
 const { loadLocalMappings } = require('./localMappings');
 const { ANIME_META_DATA_DIR: DATA_DIR } = require('../config');
@@ -30,16 +31,37 @@ function loadAliasIndex(dataDir) {
 
 const dataCrosswalkPath = path.join(DATA_DIR, 'crosswalk.json');
 const episodeIndex = readJsonIfExists(path.join(DATA_DIR, 'anibridge-index.json')) || {};
+const idIndex = readIdIndex(DATA_DIR, episodeIndex);
+
+// Mapping store (Phase 1): a healthy SQLite DB can serve the AniBridge
+// indexes instead of the JSON files. refresh.js still writes the JSON files,
+// so syncLegacy fingerprints them on every boot and replaces the imported rows
+// when they changed (Phase 2 wires refresh writes into the store). Any failure
+// keeps the JSON views silently (same philosophy as readJsonIfExists: a broken
+// optional dataset must not stop the addon).
+function loadMappingStoreViews(legacyEpisodeIndex, legacyIdIndex) {
+  try {
+    const db = require('../db');
+    const dbState = typeof db.dbStatus === 'function' ? db.dbStatus() : null;
+    if (!dbState || dbState.mode !== 'sqlite' || dbState.fallback) return null;
+    const mappingStore = require('./mappingStore');
+    const synced = mappingStore.syncLegacy(db, { episodeIndex: legacyEpisodeIndex, idIndex: legacyIdIndex });
+    return synced.views;
+  } catch {
+    return null;
+  }
+}
+const mappingStoreViews = loadMappingStoreViews(episodeIndex, idIndex);
 
 const state = {
   crosswalk: fs.existsSync(dataCrosswalkPath) ? loadCrosswalk(dataCrosswalkPath) : loadCrosswalk(),
-  episodeIndex,
+  episodeIndex: mappingStoreViews ? mappingStoreViews.episodeIndex : episodeIndex,
   kitsuSnapshots: readJsonIfExists(path.join(DATA_DIR, 'kitsu-catalogs.json')) || null,
   datasetUpdatedAt: null,
   // Reverse AniBridge show index (tvdb/tmdb id -> MAL ids) and the local
   // title/alias index; refresh.js rebuilds both and hands them back through
   // the callbacks below.
-  idIndex: readIdIndex(DATA_DIR, episodeIndex),
+  idIndex: mappingStoreViews ? mappingStoreViews.idIndex : idIndex,
   aliasIndex: loadAliasIndex(DATA_DIR),
   // Local id mappings (bySimklId / byAnimePlanetSlug) for the manifest
   // idPrefixes; startup only, refresh never replaces them. The operator JSON
@@ -84,21 +106,50 @@ function recomputeSummary() {
 }
 recomputeSummary();
 
-// Nightly refresh wiring: refresh.js fetches and persists first, then these
-// callbacks swap the in-memory datasets so requests never see a partial one.
-function startAddonRefresh() {
-  return startNightlyRefresh({
+// Refresh in-memory AniBridge views from the SQLite mapping store when healthy.
+function loadStoreViewsFromDb() {
+  try {
+    const db = require('../db');
+    const dbState = typeof db.dbStatus === 'function' ? db.dbStatus() : null;
+    if (!dbState || dbState.mode !== 'sqlite' || dbState.fallback) return null;
+    const mappingStore = require('./mappingStore');
+    if (!mappingStore.hasStoreData(db)) return null;
+    return {
+      episodeIndex: mappingStore.toEpisodeIndexView(db),
+      idIndex: mappingStore.toIdIndexView(db),
+    };
+  } catch {
+    return null;
+  }
+}
+
+// refresh.js fetches and persists first, then these callbacks swap the
+// in-memory datasets so requests never see a partial one. The nightly schedule
+// and the manual admin refresh share them, so a manual run updates the router
+// immediately instead of leaving it on stale indexes until the next restart.
+function refreshCallbacks() {
+  return {
     onCrosswalk: (idx) => {
       state.crosswalk = idx;
       state.datasetUpdatedAt = new Date().toISOString();
     },
     onEpisodeIndex: (idx) => {
-      state.episodeIndex = idx;
+      if (idx !== undefined) {
+        state.episodeIndex = idx;
+      } else {
+        const views = loadStoreViewsFromDb();
+        if (views) state.episodeIndex = views.episodeIndex;
+      }
       recomputeSummary();
     },
     onEpisodeIdIndex: (idx) => {
-      if (!idx) return;
-      state.idIndex = idx;
+      if (idx !== undefined) {
+        if (!idx) return;
+        state.idIndex = idx;
+      } else {
+        const views = loadStoreViewsFromDb();
+        if (views) state.idIndex = views.idIndex;
+      }
       recomputeSummary();
     },
     onSnapshots: (snapshots) => {
@@ -108,7 +159,18 @@ function startAddonRefresh() {
     onAliasIndex: (aliasIndex) => {
       if (aliasIndex) state.aliasIndex = aliasIndex;
     },
-  });
+  };
+}
+
+// Nightly refresh wiring.
+function startAddonRefresh() {
+  return startNightlyRefresh(refreshCallbacks());
+}
+
+// Manual refresh from the admin API: same callbacks as the schedule.
+// refresh.js is single-flight, so this joins a run already in progress.
+function refreshAddon() {
+  return refreshModule.refreshAll(refreshCallbacks());
 }
 
 /**
@@ -128,4 +190,4 @@ function getAddonState() {
   };
 }
 
-module.exports = { state, startAddonRefresh, getAddonState };
+module.exports = { state, startAddonRefresh, refreshAddon, getAddonState };

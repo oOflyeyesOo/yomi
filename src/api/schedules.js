@@ -48,7 +48,8 @@ async function handle(req, res, next) {
     const { data, cache } = await cached(
       'schedules/airing',
       async () => parseSchedulePage(await fetchPage('/anime/season/schedule')),
-      SIX_HOURS_MS
+      SIX_HOURS_MS,
+      { skipEmpty: true }
     );
 
     let list = data.entries;

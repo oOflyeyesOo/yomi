@@ -33,6 +33,48 @@ const inflight = new Map();
 // only rows past the stale window are ever pruned.
 let generation = 0;
 
+// A background revalidation that fetched an empty page stored nothing, so the
+// stale row survives and the next request would revalidate it again - one
+// upstream hit per request for as long as the grace window lasts. A skipped
+// revalidation arms a short per-key cooldown instead. It is in-memory and
+// bounded, tagged with the generation that armed it (clearCache drops both),
+// and it only gates background revalidation: foreground requests and failed
+// fetches still retry.
+const REVALIDATE_COOLDOWN_MIN_MS = 250;
+const REVALIDATE_COOLDOWN_MAX_MS = 60 * 1000;
+const REVALIDATE_COOLDOWN_MAX_KEYS = 500;
+const revalidateCooldowns = new Map(); // key -> { until, gen }
+
+/** Short cooldown for a key: the caller TTL, clamped to [250ms, 60s]. */
+function cooldownFor(ttlMs) {
+  const ttl = Number.isFinite(ttlMs) && ttlMs > 0 ? ttlMs : REVALIDATE_COOLDOWN_MIN_MS;
+  return Math.min(Math.max(ttl, REVALIDATE_COOLDOWN_MIN_MS), REVALIDATE_COOLDOWN_MAX_MS);
+}
+
+/** True while a skipped revalidation for this key is still cooling down. */
+function coolingDown(key) {
+  const entry = revalidateCooldowns.get(key);
+  if (!entry) return false;
+  if (entry.gen !== generation || entry.until <= Date.now()) {
+    revalidateCooldowns.delete(key);
+    return false;
+  }
+  return true;
+}
+
+function armCooldown(key, ttlMs, gen) {
+  revalidateCooldowns.set(key, { until: Date.now() + cooldownFor(ttlMs), gen });
+  if (revalidateCooldowns.size <= REVALIDATE_COOLDOWN_MAX_KEYS) return;
+  const now = Date.now();
+  for (const [k, entry] of revalidateCooldowns) {
+    if (entry.gen !== generation || entry.until <= now) revalidateCooldowns.delete(k);
+  }
+  // Insertion order: drop the oldest armed keys until the map is bounded.
+  while (revalidateCooldowns.size > REVALIDATE_COOLDOWN_MAX_KEYS) {
+    revalidateCooldowns.delete(revalidateCooldowns.keys().next().value);
+  }
+}
+
 // Last upstream fetch failure, summarised for /health (no stack, no paths).
 let lastUpstreamError = null;
 
@@ -69,6 +111,107 @@ function parseRow(row) {
 }
 
 /**
+ * True for a plain object whose values are all scalars or nested metadata
+ * objects (e.g. { current_page: 1, items: { count: 0 } }): pagination
+ * metadata that may accompany a data array but is not content by itself.
+ */
+function isMetadataObject(value) {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
+  return Object.values(value).every(
+    (v) => v === null || v === undefined || typeof v !== 'object' || isMetadataObject(v)
+  );
+}
+
+// Scalars that describe the page (pagination, season context) rather than its
+// content. Only these may sit beside an empty collection; any other scalar is
+// a record field, so { mal_id, title, episodes: [] } is content, not a page.
+const PAGE_METADATA_KEYS = new Set([
+  'lastPage',
+  'hasNextPage',
+  'current_page',
+  'currentPage',
+  'last_page',
+  'has_next_page',
+  'page',
+  'per_page',
+  'offset',
+  'limit',
+  'total',
+  'items',
+  'count',
+  'season',
+  'year',
+]);
+
+/**
+ * True for a fetched payload that carries no page content, so callers that opt
+ * into skipEmpty do not store it: null/undefined, an empty array, or an object
+ * whose collections are all empty - an empty data array plus recognised
+ * metadata such as lastPage/hasNextPage, season/year or a nested pagination
+ * object, the shapes the page parsers return. A scalar field that is not page
+ * metadata is content, so a record like { mal_id, title, episodes: [] } is
+ * kept. A record with no collection field at all is content unless every
+ * field is null (e.g. { moreinfo: null }), so scalar payloads like statistics
+ * or { current_page: 1 } stay cached.
+ *
+ * @param {any} value
+ * @returns {boolean}
+ */
+function isEmptyPayload(value) {
+  if (value === null || value === undefined) return true;
+  if (Array.isArray(value)) return value.length === 0;
+  if (typeof value !== 'object') return false;
+
+  const values = Object.values(value);
+  let hasCollection = false;
+  for (const [key, v] of Object.entries(value)) {
+    if (v === null || v === undefined) continue;
+    if (Array.isArray(v)) {
+      hasCollection = true;
+      if (v.length > 0) return false;
+    } else if (typeof v === 'object') {
+      if (isEmptyPayload(v)) {
+        hasCollection = true;
+      } else if (!isMetadataObject(v)) {
+        return false;
+      }
+    } else if (!PAGE_METADATA_KEYS.has(key)) {
+      // A scalar beside a collection is metadata only when recognised;
+      // mal_id/title/name make this a record even if its lists are empty.
+      return false;
+    }
+  }
+  // With a collection field present, every remaining scalar was metadata;
+  // without one only an all-null object counts as empty.
+  if (hasCollection) return true;
+  return values.every((v) => v === null || v === undefined);
+}
+
+function shouldSkip(value, skipEmpty) {
+  if (!skipEmpty) return false;
+  if (typeof skipEmpty === 'function') return Boolean(skipEmpty(value));
+  return isEmptyPayload(value);
+}
+
+/**
+ * cached() takes its knobs either as the classic numeric ttlMs (plus an
+ * optional 4th options object) or as one options object in the ttlMs slot:
+ * { ttlMs, skipEmpty }.
+ */
+function resolveOptions(ttlMs, options) {
+  if (ttlMs !== null && typeof ttlMs === 'object') {
+    return {
+      ttlMs: Number.isFinite(ttlMs.ttlMs) ? ttlMs.ttlMs : CACHE_TTL_MS,
+      skipEmpty: ttlMs.skipEmpty,
+    };
+  }
+  return {
+    ttlMs: ttlMs === null || ttlMs === undefined ? CACHE_TTL_MS : ttlMs,
+    skipEmpty: options ? options.skipEmpty : undefined,
+  };
+}
+
+/**
  * Returns cached data or calls the fetcher.
  *  - fresh cache (< TTL)                    -> HIT
  *  - no cache                               -> MISS
@@ -79,12 +222,19 @@ function parseRow(row) {
  * A ttlMs of 0 means "always refetch": the grace window is skipped so callers
  * that force a refresh really get a refresh.
  *
+ * skipEmpty keeps an empty fetcher result out of the cache: no row is written
+ * or overwritten, so repeated empty pages never grow the table. true uses
+ * isEmptyPayload; a predicate may judge emptiness per caller instead.
+ *
  * @param {string} key
  * @param {() => Promise<any>} fetcher
- * @param {number} [ttlMs] per-key TTL (default CACHE_TTL_MS)
+ * @param {number|{ttlMs?: number, skipEmpty?: boolean|((value: any) => boolean)}} [ttlMs]
+ *   per-key TTL (default CACHE_TTL_MS), or an options object
+ * @param {{skipEmpty?: boolean|((value: any) => boolean)}} [options]
  * @returns {Promise<{data: any, cache: 'HIT'|'MISS'|'UPDATED'|'STALE'}>}
  */
-async function cached(key, fetcher, ttlMs = CACHE_TTL_MS) {
+async function cached(key, fetcher, ttlMs = CACHE_TTL_MS, options) {
+  const opts = resolveOptions(ttlMs, options);
   let row = selectStmt.get(key);
   let data;
 
@@ -95,20 +245,20 @@ async function cached(key, fetcher, ttlMs = CACHE_TTL_MS) {
 
   if (row) {
     const age = Date.now() - row.cached_at;
-    if (ttlMs > 0 && age < ttlMs) {
+    if (opts.ttlMs > 0 && age < opts.ttlMs) {
       counters.hits++;
       return { data, cache: 'HIT' };
     }
     // Expired but still inside the grace window: answer instantly and refresh
     // in the background so the client never waits on MAL.
-    if (ttlMs > 0 && CACHE_STALE_GRACE_MS > 0 && age < ttlMs + CACHE_STALE_GRACE_MS) {
+    if (opts.ttlMs > 0 && CACHE_STALE_GRACE_MS > 0 && age < opts.ttlMs + CACHE_STALE_GRACE_MS) {
       counters.stale++;
-      revalidate(key, fetcher, data, ttlMs);
+      revalidate(key, fetcher, data, opts.ttlMs, opts.skipEmpty);
       return { data, cache: 'STALE' };
     }
   }
 
-  return fetchNow(key, fetcher, row, data, ttlMs);
+  return fetchNow(key, fetcher, row, data, opts.ttlMs, opts.skipEmpty);
 }
 
 /**
@@ -124,7 +274,7 @@ function store(key, value, gen, ttlMs) {
 }
 
 /** Foreground fetch: the caller waits for the result. */
-function fetchNow(key, fetcher, row, stale, ttlMs) {
+function fetchNow(key, fetcher, row, stale, ttlMs, skipEmpty) {
   const pending = inflight.get(key);
   if (pending) return pending;
 
@@ -136,10 +286,14 @@ function fetchNow(key, fetcher, row, stale, ttlMs) {
     await Promise.resolve();
     try {
       const fresh = await fetcher();
-      store(key, fresh, gen, ttlMs);
-      if (row) counters.updated++;
+      const stored = !shouldSkip(fresh, skipEmpty) && store(key, fresh, gen, ttlMs);
+      // A successful store supersedes any background cooldown for this key.
+      if (stored) revalidateCooldowns.delete(key);
+      // A skipped empty result updated nothing: report MISS and never
+      // count it as an update.
+      if (stored && row) counters.updated++;
       else counters.misses++;
-      return { data: fresh, cache: row ? 'UPDATED' : 'MISS' };
+      return { data: fresh, cache: stored && row ? 'UPDATED' : 'MISS' };
     } catch (err) {
       recordUpstreamError(err);
       if (row) {
@@ -162,9 +316,11 @@ function fetchNow(key, fetcher, row, stale, ttlMs) {
 /**
  * Background refresh. Shares the single-flight map with fetchNow, so a request
  * arriving mid-refresh joins it and gets the fresh payload instead of a hole.
+ * An empty result is not stored, so the stale row survives; the cooldown
+ * keeps the next request from re-fetching it upstream again.
  */
-function revalidate(key, fetcher, stale, ttlMs) {
-  if (inflight.has(key)) return;
+function revalidate(key, fetcher, stale, ttlMs, skipEmpty) {
+  if (inflight.has(key) || coolingDown(key)) return;
 
   const gen = generation;
   const promise = (async () => {
@@ -174,10 +330,17 @@ function revalidate(key, fetcher, stale, ttlMs) {
     await Promise.resolve();
     try {
       const fresh = await fetcher();
-      store(key, fresh, gen, ttlMs);
-      counters.updated++;
+      const skipped = shouldSkip(fresh, skipEmpty);
+      const stored = !skipped && store(key, fresh, gen, ttlMs);
+      // updated counts writes only; the attempt itself still revalidated.
+      if (stored) {
+        counters.updated++;
+        revalidateCooldowns.delete(key);
+      } else if (skipped && gen === generation) {
+        armCooldown(key, ttlMs, gen);
+      }
       counters.revalidated++;
-      return { data: fresh, cache: 'UPDATED' };
+      return { data: fresh, cache: stored ? 'UPDATED' : 'MISS' };
     } catch (err) {
       // The caller already counted this response as stale; only the failure
       // itself is new information here.
@@ -195,6 +358,7 @@ function revalidate(key, fetcher, stale, ttlMs) {
 
 function clearCache() {
   generation++;
+  revalidateCooldowns.clear();
   const info = deleteAllStmt.run();
   return { cleared: info.changes ?? 0 };
 }
@@ -251,6 +415,7 @@ function cacheStats() {
 
 module.exports = {
   cached,
+  isEmptyPayload,
   clearCache,
   pruneCache,
   cacheStats,

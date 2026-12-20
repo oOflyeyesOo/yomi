@@ -28,10 +28,14 @@ module.exports = function register(v4) {
   // List of all seasons (archive)
   v4.get('/seasons', async (req, res, next) => {
     try {
-      const { data, cache } = await cached('seasons/archive', async () => {
-        const html = await fetchPage('/anime/season/archive');
-        return parseSeasonArchive(html);
-      });
+      const { data, cache } = await cached(
+        'seasons/archive',
+        async () => {
+          const html = await fetchPage('/anime/season/archive');
+          return parseSeasonArchive(html);
+        },
+        { skipEmpty: true }
+      );
       res.set('X-Cache', cache);
       res.json({ data });
     } catch (err) {
@@ -58,7 +62,8 @@ module.exports = function register(v4) {
       const { data, cache } = await cached(
         'seasons/upcoming',
         async () => parseSeasonPage(await fetchPage('/anime/season/later')),
-        SIX_HOURS_MS
+        SIX_HOURS_MS,
+        { skipEmpty: true }
       );
       res.set('X-Cache', cache);
       res.json(buildResponse(data, options));
@@ -80,7 +85,8 @@ module.exports = function register(v4) {
       const { data, cache } = await cached(
         `seasons/${year}/${season}`,
         async () => parseSeasonPage(await fetchPage(`/anime/season/${year}/${season}`)),
-        7 * DAY_MS
+        7 * DAY_MS,
+        { skipEmpty: true }
       );
       res.set('X-Cache', cache);
       res.json(buildResponse(data, options));

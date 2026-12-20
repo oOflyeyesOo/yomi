@@ -71,6 +71,18 @@ const upsertStmt = db.prepare(`
     adult_level = excluded.adult_level, is_adult = excluded.is_adult, hentai_share = excluded.hentai_share,
     data = excluded.data, fetched_at = excluded.fetched_at
 `);
+// Generation of the index contents: any write changes the row count or the
+// newest fetched_at, and localWrites covers same-millisecond updates. Caches
+// derived from the index key on it and can never outlive their source.
+let localWrites = 0;
+const generationStmt = db.prepare(
+  'SELECT COUNT(*) AS n, COALESCE(MAX(fetched_at), 0) AS t FROM producers_index'
+);
+
+function indexGeneration() {
+  const row = generationStmt.get();
+  return `${row.n}:${row.t}:${localWrites}`;
+}
 
 /**
  * Updates the studio record from its page snapshot. Studios below the threshold do not enter the index.
@@ -124,6 +136,7 @@ function upsertFromSnapshot(snap, now = Date.now()) {
     now,
     full.is_studio ? 1 : 0
   );
+  localWrites += 1;
   return true;
 }
 
@@ -138,6 +151,13 @@ function indexState() {
 
 function indexedCount() {
   return db.prepare('SELECT COUNT(*) AS n FROM producers_index').get().n;
+}
+
+const hasProducerStmt = db.prepare('SELECT 1 FROM producers_index WHERE id = ?');
+
+/** Whether the studio is in the index (demand is only kept for indexed ones). */
+function hasProducer(id) {
+  return hasProducerStmt.get(id) !== undefined;
 }
 
 // ---- catalog ----
@@ -238,12 +258,26 @@ function catalogItem(row, sfw) {
   };
 }
 
+const similarRows = db.prepare(
+  'SELECT id, name, titles_studio, members_total, data FROM producers_index WHERE is_adult = ? AND is_studio = 1'
+);
+
+// One entry per generation: /similar requests reuse the parsed rows until the
+// index is written again (JSON.parse of every row is the real cost).
+const similarCache = new Map();
+
 /** Studios for genre comparison: only 18+ or only regular ones. */
 function similarCandidates(isAdult) {
-  return db
-    .prepare('SELECT id, name, titles_studio, members_total, data FROM producers_index WHERE is_adult = ? AND is_studio = 1')
-    .all(isAdult ? 1 : 0)
-    .map((r) => {
+  const generation = indexGeneration();
+  let entry = similarCache.get(generation);
+  if (!entry) {
+    similarCache.clear(); // older generations can never be read again
+    entry = {};
+    similarCache.set(generation, entry);
+  }
+  const key = isAdult ? 'adult' : 'regular';
+  if (!entry[key]) {
+    entry[key] = similarRows.all(isAdult ? 1 : 0).map((r) => {
       const d = JSON.parse(r.data);
       return {
         id: r.id,
@@ -254,6 +288,8 @@ function similarCandidates(isAdult) {
         base_count: d.base_count,
       };
     });
+  }
+  return entry[key];
 }
 
 module.exports = {
@@ -264,4 +300,5 @@ module.exports = {
   queryCatalog,
   catalogItemsByIds,
   similarCandidates,
+  hasProducer,
 };

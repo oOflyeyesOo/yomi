@@ -1,8 +1,9 @@
 // Manifest and discovery-catalog helpers for the Yomi addon.
 //
 // buildManifest() is a pure transformation of a base manifest: it never
-// mutates its inputs and everything it derives comes from the arguments plus
-// YOMI_PUBLIC_URL. discoveryPath() is likewise a pure path builder so catalog
+// mutates its inputs and everything it derives comes from its arguments,
+// including the public URL the route resolved from the settings store or the
+// environment. discoveryPath() is likewise a pure path builder so catalog
 // handlers can share one contract for extra-dependent queries.
 
 // A curated, offline list of standard MAL genre/theme/demographic names.
@@ -120,10 +121,11 @@ function enabledCatalogIds(preferences) {
 }
 
 /**
- * YOMI_PUBLIC_URL wins when it is a valid http(s) URL. Credentials, a query or
- * a fragment are rejected; a path is kept so reverse-proxy prefixes work.
+ * Normalize a caller-resolved public URL (the stored yomi:publicUrl setting or
+ * YOMI_PUBLIC_URL). Only a valid http(s) URL is accepted: credentials, a query
+ * or a fragment are rejected; a path is kept so reverse-proxy prefixes work.
  */
-function publicOriginFromEnv(value) {
+function publicOriginFromValue(value) {
   const raw = typeof value === 'string' ? value.trim() : '';
   if (!raw) return null;
 
@@ -177,8 +179,19 @@ function requestOrigin(req) {
   return url.origin;
 }
 
-function publicOrigin(req) {
-  return publicOriginFromEnv(process.env.YOMI_PUBLIC_URL) || requestOrigin(req);
+/** The injected public URL wins; otherwise req.protocol + the Host header. */
+function publicOrigin(publicUrl, req) {
+  return publicOriginFromValue(publicUrl) || requestOrigin(req);
+}
+
+function accountCatalogs() {
+  return [
+    { id: 'yomi-acct-watching', name: 'Watching', type: 'anime', extra: [{ name: 'skip' }] },
+    { id: 'yomi-acct-plan', name: 'Plan to Watch', type: 'anime', extra: [{ name: 'skip' }] },
+    { id: 'yomi-acct-completed', name: 'Completed', type: 'anime', extra: [{ name: 'skip' }] },
+    { id: 'yomi-acct-hold', name: 'On Hold', type: 'anime', extra: [{ name: 'skip' }] },
+    { id: 'yomi-acct-dropped', name: 'Dropped', type: 'anime', extra: [{ name: 'skip' }] },
+  ];
 }
 
 /**
@@ -187,13 +200,17 @@ function publicOrigin(req) {
  * @param {object} base manifest to preserve
  * @param {object|null} req Express-like request ({ protocol, get(name) })
  * @param {{catalogs?: any}|null} preferences optional catalog selection
+ * @param {string|null} [publicUrl] caller-resolved public origin (setting/env)
+ * @param {{accountCatalogs?: object[]}|null} [options]
  * @returns {object|null} a new manifest, or null when base is not an object
  */
-function buildManifest(base, req, preferences = null) {
+function buildManifest(base, req, preferences = null, publicUrl = null, options = null) {
   if (!isPlainObject(base)) return null;
 
   const allowed = enabledCatalogIds(preferences);
-  const catalogs = (Array.isArray(base.catalogs) ? base.catalogs : [])
+  const extra = options && Array.isArray(options.accountCatalogs) ? options.accountCatalogs : [];
+  const baseCatalogs = Array.isArray(base.catalogs) ? base.catalogs : [];
+  const catalogs = [...baseCatalogs, ...extra]
     .map(normalizeCatalog)
     .filter((catalog) => catalog && (allowed === null || allowed.has(catalog.id)));
 
@@ -203,7 +220,7 @@ function buildManifest(base, req, preferences = null) {
   };
 
   const manifest = { ...base, catalogs, behaviorHints };
-  const origin = publicOrigin(req);
+  const origin = publicOrigin(publicUrl, req);
   if (origin) {
     manifest.logo = `${origin}/yomi-logo.svg`;
     manifest.background = `${origin}/yomi-banner.svg`;
@@ -359,4 +376,4 @@ function discoveryCatalogs(pageSize = 25) {
   });
 }
 
-module.exports = { buildManifest, discoveryCatalogs, discoveryPath };
+module.exports = { buildManifest, discoveryCatalogs, discoveryPath, accountCatalogs };

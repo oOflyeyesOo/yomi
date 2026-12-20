@@ -6,13 +6,18 @@
 // External lookups are replaced so the file stays offline; the Yomi API is an
 // injected getJson.
 
+// A short shared artwork budget keeps the timeout test fast; the settings
+// store is isolated so no live DB can ever be opened.
+process.env.DB_PATH = ':memory:';
+process.env.ARTWORK_FALLBACK_BUDGET_MS = '80';
+
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { loadMeta } = require('../src/addon/meta');
 const external = require('../src/addon/external');
 
 const externalStubs = {};
-for (const name of ['findImdbIdByTitle', 'findKitsuIdByMalId', 'getEpisodes', 'findLogoByTvdbId', 'getAnilistBanner']) {
+for (const name of ['findImdbIdByTitle', 'findKitsuIdByMalId', 'getEpisodes', 'findLogoByTvdbId', 'getAnilistBanner', 'tmdbFindByImdb', 'findTvdbPoster']) {
   externalStubs[name] = async () => null;
   external[name] = (...args) => externalStubs[name](...args);
 }
@@ -23,6 +28,8 @@ function resetStubs() {
   externalStubs.getEpisodes = async () => [];
   externalStubs.findLogoByTvdbId = async () => null;
   externalStubs.getAnilistBanner = async () => null;
+  externalStubs.tmdbFindByImdb = async () => null;
+  externalStubs.findTvdbPoster = async () => null;
 }
 
 function makeState(options = {}) {
@@ -346,4 +353,127 @@ test('a partial Kitsu list from a later season keeps ids unique and every episod
     meta.videos.map((video) => video.episode).sort((a, b) => a - b),
     Array.from({ length: 24 }, (_, i) => i + 1)
   );
+});
+
+test('a missing AniList banner falls back to a kind-matched TMDB backdrop', async () => {
+  resetStubs();
+  const calls = [];
+  externalStubs.tmdbFindByImdb = async (imdbId, options) => {
+    calls.push({ imdbId, options });
+    return { tmdbId: 77, mediaType: 'tv', backdrop: 'https://image.tmdb.org/t/p/w1280/b.jpg' };
+  };
+  const state = makeState({ records: { 5114: { malId: 5114, imdbId: 'tt1355642' } } });
+  const getJson = jsonFetcher({
+    '/anime/5114/full': { data: fullEntry({ episodes: 0 }) },
+    '/anime/5114/characters': { data: [] },
+  });
+
+  const meta = await loadMeta(state, 'series', 'mal:5114', null, getJson);
+
+  assert.equal(meta.background, 'https://image.tmdb.org/t/p/w1280/b.jpg');
+  assert.deepEqual(calls, [{ imdbId: 'tt1355642', options: { titleType: 'series' } }]);
+});
+
+test('an AniList banner wins over the TMDB fallback', async () => {
+  resetStubs();
+  let tmdbCalls = 0;
+  externalStubs.getAnilistBanner = async () => 'https://img.example/banner.jpg';
+  externalStubs.tmdbFindByImdb = async () => {
+    tmdbCalls += 1;
+    return null;
+  };
+  const state = makeState({ records: { 5114: { malId: 5114, imdbId: 'tt1355642' } } });
+  const getJson = jsonFetcher({
+    '/anime/5114/full': { data: fullEntry({ episodes: 0 }) },
+    '/anime/5114/characters': { data: [] },
+  });
+
+  const meta = await loadMeta(state, 'series', 'mal:5114', null, getJson);
+
+  assert.equal(meta.background, 'https://img.example/banner.jpg');
+  assert.equal(tmdbCalls, 0);
+});
+
+test('a missing poster falls back to TheTVDB only with a verified tvdb id', async () => {
+  resetStubs();
+  const calls = [];
+  externalStubs.findTvdbPoster = async (id) => {
+    calls.push(id);
+    return 'https://artworks.thetvdb.com/banners/posters/55.jpg';
+  };
+  const state = makeState({ records: { 5114: { malId: 5114, tvdbId: 55 } } });
+  const getJson = jsonFetcher({
+    '/anime/5114/full': { data: fullEntry({ episodes: 0, images: null }) },
+    '/anime/5114/characters': { data: [] },
+  });
+
+  const meta = await loadMeta(state, 'series', 'mal:5114', null, getJson);
+
+  assert.equal(meta.id, 'mal:5114');
+  assert.equal(meta.poster, 'https://artworks.thetvdb.com/banners/posters/55.jpg');
+  assert.deepEqual(calls, [55]);
+
+  // A poster Yomi already has means no provider call.
+  calls.length = 0;
+  await loadMeta(state, 'series', 'mal:5114', null, jsonFetcher({
+    '/anime/5114/full': { data: fullEntry({ episodes: 0 }) },
+    '/anime/5114/characters': { data: [] },
+  }));
+  assert.deepEqual(calls, []);
+});
+
+test('provider failures leave the meta without artwork', async () => {
+  resetStubs();
+  externalStubs.tmdbFindByImdb = async () => {
+    throw new Error('tmdb down');
+  };
+  externalStubs.findTvdbPoster = async () => {
+    throw new Error('tvdb down');
+  };
+  const state = makeState({ records: { 5114: { malId: 5114, imdbId: 'tt1355642', tvdbId: 55 } } });
+  const getJson = jsonFetcher({
+    '/anime/5114/full': { data: fullEntry({ episodes: 0, images: null }) },
+    '/anime/5114/characters': { data: [] },
+  });
+
+  const meta = await loadMeta(state, 'series', 'mal:5114', null, getJson);
+
+  assert.equal(meta.id, 'mal:5114');
+  assert.equal('poster' in meta, false);
+  assert.equal('background' in meta, false);
+});
+
+test('a hanging provider only delays the meta by the shared artwork budget', async () => {
+  resetStubs();
+  externalStubs.tmdbFindByImdb = () => new Promise(() => {});
+  externalStubs.findTvdbPoster = () => new Promise(() => {});
+  const state = makeState({ records: { 5114: { malId: 5114, imdbId: 'tt1355642', tvdbId: 55 } } });
+  const getJson = jsonFetcher({
+    '/anime/5114/full': { data: fullEntry({ episodes: 0, images: null }) },
+    '/anime/5114/characters': { data: [] },
+  });
+
+  const started = Date.now();
+  const meta = await loadMeta(state, 'series', 'mal:5114', null, getJson);
+  const elapsed = Date.now() - started;
+
+  assert.equal(meta.id, 'mal:5114');
+  assert.ok(elapsed < 500, `meta waited ${elapsed}ms for hanging providers`);
+});
+
+test('no verified IMDb id means no TMDB call', async () => {
+  resetStubs();
+  let tmdbCalls = 0;
+  externalStubs.tmdbFindByImdb = async () => {
+    tmdbCalls += 1;
+    return null;
+  };
+  const getJson = jsonFetcher({
+    '/anime/5114/full': { data: fullEntry({ episodes: 0 }) },
+    '/anime/5114/characters': { data: [] },
+  });
+
+  await loadMeta(makeState(), 'series', 'mal:5114', null, getJson);
+
+  assert.equal(tmdbCalls, 0);
 });

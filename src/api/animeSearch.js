@@ -149,7 +149,8 @@ async function searchAnime(query) {
         }
         return parseAnimeSearch(await fetchPage(`/anime.php?${malQuery}`));
       },
-      DAY_MS // search results change more often - TTL 1 day
+      DAY_MS, // search results change more often - TTL 1 day
+      { skipEmpty: true }
     );
     cacheStates.push(cache);
     chunks.set(chunkOffset, data);

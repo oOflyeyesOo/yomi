@@ -1,6 +1,9 @@
 const assert = require('node:assert');
+const http = require('node:http');
 const { test } = require('node:test');
+const express = require('express');
 const { buildManifest, discoveryCatalogs, discoveryPath } = require('../src/addon/manifest');
+const { addonRoutes } = require('../src/addon/routes');
 
 const BASE = {
   id: 'yomi.anime-meta',
@@ -33,25 +36,15 @@ function makeReq({ protocol = 'https', host = 'example.com:8443', headers = {} }
   };
 }
 
-function withPublicUrl(value, fn) {
-  const previous = process.env.YOMI_PUBLIC_URL;
-  if (value === undefined) delete process.env.YOMI_PUBLIC_URL;
-  else process.env.YOMI_PUBLIC_URL = value;
-  try {
-    return fn();
-  } finally {
-    if (previous === undefined) delete process.env.YOMI_PUBLIC_URL;
-    else process.env.YOMI_PUBLIC_URL = previous;
-  }
-}
-
-const build = (base = BASE, req = makeReq(), preferences = null) =>
-  withPublicUrl(undefined, () => buildManifest(base, req, preferences));
+// The addon route resolves the public URL (stored yomi:publicUrl setting,
+// then YOMI_PUBLIC_URL) at call time and injects it into the pure helper.
+const build = (base = BASE, req = makeReq(), preferences = null, publicUrl = null) =>
+  buildManifest(base, req, preferences, publicUrl);
 
 test('buildManifest preserves base fields and does not mutate the base', () => {
   const base = clone(BASE);
   const snapshot = clone(BASE);
-  const manifest = withPublicUrl('https://cdn.example/yomi', () => buildManifest(base, makeReq()));
+  const manifest = buildManifest(base, makeReq(), null, 'https://cdn.example/yomi');
 
   assert.strictEqual(manifest.id, snapshot.id);
   assert.strictEqual(manifest.version, snapshot.version);
@@ -108,15 +101,13 @@ test('buildManifest sets behaviorHints.configurable without dropping other hints
   assert.deepStrictEqual(manifest.behaviorHints, { configurable: true, other: 'keep' });
 });
 
-test('buildManifest prefers YOMI_PUBLIC_URL, including a proxy path', () => {
-  withPublicUrl('https://public.example/yomi///', () => {
-    const manifest = buildManifest(BASE, makeReq({ host: 'internal:3000' }));
-    assert.strictEqual(manifest.logo, 'https://public.example/yomi/yomi-logo.svg');
-    assert.strictEqual(manifest.background, 'https://public.example/yomi/yomi-banner.svg');
-  });
+test('buildManifest uses an injected public URL, including a proxy path', () => {
+  const manifest = buildManifest(BASE, makeReq({ host: 'internal:3000' }), null, 'https://public.example/yomi///');
+  assert.strictEqual(manifest.logo, 'https://public.example/yomi/yomi-logo.svg');
+  assert.strictEqual(manifest.background, 'https://public.example/yomi/yomi-banner.svg');
 });
 
-test('buildManifest ignores invalid YOMI_PUBLIC_URL values and falls back to the request', () => {
+test('buildManifest ignores invalid injected public URLs and falls back to the request', () => {
   const invalid = [
     'javascript:alert(1)',
     'ftp://example.com/yomi',
@@ -124,12 +115,32 @@ test('buildManifest ignores invalid YOMI_PUBLIC_URL values and falls back to the
     'https://example.com/yomi?x=1',
     'https://example.com/yomi#fragment',
     'not a url',
+    '',
+    '   ',
   ];
   for (const value of invalid) {
-    withPublicUrl(value, () => {
-      const manifest = buildManifest(BASE, makeReq({ protocol: 'http', host: 'localhost:3000' }));
-      assert.strictEqual(manifest.logo, 'http://localhost:3000/yomi-logo.svg', value);
-    });
+    const manifest = buildManifest(BASE, makeReq({ protocol: 'http', host: 'localhost:3000' }), null, value);
+    assert.strictEqual(manifest.logo, 'http://localhost:3000/yomi-logo.svg', value);
+  }
+});
+
+test('buildManifest never reads YOMI_PUBLIC_URL itself', () => {
+  const previous = process.env.YOMI_PUBLIC_URL;
+  process.env.YOMI_PUBLIC_URL = 'https://env.example/yomi';
+  try {
+    const req = makeReq({ protocol: 'http', host: 'localhost:3000' });
+    assert.strictEqual(
+      buildManifest(BASE, req).logo,
+      'http://localhost:3000/yomi-logo.svg',
+      'only the route injects the resolved value'
+    );
+    assert.strictEqual(
+      buildManifest(BASE, req, null, 'https://set.example/yomi').logo,
+      'https://set.example/yomi/yomi-logo.svg'
+    );
+  } finally {
+    if (previous === undefined) delete process.env.YOMI_PUBLIC_URL;
+    else process.env.YOMI_PUBLIC_URL = previous;
   }
 });
 
@@ -343,4 +354,260 @@ test('discoveryPath returns null for invalid catalogs, extras or pages', () => {
   for (const [catalog, extras, page, now] of cases) {
     assert.strictEqual(discoveryPath(catalog, extras, page, now), null);
   }
+});
+
+// --- manifest route: settings resolution -> pure helper ---------------------
+
+// Isolated settings fixture: no database, no files. Mirrors the store contract
+// (stored value, then the env fallback, then the default).
+function settingsFixture(initial = {}) {
+  const stored = { ...initial };
+  const calls = [];
+  return {
+    stored,
+    calls,
+    resolve(name, fallback) {
+      calls.push({ name, fallback });
+      if (Object.prototype.hasOwnProperty.call(stored, name) && stored[name]) {
+        return { value: stored[name], source: 'stored' };
+      }
+      if (fallback) return { value: fallback, source: 'env' };
+      return { value: undefined, source: 'default' };
+    },
+  };
+}
+
+async function withEnv(name, value, fn) {
+  const previous = process.env[name];
+  if (value === undefined) delete process.env[name];
+  else process.env[name] = value;
+  try {
+    return await fn();
+  } finally {
+    if (previous === undefined) delete process.env[name];
+    else process.env[name] = previous;
+  }
+}
+
+function requestManifest(port, pathname = '/manifest.json') {
+  return new Promise((resolve, reject) => {
+    const req = http.get({ host: '127.0.0.1', port, path: pathname }, (res) => {
+      let body = '';
+      res.on('data', (chunk) => (body += chunk));
+      res.on('end', () => {
+        try {
+          resolve({ status: res.statusCode, headers: res.headers, body: JSON.parse(body) });
+        } catch (err) {
+          reject(err);
+        }
+      });
+    });
+    req.on('error', reject);
+  });
+}
+
+function requestRaw(port, pathname) {
+  return new Promise((resolve, reject) => {
+    const req = http.get({ host: '127.0.0.1', port, path: pathname }, (res) => {
+      let body = '';
+      res.on('data', (chunk) => (body += chunk));
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, text: body }));
+    });
+    req.on('error', reject);
+  });
+}
+
+async function withManifestRoute(settings, fn, options = {}) {
+  const app = express();
+  const handler = (_req, res) => res.status(404).end();
+  app.use(addonRoutes({ manifest: BASE, state: {}, handler, settings, ...options }));
+  const server = await new Promise((resolve) => {
+    const listening = app.listen(0, '127.0.0.1', () => resolve(listening));
+  });
+  try {
+    return await fn(server.address().port);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+}
+
+test('the manifest route resolves yomi:publicUrl on every request, env fallback first', () =>
+  withEnv('YOMI_PUBLIC_URL', 'https://env.example/yomi', async () => {
+    const settings = settingsFixture();
+    await withManifestRoute(settings, async (port) => {
+      let res = await requestManifest(port);
+      assert.strictEqual(res.status, 200);
+      assert.strictEqual(res.body.logo, 'https://env.example/yomi/yomi-logo.svg');
+      assert.strictEqual(res.body.background, 'https://env.example/yomi/yomi-banner.svg');
+
+      settings.stored['yomi:publicUrl'] = 'https://stored.example/yomi///';
+      res = await requestManifest(port);
+      assert.strictEqual(res.body.logo, 'https://stored.example/yomi/yomi-logo.svg');
+      assert.strictEqual(res.body.background, 'https://stored.example/yomi/yomi-banner.svg');
+
+      assert.deepStrictEqual(
+        settings.calls,
+        [
+          { name: 'yomi:publicUrl', fallback: 'https://env.example/yomi' },
+          { name: 'yomi:publicUrl', fallback: 'https://env.example/yomi' },
+        ],
+        'the setting is read at call time with the env value as fallback'
+      );
+    });
+  }));
+
+test('the manifest route falls back to the request origin without a stored or env value', () =>
+  withEnv('YOMI_PUBLIC_URL', undefined, async () => {
+    const settings = settingsFixture();
+    await withManifestRoute(settings, async (port) => {
+      const res = await requestManifest(port);
+      assert.strictEqual(res.body.logo, 'http://127.0.0.1:' + port + '/yomi-logo.svg');
+      assert.strictEqual(res.body.background, 'http://127.0.0.1:' + port + '/yomi-banner.svg');
+      assert.deepStrictEqual(settings.calls, [{ name: 'yomi:publicUrl', fallback: '' }]);
+    });
+  }));
+
+test('the manifest route rejects credential, query and fragment values from the store', () =>
+  withEnv('YOMI_PUBLIC_URL', undefined, async () => {
+    const settings = settingsFixture({ 'yomi:publicUrl': 'https://user:secret@stored.example/yomi?token=1#f' });
+    await withManifestRoute(settings, async (port) => {
+      const res = await requestManifest(port);
+      assert.strictEqual(res.body.logo, 'http://127.0.0.1:' + port + '/yomi-logo.svg');
+      const serialized = JSON.stringify(res.body);
+      assert.ok(!serialized.includes('secret'));
+      assert.ok(!serialized.includes('stored.example'));
+    });
+  }));
+
+test('the manifest route falls back to the env value when the settings store is unavailable', () =>
+  withEnv('YOMI_PUBLIC_URL', 'https://env.example/yomi', async () => {
+    const settings = {
+      resolve() {
+        throw new Error('database locked');
+      },
+    };
+    await withManifestRoute(settings, async (port) => {
+      const res = await requestManifest(port);
+      assert.strictEqual(res.body.logo, 'https://env.example/yomi/yomi-logo.svg');
+    });
+  }));
+
+
+// --- account catalogs and the configure catalog list ------------------------
+
+const ACCOUNT_HANDLE = 'ya_' + 'a'.repeat(24);
+const ACCOUNT_IDS = ['yomi-acct-watching', 'yomi-acct-plan', 'yomi-acct-completed', 'yomi-acct-hold', 'yomi-acct-dropped'];
+const ACCOUNT_PREFS = {
+  catalogs: ['yomi-popular', 'yomi-acct-watching'],
+  sfw: false,
+  language: 'english',
+  pageSize: 25,
+  idPreference: 'mal',
+  account: ACCOUNT_HANDLE,
+};
+const tokenFor = (value) => 'y1-' + Buffer.from(JSON.stringify(value), 'utf8').toString('base64url');
+
+test('buildManifest exposes account rows only when the selection allows them', () => {
+  const accountRows = [{ id: 'yomi-acct-watching', name: 'Watching', type: 'anime', extra: [{ name: 'skip' }] }];
+  const ids = (preferences) =>
+    buildManifest(BASE, makeReq(), preferences, null, { accountCatalogs: accountRows }).catalogs.map((c) => c.id);
+
+  assert.ok(ids(null).includes('yomi-acct-watching'), 'no selection means every row');
+  assert.deepStrictEqual(ids({ catalogs: ['yomi-popular'] }), ['yomi-popular'], 'an unselected account row is filtered out');
+  assert.deepStrictEqual(ids({ catalogs: ['yomi-acct-watching'] }), ['yomi-acct-watching']);
+  assert.deepStrictEqual(ids({ catalogs: [] }), []);
+});
+
+test('the manifest route exposes account catalogs only for a linked account', async () => {
+  const token = tokenFor(ACCOUNT_PREFS);
+  const cases = [
+    ['linked', { status: 'linked' }, true],
+    ['pending', { status: 'pending' }, false],
+    ['expired', { status: 'expired' }, false],
+    ['errored', { status: 'error' }, false],
+    ['missing', null, false],
+  ];
+  for (const [label, account, expected] of cases) {
+    const seen = [];
+    const accountStore = {
+      get(handle) {
+        seen.push(handle);
+        return account;
+      },
+    };
+    await withManifestRoute(settingsFixture(), async (port) => {
+      const res = await requestManifest(port, `/${token}/manifest.json`);
+      assert.strictEqual(res.status, 200, label);
+      const has = res.body.catalogs.some((catalog) => catalog.id.startsWith('yomi-acct-'));
+      assert.strictEqual(has, expected, label);
+      assert.deepStrictEqual(seen, [ACCOUNT_HANDLE], label);
+    }, { accountStore });
+  }
+});
+
+test('a token without an account never queries the account store', async () => {
+  const token = tokenFor({ ...ACCOUNT_PREFS, account: undefined });
+  let calls = 0;
+  const accountStore = {
+    get() {
+      calls += 1;
+      return { status: 'linked' };
+    },
+  };
+  await withManifestRoute(settingsFixture(), async (port) => {
+    const res = await requestManifest(port, `/${token}/manifest.json`);
+    assert.strictEqual(res.status, 200);
+    assert.ok(!res.body.catalogs.some((catalog) => catalog.id.startsWith('yomi-acct-')));
+    assert.strictEqual(calls, 0);
+  }, { accountStore });
+});
+
+test('an account store failure never breaks the manifest', async () => {
+  const token = tokenFor(ACCOUNT_PREFS);
+  await withManifestRoute(settingsFixture(), async (port) => {
+    const res = await requestManifest(port, `/${token}/manifest.json`);
+    assert.strictEqual(res.status, 200);
+    assert.ok(!res.body.catalogs.some((catalog) => catalog.id.startsWith('yomi-acct-')));
+  }, { accountStore: { get() { throw new Error('database locked'); } } });
+});
+
+test('the configure catalog list is the full token-scoped list', async () => {
+  const token = tokenFor(ACCOUNT_PREFS);
+  await withManifestRoute(settingsFixture(), async (port) => {
+    let res = await requestManifest(port, '/configure/catalogs.json');
+    assert.strictEqual(res.status, 200);
+    assert.deepStrictEqual(
+      res.body.catalogs.map((catalog) => catalog.id).sort(),
+      BASE.catalogs.map((catalog) => catalog.id).sort(),
+      'no token: the plain list without account rows'
+    );
+    assert.match(String(res.headers['cache-control']), /no-store/);
+
+    res = await requestManifest(port, `/${token}/configure/catalogs.json`);
+    assert.strictEqual(res.status, 200);
+    const ids = res.body.catalogs.map((catalog) => catalog.id);
+    for (const catalog of BASE.catalogs) {
+      assert.ok(ids.includes(catalog.id), `${catalog.id} stays listed even when the token does not select it`);
+    }
+    for (const id of ACCOUNT_IDS) assert.ok(ids.includes(id), id);
+    assert.ok(ids.indexOf('yomi-acct-watching') > ids.indexOf('yomi-last-videos'), 'account rows follow base rows');
+  }, { accountStore: { get: () => ({ status: 'linked' }) } });
+});
+
+test('the configure catalog list hides account rows for an unlinked account', async () => {
+  const token = tokenFor(ACCOUNT_PREFS);
+  await withManifestRoute(settingsFixture(), async (port) => {
+    const res = await requestManifest(port, `/${token}/configure/catalogs.json`);
+    assert.strictEqual(res.status, 200);
+    assert.ok(!res.body.catalogs.some((catalog) => catalog.id.startsWith('yomi-acct-')));
+  }, { accountStore: { get: () => ({ status: 'pending' }) } });
+});
+
+test('the configure page is served no-store with no Referer', async () => {
+  await withManifestRoute(settingsFixture(), async (port) => {
+    const res = await requestRaw(port, '/configure');
+    assert.strictEqual(res.status, 200);
+    assert.match(String(res.headers['cache-control']), /no-store/);
+    assert.strictEqual(res.headers['referrer-policy'], 'no-referrer');
+  });
 });

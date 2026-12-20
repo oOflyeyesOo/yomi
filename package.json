@@ -10,7 +10,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/oOflyeyesOo/yomi-api.git"
+    "url": "git+https://github.com/oOflyeyesOo/yomi.git"
   },
   "keywords": [
     "jikan",
@@ -30,8 +30,5 @@
   },
   "overrides": {
     "css-what": "8.1.0"
-  },
-  "optionalDependencies": {
-    "better-sqlite3": "^11.10.0"
   }
 }

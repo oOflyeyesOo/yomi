@@ -1,6 +1,7 @@
 const assert = require('node:assert');
 const { after, test } = require('node:test');
 const fs = require('node:fs');
+const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 // Scratch dirs are owned by this file: track every mkdtemp so both a passing
@@ -206,7 +207,7 @@ test('refreshAll persists broader-ID and alias indexes on a good run', async () 
     }
     if (u.includes('Otaku-Mappings')) return { ok: true, status: 200, arrayBuffer: async () => otakuBuffer };
     if (u.includes('api.github.com')) {
-      return jsonResponse({ assets: [{ name: 'mappings.min.json', browser_download_url: 'https://example.test/mappings.min.json' }] });
+      return jsonResponse({ assets: [{ name: 'mappings.min.json', browser_download_url: ANIBRIDGE_SOURCE }] });
     }
     if (u.includes('mappings.min.json')) {
       return jsonResponse({ 'mal:1': { 'tvdb_show:10:s1': { '1-12': '1-12' }, 'tmdb_show:20:s1': { '1-12': '1-12' } } });
@@ -451,7 +452,7 @@ test('kitsu snapshots skip ambiguous kitsu mappings instead of guessing', async 
     }
     if (u.includes('Otaku-Mappings')) return { ok: true, status: 200, arrayBuffer: async () => otakuBuffer };
     if (u.includes('api.github.com')) {
-      return jsonResponse({ assets: [{ name: 'mappings.min.json', browser_download_url: 'https://example.test/mappings.min.json' }] });
+      return jsonResponse({ assets: [{ name: 'mappings.min.json', browser_download_url: ANIBRIDGE_SOURCE }] });
     }
     if (u.includes('mappings.min.json')) {
       return jsonResponse({ 'mal:3': { 'tmdb_show:30:s1': { '1-12': '1-12' } } });
@@ -508,7 +509,7 @@ test('kitsu snapshots do not reuse stale mappings when every live entry is ambig
     }
     if (u.includes('Otaku-Mappings')) return { ok: true, status: 200, arrayBuffer: async () => otakuBuffer };
     if (u.includes('api.github.com')) {
-      return jsonResponse({ assets: [{ name: 'mappings.min.json', browser_download_url: 'https://example.test/mappings.min.json' }] });
+      return jsonResponse({ assets: [{ name: 'mappings.min.json', browser_download_url: ANIBRIDGE_SOURCE }] });
     }
     if (u.includes('mappings.min.json')) {
       return jsonResponse({ 'mal:1': { 'tmdb_show:10:s1': { '1-12': '1-12' } } });
@@ -581,7 +582,7 @@ test('concurrent refreshAll calls coalesce into one upstream run', async () => {
     }
     if (u.includes('Otaku-Mappings')) return { ok: true, status: 200, arrayBuffer: async () => otakuBuffer };
     if (u.includes('api.github.com')) {
-      return jsonResponse({ assets: [{ name: 'mappings.min.json', browser_download_url: 'https://example.test/mappings.min.json' }] });
+      return jsonResponse({ assets: [{ name: 'mappings.min.json', browser_download_url: ANIBRIDGE_SOURCE }] });
     }
     if (u.includes('mappings.min.json')) {
       return jsonResponse({ 'mal:1': { 'tmdb_show:20:s1': { '1-12': '1-12' } } });
@@ -643,4 +644,294 @@ test('refreshAll keeps the last good crosswalk when Fribb returns an empty list'
   }
   assert.deepStrictEqual(JSON.parse(fs.readFileSync(crosswalkPath, 'utf8')), previous);
   assert.strictEqual(getRefreshStatus().steps.crosswalk.ok, false);
+});
+
+test('fetchJson rejects a redirect instead of following it to another origin', async () => {
+  const targetHits = [];
+  const redirectorHits = [];
+  const target = http.createServer((req, res) => {
+    targetHits.push(req.url);
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end('{}');
+  });
+  const redirector = http.createServer((req, res) => {
+    redirectorHits.push(req.url);
+    res.writeHead(302, { location: `http://127.0.0.1:${target.address().port}/landed` });
+    res.end();
+  });
+  await new Promise((resolve) => target.listen(0, '127.0.0.1', resolve));
+  await new Promise((resolve) => redirector.listen(0, '127.0.0.1', resolve));
+  try {
+    await assert.rejects(
+      fetchJson(`http://127.0.0.1:${redirector.address().port}/redirect`, 1000, { retryDelayMs: 0 }),
+      (err) => {
+        assert.ok(!String(err && err.message).includes('127.0.0.1'), String(err && err.message));
+        return true;
+      }
+    );
+    assert.deepStrictEqual(targetHits, []);
+    // A redirect is deterministic: one attempt, no retry backoff.
+    assert.strictEqual(redirectorHits.length, 1);
+  } finally {
+    await new Promise((resolve) => redirector.close(resolve));
+    await new Promise((resolve) => target.close(resolve));
+  }
+});
+
+test('fetchJson still retries a network TypeError', async () => {
+  const original = global.fetch;
+  let calls = 0;
+  global.fetch = async () => {
+    calls++;
+    const err = new TypeError('fetch failed');
+    err.cause = new Error('connect ECONNREFUSED 127.0.0.1:1');
+    throw err;
+  };
+  try {
+    await assert.rejects(fetchJson('http://test.local/x', 1000, { retryDelayMs: 0 }));
+    assert.strictEqual(calls, 3);
+  } finally {
+    global.fetch = original;
+  }
+});
+
+test('every refresh dataset fetch pins its redirect policy', async () => {
+  const original = global.fetch;
+  const calls = [];
+  const otakuBuffer = emptyOtakuDbBuffer();
+  require('../src/addon/external').__test.resetCaches();
+  global.fetch = async (url, options = {}) => {
+    const u = String(url);
+    calls.push({ url: u, redirect: options.redirect });
+    if (u.includes('Fribb/anime-lists')) {
+      return jsonResponse([{ mal_id: 1, anilist_id: 1, kitsu_id: 5, anidb_id: 23, type: 'TV' }]);
+    }
+    if (u.includes('Otaku-Mappings')) return { ok: true, status: 200, arrayBuffer: async () => otakuBuffer };
+    if (u.includes('api.github.com')) {
+      return jsonResponse({ assets: [{ name: 'mappings.min.json', browser_download_url: ANIBRIDGE_SOURCE }] });
+    }
+    if (u.includes('mappings.min.json')) {
+      return jsonResponse({ 'mal:1': { 'tmdb_show:20:s1': { '1-12': '1-12' } } });
+    }
+    if (u.includes('kitsu')) return jsonResponse({ data: [], included: [] });
+    return jsonResponse({}, 404);
+  };
+  const originalWarn = console.warn;
+  const originalLog = console.log;
+  console.warn = () => {};
+  console.log = () => {};
+  try {
+    await refreshAll();
+  } finally {
+    global.fetch = original;
+    console.warn = originalWarn;
+    console.log = originalLog;
+    require('../src/addon/external').__test.resetCaches();
+  }
+  for (const needle of ['Fribb/anime-lists', 'Otaku-Mappings', 'api.github.com', 'mappings.min.json', 'kitsu']) {
+    assert.ok(calls.some((call) => call.url.includes(needle)), `no fetch for ${needle}`);
+  }
+  for (const call of calls) {
+    assert.strictEqual(call.redirect, call.url === ANIBRIDGE_SOURCE ? 'manual' : 'error', call.url);
+  }
+});
+
+// --- AniBridge release-asset hop -------------------------------------------
+// GitHub serves the AniBridge mappings release asset with one 302 to its
+// asset CDN. Refresh may follow exactly that hop, only for the official
+// asset URL. These tests pin the accepted pair and every rejected shape:
+// loopback, credentials, foreign hosts, non-default ports, and a second hop.
+
+const ANIBRIDGE_SOURCE =
+  'https://github.com/anibridge/anibridge-mappings/releases/download/v3/mappings.min.json';
+const ANIBRIDGE_CDN =
+  'https://release-assets.githubusercontent.com/github-production-release-asset/1/2?X-Amz-Signature=signed-secret';
+
+function redirectResponse(location, status = 302) {
+  return {
+    ok: false,
+    status,
+    headers: { get: (name) => (String(name).toLowerCase() === 'location' ? location : null) },
+  };
+}
+
+function anibridgeFetchStub({ assetUrl = ANIBRIDGE_SOURCE, sourceResponse, cdnResponse } = {}) {
+  const calls = [];
+  const otakuBuffer = emptyOtakuDbBuffer();
+  const mappings = { 'mal:1': { 'tmdb_show:20:s1': { '1-12': '1-12' } } };
+  const handler = async (url, options = {}) => {
+    const u = String(url);
+    calls.push({ url: u, redirect: options.redirect, signal: options.signal });
+    if (u.includes('Fribb/anime-lists')) {
+      return jsonResponse([{ mal_id: 1, anilist_id: 1, kitsu_id: 5, anidb_id: 23, type: 'TV' }]);
+    }
+    if (u.includes('Otaku-Mappings')) return { ok: true, status: 200, arrayBuffer: async () => otakuBuffer };
+    if (u.includes('api.github.com')) {
+      return jsonResponse({ assets: [{ name: 'mappings.min.json', browser_download_url: assetUrl }] });
+    }
+    if (u === assetUrl) {
+      return typeof sourceResponse === 'function' ? sourceResponse(u) : sourceResponse || jsonResponse(mappings);
+    }
+    if (u.startsWith('https://release-assets.githubusercontent.com/')) {
+      return typeof cdnResponse === 'function' ? cdnResponse(u) : cdnResponse || jsonResponse(mappings);
+    }
+    if (u.includes('kitsu')) return jsonResponse({ data: [], included: [] });
+    return jsonResponse({}, 404);
+  };
+  return { handler, calls };
+}
+
+async function runRefreshWithFetch(handler, callbacks = {}) {
+  const originalFetch = global.fetch;
+  const originalWarn = console.warn;
+  const originalLog = console.log;
+  const warnings = [];
+  const logs = [];
+  global.fetch = handler;
+  console.warn = (...args) => warnings.push(args.join(' '));
+  console.log = (...args) => logs.push(args.join(' '));
+  try {
+    await refreshAll(callbacks);
+  } finally {
+    global.fetch = originalFetch;
+    console.warn = originalWarn;
+    console.log = originalLog;
+    require('../src/addon/external').__test.resetCaches();
+  }
+  return { warnings, logs };
+}
+
+test('AniBridge mappings follow exactly one validated HTTPS release hop', async () => {
+  const { handler, calls } = anibridgeFetchStub({ sourceResponse: redirectResponse(ANIBRIDGE_CDN) });
+  const seen = [];
+  const { warnings, logs } = await runRefreshWithFetch(handler, {
+    onEpisodeIndex: (index) => seen.push(Object.keys(index)),
+  });
+  assert.deepStrictEqual(seen, [['1']]);
+  assert.strictEqual(getRefreshStatus().steps.anibridge.ok, true);
+  const sourceCall = calls.find((call) => call.url === ANIBRIDGE_SOURCE);
+  const cdnCalls = calls.filter((call) => call.url === ANIBRIDGE_CDN);
+  assert.strictEqual(sourceCall.redirect, 'manual');
+  assert.strictEqual(cdnCalls.length, 1);
+  assert.strictEqual(cdnCalls[0].redirect, 'error');
+  assert.strictEqual(cdnCalls[0].signal, sourceCall.signal, 'both legs share one timeout budget');
+  for (const line of [...warnings, ...logs]) {
+    assert.ok(!line.includes('X-Amz-Signature') && !line.includes('signed-secret'), line);
+  }
+});
+
+test('AniBridge hop never lands on a loopback origin', async () => {
+  let hits = 0;
+  const target = http.createServer((req, res) => {
+    hits++;
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end('{}');
+  });
+  await new Promise((resolve) => target.listen(0, '127.0.0.1', resolve));
+  const loopback = `http://127.0.0.1:${target.address().port}/landed`;
+  try {
+    const originalFetch = global.fetch;
+    const { handler, calls } = anibridgeFetchStub({ sourceResponse: redirectResponse(loopback) });
+    // Loopback goes to the real server: a hit counter of zero then proves the
+    // rejected hop was never requested, not merely that the stub skipped it.
+    const delegating = (url, options) =>
+      String(url) === loopback ? originalFetch(url, options) : handler(url, options);
+    const { warnings } = await runRefreshWithFetch(delegating);
+    assert.strictEqual(hits, 0);
+    assert.ok(calls.every((call) => !call.url.includes('127.0.0.1')));
+    assert.strictEqual(getRefreshStatus().steps.anibridge.ok, false);
+    assert.strictEqual(getRefreshStatus().steps.anibridge.error, 'request failed');
+    for (const line of warnings) {
+      assert.ok(!line.includes('127.0.0.1'), line);
+      assert.ok(!line.includes('http'), line);
+    }
+  } finally {
+    await new Promise((resolve) => target.close(resolve));
+  }
+});
+
+test('AniBridge hop refuses a second redirect', async () => {
+  const second =
+    'https://release-assets.githubusercontent.com/github-production-release-asset/3/4?X-Amz-Signature=second-secret';
+  const { handler, calls } = anibridgeFetchStub({
+    sourceResponse: redirectResponse(ANIBRIDGE_CDN),
+    cdnResponse: redirectResponse(second),
+  });
+  const { warnings, logs } = await runRefreshWithFetch(handler);
+  assert.strictEqual(calls.filter((call) => call.url === ANIBRIDGE_CDN).length, 1);
+  assert.ok(calls.every((call) => call.url !== second));
+  assert.strictEqual(getRefreshStatus().steps.anibridge.ok, false);
+  for (const line of [...warnings, ...logs]) {
+    assert.ok(!line.includes('X-Amz-Signature'), line);
+    assert.ok(!line.includes('second-secret'), line);
+    assert.ok(!line.includes('release-assets.githubusercontent.com'), line);
+  }
+});
+
+test('AniBridge hop does not retry a destination redirect rejection', async () => {
+  const { handler, calls } = anibridgeFetchStub({
+    sourceResponse: redirectResponse(ANIBRIDGE_CDN),
+    cdnResponse: () => {
+      const err = new TypeError('fetch failed');
+      err.cause = new Error('unexpected redirect');
+      throw err;
+    },
+  });
+  await runRefreshWithFetch(handler);
+  assert.strictEqual(calls.filter((call) => call.url === ANIBRIDGE_CDN).length, 1);
+  assert.strictEqual(getRefreshStatus().steps.anibridge.ok, false);
+});
+
+test('AniBridge hop only accepts the exact HTTPS asset host', async () => {
+  const rejected = [
+    'http://release-assets.githubusercontent.com/x',
+    'https://release-assets.githubusercontent.com:8443/x',
+    'https://user:pass@release-assets.githubusercontent.com/x',
+    'https://release-assets.githubusercontent.com.evil.example/x',
+    'https://evil.example/release-assets.githubusercontent.com',
+    'https://127.0.0.1/x',
+  ];
+  for (const location of rejected) {
+    const { handler, calls } = anibridgeFetchStub({ sourceResponse: redirectResponse(location) });
+    await runRefreshWithFetch(handler);
+    assert.strictEqual(getRefreshStatus().steps.anibridge.ok, false, location);
+    assert.ok(!calls.some((call) => call.url === location), `fetched ${location}`);
+  }
+});
+
+test('AniBridge refresh refuses any source except the pinned v3 asset before fetching it', async () => {
+  const rejected = [
+    'https://example.test/mappings.min.json',
+    'http://github.com/anibridge/anibridge-mappings/releases/download/v3/mappings.min.json',
+    'https://github.com.evil.example/anibridge/anibridge-mappings/releases/download/v3/mappings.min.json',
+    'https://github.com/anibridge/anibridge-mappings/releases/download/v4/mappings.min.json',
+    'https://github.com/anibridge/anibridge-mappings/releases/download/v9/mappings.min.json',
+  ];
+  for (const assetUrl of rejected) {
+    const { handler, calls } = anibridgeFetchStub({ assetUrl });
+    await runRefreshWithFetch(handler);
+    assert.strictEqual(getRefreshStatus().steps.anibridge.ok, false, assetUrl);
+    assert.ok(!calls.some((call) => call.url === assetUrl), `fetched ${assetUrl}`);
+    assert.ok(!calls.some((call) => call.redirect === 'manual'), 'no hop is attempted');
+  }
+});
+
+test('Otaku mappings use a unique temp database and remove only it', async () => {
+  const written = [];
+  const originalWrite = fs.writeFileSync;
+  fs.writeFileSync = function patchedWrite(file, ...rest) {
+    const name = String(file);
+    if (name.startsWith(dataDir) && name.includes('.otaku-tmp')) written.push(name);
+    return originalWrite.call(this, file, ...rest);
+  };
+  try {
+    const { handler } = anibridgeFetchStub();
+    await runRefreshWithFetch(handler);
+  } finally {
+    fs.writeFileSync = originalWrite;
+  }
+  assert.strictEqual(written.length, 1);
+  assert.notStrictEqual(written[0], path.join(dataDir, '.otaku-tmp.db'));
+  assert.match(path.basename(written[0]), /^\.otaku-tmp\.\d+\.\d+\.\d+\.db$/);
+  assert.ok(!fs.existsSync(written[0]), 'the per-run temp database is removed');
 });

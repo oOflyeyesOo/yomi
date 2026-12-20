@@ -15,6 +15,9 @@ const localMappings = {
   bySimklId: { 12: [1] },
   byAnimePlanetSlug: { 'a-b': [2], ambiguous: [3, 4] },
 };
+const episodeIndex = {
+  '1': { tmdbId: 100, tvdbId: 200, ranges: [{ s: 1, a: 1, b: 12, o: 0 }] },
+};
 
 let server;
 let port;
@@ -31,7 +34,7 @@ before(async () => {
         types: ['anime'],
         catalogs: [],
       },
-      state: { localMappings },
+      state: { localMappings, episodeIndex },
       handler: (_req, res) => res.status(599).json({ error: 'addon handler must not serve mapping lookups' }),
     })
   );
@@ -128,4 +131,38 @@ test('malformed id syntax returns 400', async (t) => {
     const res = await request(pathname);
     assert.equal(res.status, 400, pathname);
   }
+});
+
+test('GET /v4/mappings with include=episodes attaches episode ranges and rejects unknown include', async (t) => {
+  blockNetwork(t);
+
+  const withEpisodes = await request('/v4/mappings/simkl/12?include=episodes');
+  assert.equal(withEpisodes.status, 200);
+  assert.equal(withEpisodes.body.data.malId, 1);
+  assert.deepEqual(withEpisodes.body.data.episodes, episodeIndex['1']);
+
+  const withoutEpisodes = await request('/v4/mappings/simkl/12');
+  assert.equal(withoutEpisodes.status, 200);
+  assert.equal('episodes' in withoutEpisodes.body.data, false);
+
+  const badInclude = await request('/v4/mappings/simkl/12?include=bogus');
+  assert.equal(badInclude.status, 400);
+});
+
+test('GET /v4/anime/:id/mappings returns mapping and episodes without touching Jikan anime payload', async (t) => {
+  blockNetwork(t);
+
+  const ok = await request('/v4/anime/1/mappings');
+  assert.equal(ok.status, 200);
+  assert.equal(ok.headers['cache-control'], 'no-store');
+  assert.equal(ok.body.data.malId, 1);
+  assert.deepEqual(ok.body.data.episodes, episodeIndex['1']);
+
+  const missingEp = await request('/v4/anime/2/mappings');
+  assert.equal(missingEp.status, 200);
+  assert.equal(missingEp.body.data.malId, 2);
+  assert.equal(missingEp.body.data.episodes, null);
+
+  const badId = await request('/v4/anime/abc/mappings');
+  assert.equal(badId.status, 400);
 });

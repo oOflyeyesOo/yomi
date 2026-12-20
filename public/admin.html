@@ -1,0 +1,1286 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex">
+    <meta name="description" content="Yomi admin console: connect tracking accounts, manage encrypted keys, refresh datasets, and test ID mappings.">
+    <title>Yomi admin console</title>
+    <link rel="icon" href="/yomi-logo.svg" type="image/svg+xml">
+    <style>
+        :root {
+            --bg: #0a0d12;
+            --surface: #111621;
+            --surface-2: #0d121b;
+            --hover: #171e2d;
+            --line: rgba(217, 225, 238, .1);
+            --line-strong: rgba(217, 225, 238, .2);
+            --text: #edf0f5;
+            --muted: #98a2b3;
+            --faint: #6f7887;
+            --blue: #5fbef3;
+            --green: #8fe0ae;
+            --amber: #f2c97d;
+            --red: #f2a6a6;
+            --mono: ui-monospace, "Cascadia Mono", Consolas, "Liberation Mono", monospace;
+        }
+
+        * { box-sizing: border-box; }
+        html { -webkit-text-size-adjust: 100%; }
+
+        body {
+            margin: 0;
+            min-height: 100dvh;
+            padding: 28px 20px 40px;
+            display: flex;
+            justify-content: center;
+            background:
+                radial-gradient(60% 40% at 50% 0%, rgba(95, 190, 243, .08), transparent 70%),
+                var(--bg);
+            color: var(--text);
+            font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+        }
+
+        main { width: min(880px, 100%); }
+        a { color: var(--blue); text-decoration-thickness: 1px; text-underline-offset: 3px; }
+        a:hover { color: #8fd3f8; }
+        :focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; border-radius: 6px; }
+        code { font-family: var(--mono); font-size: .85em; }
+
+        /* Top masthead */
+        .masthead {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 16px;
+            padding-bottom: 18px;
+            border-bottom: 1px solid var(--line);
+        }
+        .brand {
+            display: inline-flex;
+            align-items: center;
+            gap: 10px;
+            color: var(--text);
+            text-decoration: none;
+            font-weight: 700;
+            font-size: 1.05rem;
+        }
+        .brand img { display: block; width: 32px; height: 32px; }
+        .brand-sep { color: var(--faint); font-weight: 400; }
+        .brand-sub { color: var(--muted); font-weight: 500; font-size: .95rem; }
+        .nav-links { display: flex; align-items: center; gap: 14px; font-size: .85rem; }
+
+        /* Overview strip */
+        .summary-strip {
+            display: grid;
+            grid-template-columns: repeat(4, minmax(0, 1fr));
+            gap: 10px;
+            margin: 18px 0 14px;
+        }
+        .summary-card {
+            padding: 12px 14px;
+            border: 1px solid var(--line);
+            border-radius: 12px;
+            background: var(--surface);
+        }
+        .summary-label { display: block; font-size: .78rem; color: var(--muted); }
+        .summary-value {
+            display: block;
+            margin-top: 2px;
+            font-size: 1.05rem;
+            font-weight: 600;
+            font-variant-numeric: tabular-nums;
+            color: var(--text);
+        }
+
+        /* Status toast */
+        .status {
+            margin: 0 0 14px;
+            padding: 10px 14px;
+            border: 1px solid var(--line-strong);
+            border-radius: 10px;
+            background: var(--surface);
+            font-size: .875rem;
+        }
+        .status[hidden] { display: none; }
+        .status[data-state="ok"] { border-color: rgba(143, 224, 174, .35); color: var(--green); }
+        .status[data-state="error"] { border-color: rgba(242, 166, 166, .35); color: var(--red); }
+
+        /* Token bar */
+        .token-bar {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            padding: 10px 12px;
+            border: 1px solid var(--line);
+            border-radius: 12px;
+            background: var(--surface);
+            margin-bottom: 18px;
+        }
+        .token-bar.unlocked { justify-content: space-between; padding: 8px 14px; }
+        .token-bar input { flex: 1 1 200px; min-height: 36px; }
+        .token-unlocked-note { display: flex; align-items: center; gap: 8px; font-size: .85rem; color: var(--muted); }
+        .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green); display: inline-block; }
+
+        /* Section headings */
+        .section-head {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            margin: 22px 0 10px;
+        }
+        .section-head h2 { margin: 0; font-size: 1rem; font-weight: 600; }
+        .section-actions { display: flex; align-items: center; gap: 14px; }
+
+        /* Inputs & buttons */
+        input {
+            min-width: 0;
+            min-height: 36px;
+            padding: 0 11px;
+            border: 1px solid var(--line-strong);
+            border-radius: 8px;
+            background: var(--surface-2);
+            color: var(--text);
+            font: inherit;
+            font-size: .9rem;
+        }
+        input::placeholder { color: var(--faint); }
+        input:hover { border-color: rgba(95, 190, 243, .45); }
+
+        .action {
+            flex: none;
+            min-height: 36px;
+            padding: 0 13px;
+            border: 0;
+            border-radius: 8px;
+            background: var(--blue);
+            color: #06131c;
+            font: inherit;
+            font-size: .85rem;
+            font-weight: 600;
+            cursor: pointer;
+        }
+        .action:hover { background: #82cff8; }
+        .action:disabled { opacity: .45; cursor: not-allowed; }
+        .action.secondary {
+            background: transparent;
+            border: 1px solid var(--line-strong);
+            color: var(--text);
+        }
+        .action.secondary:hover { background: var(--hover); border-color: rgba(95, 190, 243, .45); }
+        .action.ghost {
+            background: transparent;
+            border: 1px solid transparent;
+            color: var(--muted);
+            padding: 0 10px;
+        }
+        .action.ghost:hover { color: var(--text); background: var(--hover); }
+        .action.danger:hover { border-color: rgba(242, 166, 166, .5); color: var(--red); }
+        .action.small { min-height: 32px; padding: 0 11px; font-size: .8125rem; }
+
+        .link-button {
+            padding: 0;
+            border: 0;
+            background: none;
+            color: var(--blue);
+            font: inherit;
+            font-size: .82rem;
+            cursor: pointer;
+        }
+        .link-button:hover { text-decoration: underline; text-underline-offset: 3px; }
+        .link-button[hidden] { display: none; }
+
+        /* Badges */
+        .badge {
+            flex: none;
+            display: inline-flex;
+            align-items: center;
+            padding: 2px 8px;
+            border: 1px solid var(--line);
+            border-radius: 999px;
+            color: var(--faint);
+            font-size: .7rem;
+            font-weight: 500;
+            line-height: 1.3;
+        }
+        .badge.ok, .badge.linked, .badge.env { border-color: rgba(143, 224, 174, .4); color: var(--green); }
+        .badge.stored, .badge.pending { border-color: rgba(95, 190, 243, .4); color: var(--blue); }
+        .badge.partial { border-color: rgba(242, 201, 125, .4); color: var(--amber); }
+        .badge.error, .badge.expired { border-color: rgba(242, 166, 166, .4); color: var(--red); }
+
+        /* Unified Provider Cards */
+        .provider-grid { display: grid; gap: 10px; }
+        .provider-card {
+            border: 1px solid var(--line);
+            border-radius: 12px;
+            background: var(--surface);
+            overflow: hidden;
+        }
+        .provider-card.is-linked { border-color: rgba(143, 224, 174, .22); }
+        .provider-head {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            padding: 14px 16px;
+        }
+        .provider-info { min-width: 0; }
+        .provider-title-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+        .provider-name { font-weight: 600; font-size: .98rem; color: var(--text); }
+        .provider-meta {
+            margin: 3px 0 0;
+            font-size: .8125rem;
+            color: var(--muted);
+            overflow-wrap: anywhere;
+        }
+        .provider-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex: none; }
+
+        /* Embedded flow drawer */
+        .provider-flow {
+            margin: 0 16px 14px;
+            padding: 12px 14px;
+            border: 1px solid rgba(95, 190, 243, .28);
+            border-radius: 10px;
+            background: var(--surface-2);
+        }
+        .flow-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+        .flow-links { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 8px; font-size: .85rem; }
+        .flow-code {
+            display: inline-flex;
+            align-items: center;
+            gap: 10px;
+            margin: 10px 0 0;
+            font-size: .8125rem;
+            color: var(--muted);
+        }
+        .flow-code code {
+            padding: 4px 12px;
+            border: 1px dashed rgba(217, 225, 238, .3);
+            border-radius: 8px;
+            color: var(--text);
+            font-size: 1.05rem;
+            letter-spacing: .12em;
+        }
+        .flow-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+        .flow-row input { flex: 1 1 200px; }
+        .flow-note { margin: 8px 0 0; font-size: .8rem; color: var(--muted); }
+        .flow-note:empty { display: none; }
+
+        /* Embedded keys drawer */
+        .keys-drawer {
+            border-top: 1px solid var(--line);
+            padding: 12px 16px 14px;
+            background: rgba(8, 11, 16, .45);
+            display: grid;
+            gap: 10px;
+        }
+        .keys-drawer[hidden] { display: none; }
+        .setting {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+            padding: 10px 12px;
+            border: 1px solid var(--line);
+            border-radius: 8px;
+            background: var(--surface-2);
+        }
+        .setting-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+        .setting-name { font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
+        .setting-optional { font-size: .75rem; color: var(--faint); }
+        .setting-help { margin: 0; font-size: .8rem; line-height: 1.4; color: var(--muted); }
+        .setting-controls { display: flex; flex-wrap: wrap; gap: 8px; }
+        .setting-controls input { flex: 1 1 200px; }
+
+        /* Account inline copy box */
+        .manual-copy-row {
+            margin: 0 16px 14px;
+            display: flex;
+            gap: 8px;
+        }
+        .manual-copy-row input { flex: 1 1 auto; font-family: var(--mono); font-size: .8rem; }
+
+        /* Collapsible panels (Metadata, Diagnostics) */
+        .collapse-panel {
+            border: 1px solid var(--line);
+            border-radius: 12px;
+            background: var(--surface);
+            overflow: hidden;
+            margin-top: 10px;
+        }
+        .collapse-panel summary {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            padding: 13px 16px;
+            cursor: pointer;
+            list-style: none;
+            font-weight: 600;
+            user-select: none;
+        }
+        .collapse-panel summary::-webkit-details-marker { display: none; }
+        .collapse-title { display: flex; align-items: center; gap: 8px; }
+        .collapse-title::before { content: '▸'; color: var(--faint); font-size: .85em; }
+        .collapse-panel[open] .collapse-title::before { content: '▾'; }
+        .collapse-body { padding: 0 16px 14px; display: grid; gap: 10px; }
+
+        /* Tools row */
+        .tools-grid {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 10px;
+            margin-top: 10px;
+        }
+        .tool-card {
+            padding: 14px 16px;
+            border: 1px solid var(--line);
+            border-radius: 12px;
+            background: var(--surface);
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+        .tool-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+        .tool-head h3 { margin: 0; font-size: .95rem; font-weight: 600; }
+        .tool-note { margin: 0; font-size: .8rem; color: var(--muted); }
+        .lookup-row { display: flex; gap: 6px; }
+        .lookup-row input { flex: 1 1 auto; min-height: 32px; font-family: var(--mono); font-size: .82rem; }
+        .lookup-result {
+            margin: 0;
+            max-height: 180px;
+            overflow: auto;
+            padding: 8px 10px;
+            border: 1px solid var(--line);
+            border-radius: 8px;
+            background: var(--surface-2);
+            color: var(--muted);
+            font: 12px/1.45 var(--mono);
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+        }
+        .lookup-result[hidden] { display: none; }
+
+        .health-json {
+            margin: 0;
+            max-height: 360px;
+            overflow: auto;
+            padding: 12px;
+            border: 1px solid var(--line);
+            border-radius: 8px;
+            background: var(--surface-2);
+            color: var(--muted);
+            font: 12px/1.5 var(--mono);
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+        }
+
+        .empty-hint { margin: 0; font-size: .84rem; color: var(--faint); }
+
+        @media (max-width: 680px) {
+            body { padding: 20px 14px 32px; }
+            .summary-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+            .tools-grid { grid-template-columns: 1fr; }
+            .provider-head { flex-direction: column; align-items: flex-start; }
+            .token-bar { flex-wrap: wrap; }
+        }
+    </style>
+</head>
+
+<body>
+    <main>
+        <header class="masthead">
+            <a class="brand" href="/">
+                <img src="/yomi-logo.svg" alt="" width="32" height="32">
+                <span>Yomi</span>
+                <span class="brand-sep">/</span>
+                <span class="brand-sub">Admin console</span>
+            </a>
+            <nav class="nav-links" aria-label="Primary">
+                <a href="/configure">Configure addon</a>
+                <a href="/">Home</a>
+            </nav>
+        </header>
+
+        <div class="summary-strip" aria-label="Instance overview">
+            <div class="summary-card">
+                <span class="summary-label">Storage</span>
+                <span id="summary-db" class="summary-value">Checking…</span>
+            </div>
+            <div class="summary-card">
+                <span class="summary-label">Datasets</span>
+                <span id="summary-datasets" class="summary-value">Checking…</span>
+            </div>
+            <div class="summary-card">
+                <span class="summary-label">Providers ready</span>
+                <span id="summary-settings" class="summary-value">—</span>
+            </div>
+            <div class="summary-card">
+                <span class="summary-label">Connected</span>
+                <span id="summary-accounts" class="summary-value">—</span>
+            </div>
+        </div>
+
+        <p id="status" class="status" role="status" hidden></p>
+
+        <div id="token-bar" class="token-bar" aria-label="Admin token">
+            <input id="token" type="password" autocomplete="off" spellcheck="false" placeholder="Enter ADMIN_TOKEN to unlock settings and linking" aria-label="Admin token">
+            <button id="token-save" class="action" type="button">Unlock</button>
+            <button id="token-forget" class="action secondary" type="button" hidden>Forget</button>
+        </div>
+
+        <div id="token-unlocked" class="token-bar unlocked" hidden>
+            <span class="token-unlocked-note"><span class="dot" aria-hidden="true"></span>Unlocked for this tab only (stored in sessionStorage)</span>
+            <button id="token-lock" class="link-button" type="button">Lock / forget token</button>
+        </div>
+
+        <section aria-labelledby="providers-title">
+            <div class="section-head">
+                <h2 id="providers-title">Providers</h2>
+                <div class="section-actions">
+                    <button id="accounts-clear-pending" class="link-button" type="button" hidden>Clear pending</button>
+                    <button id="providers-reload" class="link-button" type="button">Reload</button>
+                </div>
+            </div>
+            <div id="providers-grid" class="provider-grid"></div>
+        </section>
+
+        <section aria-labelledby="core-title">
+            <details id="core-details" class="collapse-panel">
+                <summary>
+                    <span class="collapse-title" id="core-title">Metadata &amp; instance settings</span>
+                    <span id="core-badge" class="badge">—</span>
+                </summary>
+                <div id="core-settings" class="collapse-body">
+                    <p class="empty-hint">Unlock with your admin token to manage optional API keys and public URL settings.</p>
+                </div>
+            </details>
+        </section>
+
+        <section class="tools-grid" aria-label="Instance tools">
+            <div class="tool-card">
+                <div class="tool-head">
+                    <h3>Dataset refresh</h3>
+                    <button id="refresh-now" class="action small secondary" type="button">Refresh now</button>
+                </div>
+                <p id="refresh-status" class="tool-note">Rebuilds the crosswalk, AniBridge index and Kitsu snapshots in the background.</p>
+            </div>
+            <div class="tool-card">
+                <div class="tool-head">
+                    <h3>ID lookup tester</h3>
+                </div>
+                <form id="lookup-form" class="lookup-row">
+                    <input id="lookup-input" type="text" placeholder="mal:5114 or imdb:tt1355642" aria-label="Title ID to resolve">
+                    <button class="action small secondary" type="submit">Check</button>
+                </form>
+                <pre id="lookup-result" class="lookup-result" hidden></pre>
+            </div>
+        </section>
+
+        <section aria-labelledby="diagnostics-title">
+            <details id="diagnostics-details" class="collapse-panel">
+                <summary>
+                    <span class="collapse-title" id="diagnostics-title">Diagnostics (/health)</span>
+                    <button id="diagnostics-reload" class="link-button" type="button">Reload</button>
+                </summary>
+                <div class="collapse-body">
+                    <pre id="health-json" class="health-json" tabindex="0" aria-label="Health JSON">Loading…</pre>
+                </div>
+            </details>
+        </section>
+    </main>
+
+    <script>
+        (() => {
+            'use strict';
+
+            const TOKEN_KEY = 'yomi-admin-token';
+            const basePath = location.pathname.replace(/\/admin\/?$/, '');
+            for (const link of document.querySelectorAll('a[href="/"]')) link.href = basePath + '/';
+            for (const link of document.querySelectorAll('a[href="/configure"]')) link.href = basePath + '/configure';
+            for (const image of document.querySelectorAll('img[src="/yomi-logo.svg"]')) image.src = basePath + '/yomi-logo.svg';
+            const favicon = document.querySelector('link[rel="icon"]');
+            if (favicon) favicon.href = basePath + '/yomi-logo.svg';
+
+            const statusLine = document.getElementById('status');
+            const tokenBar = document.getElementById('token-bar');
+            const tokenUnlocked = document.getElementById('token-unlocked');
+            const tokenInput = document.getElementById('token');
+            const tokenSave = document.getElementById('token-save');
+            const tokenForget = document.getElementById('token-forget');
+            const tokenLock = document.getElementById('token-lock');
+            const providersGrid = document.getElementById('providers-grid');
+            const providersReload = document.getElementById('providers-reload');
+            const accountsClearPending = document.getElementById('accounts-clear-pending');
+            const coreSettings = document.getElementById('core-settings');
+            const coreBadge = document.getElementById('core-badge');
+            const refreshNow = document.getElementById('refresh-now');
+            const refreshStatus = document.getElementById('refresh-status');
+            const diagnosticsReload = document.getElementById('diagnostics-reload');
+            const healthJson = document.getElementById('health-json');
+            const lookupForm = document.getElementById('lookup-form');
+            const lookupInput = document.getElementById('lookup-input');
+            const lookupResult = document.getElementById('lookup-result');
+            const summaryDb = document.getElementById('summary-db');
+            const summaryDatasets = document.getElementById('summary-datasets');
+            const summarySettings = document.getElementById('summary-settings');
+            const summaryAccounts = document.getElementById('summary-accounts');
+
+            // The admin token lives in sessionStorage only.
+            const tokenStore = {
+                read() {
+                    try { return window.sessionStorage.getItem(TOKEN_KEY) || ''; } catch { return ''; }
+                },
+                write(value) {
+                    try {
+                        if (value) window.sessionStorage.setItem(TOKEN_KEY, value);
+                        else window.sessionStorage.removeItem(TOKEN_KEY);
+                    } catch { /* ignore storage restrictions */ }
+                },
+            };
+
+            let token = tokenStore.read();
+            let settingsEntries = [];
+            let accountEntries = [];
+            let pendingAccountHandles = [];
+            const openKeyDrawers = new Set();
+            const flows = new Map(); // provider -> { provider, handle, auth, timer, mode, note }
+            const ERROR_CODE = /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/;
+            const POLL_MS = 4000;
+
+            const PROVIDERS = [
+                { id: 'anilist', name: 'AniList', desc: 'Authorization code (PIN page)' },
+                { id: 'trakt', name: 'Trakt', desc: 'Device flow with token refresh' },
+                { id: 'simkl', name: 'Simkl', desc: 'AUTH V2 device flow (read-only)' },
+                { id: 'mal', name: 'MyAnimeList', desc: 'OAuth 2.0 + PKCE (auto callback)' },
+                { id: 'kitsu', name: 'Kitsu', desc: 'Public username only (no password)' },
+            ];
+            const OPTIONAL_SETTINGS = new Set([
+                'trakt:clientSecret',
+                'trakt:redirectUri',
+                'mal:clientSecret',
+                'mal:redirectUri',
+            ]);
+            const SETTING_DESCRIPTIONS = {
+                'anilist:clientId': 'Required to link AniList and read your anime lists.',
+                'anilist:clientSecret': 'Required — AniList requires a secret when exchanging the authorization code.',
+                'trakt:clientId': 'Required to start Trakt device linking and call Trakt endpoints.',
+                'trakt:clientSecret': 'Optional — deprecated by Trakt for device apps; only needed if your app requires it on refresh.',
+                'trakt:redirectUri': 'Optional — defaults to urn:ietf:wg:oauth:2.0:oob. Set this only if your Trakt app registers a different URL (e.g. Production https://).',
+                'simkl:clientId': 'Required — use a Simkl AUTH V2 ("TV, devices & command line") client ID. No secret needed.',
+                'mal:clientId': 'Required for MyAnimeList OAuth 2.0 + PKCE linking and list reads.',
+                'mal:clientSecret': 'Optional — only needed if your MAL app is a confidential client.',
+                'mal:redirectUri': 'Optional — defaults to http://localhost:3000/callback (auto-completes when pointed at this Yomi server).',
+                'fanart:apiKey': 'Optional — enables FanArt.tv clearlogos on title pages when a TVDB ID is known.',
+                'lumiere:apiBase': 'Optional — local LumiereDB base URL for filling missing IMDb IDs.',
+                'tmdb:token': 'Optional — TMDB read token for supplemental metadata lookups.',
+                'tvdb:apiKey': 'Optional — TVDB API key for supplemental metadata lookups.',
+                'yomi:publicUrl': 'Optional — public origin (with optional proxy path prefix) used in manifest and capability URLs.',
+            };
+
+            const showStatus = (message, state = '') => {
+                statusLine.textContent = message;
+                statusLine.dataset.state = state;
+                statusLine.hidden = !message;
+            };
+
+            const syncTokenUi = () => {
+                const locked = !token;
+                tokenBar.hidden = !locked;
+                tokenUnlocked.hidden = locked;
+                tokenForget.hidden = locked;
+                if (locked) tokenInput.value = '';
+            };
+
+            const api = (path, options = {}) => fetch(basePath + path, {
+                ...options,
+                cache: 'no-store',
+                headers: {
+                    'X-Admin-Token': token,
+                    ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+                    ...(options.headers || {}),
+                },
+            });
+
+            const readJson = async (response) => {
+                try { return await response.json(); } catch { return null; }
+            };
+            const unwrap = (payload) => (payload && typeof payload === 'object' && 'data' in payload ? payload.data : payload);
+            const isHttpsUrl = (value) => typeof value === 'string' && /^https:\/\/[^\s]+$/.test(value);
+            const hostOf = (value, fallback) => {
+                try { return new URL(value).host; } catch { return fallback; }
+            };
+            const formatTimestamp = (value) => {
+                if (value === null || value === undefined || value === '') return 'not reported';
+                const date = new Date(value);
+                if (Number.isNaN(date.getTime())) return 'not reported';
+                return date.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+            };
+            const failure = (prefix, response) => {
+                if (response.status === 401) return prefix + ': admin token rejected.';
+                if (response.status === 403) return prefix + ': forbidden (check ADMIN_TOKEN and ALLOWED_ORIGINS).';
+                if (response.status === 503) return prefix + ': persistent storage or encryption key unavailable.';
+                if (response.status === 400) return prefix + ': invalid input or missing credentials.';
+                if (response.status === 404) return prefix + ': not found or expired.';
+                if (response.status === 409) return prefix + ': conflict with existing link state.';
+                if (response.status === 410) return prefix + ': code expired — start again.';
+                return prefix + ' (HTTP ' + response.status + ').';
+            };
+            const button = (label, className, onClick) => {
+                const el = document.createElement('button');
+                el.type = 'button';
+                el.className = className;
+                el.textContent = label;
+                el.addEventListener('click', onClick);
+                return el;
+            };
+            const copyText = async (text) => {
+                if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+                    try { await navigator.clipboard.writeText(text); return true; } catch { return false; }
+                }
+                return false;
+            };
+            const showManualCopy = (container, url) => {
+                let row = container.querySelector('.manual-copy-row');
+                if (!row) {
+                    row = document.createElement('div');
+                    row.className = 'manual-copy-row';
+                    const field = document.createElement('input');
+                    field.type = 'text';
+                    field.readOnly = true;
+                    field.setAttribute('aria-label', 'Manifest URL to copy manually');
+                    row.append(field);
+                    container.append(row);
+                }
+                const input = row.querySelector('input');
+                input.value = url;
+                input.focus();
+                input.select();
+            };
+
+            const settingsFor = (providerId) => settingsEntries.filter((e) => {
+                const ns = typeof e.name === 'string' ? e.name.split(':')[0] : '';
+                if (providerId === 'core') return !PROVIDERS.some((p) => p.id === ns);
+                return ns === providerId;
+            });
+
+            const readinessOf = (providerId) => {
+                if (providerId === 'kitsu') return { ready: true, configured: 0, total: 0 };
+                const items = settingsFor(providerId);
+                if (!items.length) return { ready: false, configured: 0, total: 0 };
+                const configured = items.filter((e) => e.set || e.source === 'env').length;
+                const required = items.filter((e) => !OPTIONAL_SETTINGS.has(e.name));
+                const ready = required.length > 0 && required.every((e) => e.set || e.source === 'env');
+                return { ready, configured, total: items.length };
+            };
+
+            const accountFor = (providerId) => {
+                // Prefer linked, then error/expired; never pick pending for the card summary.
+                const matches = accountEntries.filter((e) => e && e.provider === providerId && e.status !== 'pending');
+                return matches.find((e) => e.status === 'linked') || matches[0] || null;
+            };
+
+            const setSetting = async (name, input) => {
+                const value = input.value.trim();
+                if (!value) { showStatus('Enter a value for ' + name + ' first.', 'error'); return; }
+                const response = await api('/api/settings/' + encodeURIComponent(name), {
+                    method: 'PUT',
+                    body: JSON.stringify({ value }),
+                });
+                if (!response.ok) { showStatus(failure('Could not save ' + name, response), 'error'); return; }
+                input.value = '';
+                showStatus(name + ' saved.', 'ok');
+                await loadSettings();
+            };
+
+            const deleteSetting = async (name) => {
+                const response = await api('/api/settings/' + encodeURIComponent(name), { method: 'DELETE' });
+                if (!response.ok) { showStatus(failure('Could not delete ' + name, response), 'error'); return; }
+                showStatus(name + ' deleted; it now falls back to the environment.', 'ok');
+                await loadSettings();
+            };
+
+            const renderSettingRow = (entry) => {
+                const item = document.createElement('div');
+                item.className = 'setting';
+
+                const head = document.createElement('div');
+                head.className = 'setting-head';
+                const name = document.createElement('code');
+                name.className = 'setting-name';
+                name.textContent = entry.name;
+                const source = typeof entry.source === 'string' && entry.source ? entry.source : 'unknown';
+                const sourceClass = entry.set ? 'stored' : (source === 'env' ? 'env' : 'default');
+                const badge = document.createElement('span');
+                badge.className = 'badge ' + sourceClass;
+                badge.textContent = source;
+                head.append(name, badge);
+                if (OPTIONAL_SETTINGS.has(entry.name)) {
+                    const opt = document.createElement('span');
+                    opt.className = 'setting-optional';
+                    opt.textContent = 'optional';
+                    head.append(opt);
+                }
+
+                item.append(head);
+                const helpText = SETTING_DESCRIPTIONS[entry.name];
+                if (helpText) {
+                    const help = document.createElement('p');
+                    help.className = 'setting-help';
+                    help.textContent = helpText;
+                    item.append(help);
+                }
+
+                const controls = document.createElement('div');
+                controls.className = 'setting-controls';
+                const input = document.createElement('input');
+                input.type = 'password';
+                input.autocomplete = 'off';
+                input.spellcheck = false;
+                input.placeholder = entry.set ? 'Stored — enter a new value to replace' : 'Not stored';
+                input.setAttribute('aria-label', 'New value for ' + entry.name);
+                input.addEventListener('keydown', (event) => {
+                    if (event.key === 'Enter') setSetting(entry.name, input);
+                });
+                const save = button('Set', 'action small', () => setSetting(entry.name, input));
+                const remove = button('Delete', 'action small secondary', () => deleteSetting(entry.name));
+                remove.disabled = !entry.set;
+                controls.append(input, save, remove);
+                item.append(controls);
+                return item;
+            };
+
+            const stopFlow = (provider) => {
+                const state = flows.get(provider);
+                if (!state) return;
+                if (state.timer) {
+                    window.clearInterval(state.timer);
+                    state.timer = null;
+                }
+                flows.delete(provider);
+            };
+
+            const cancelFlow = async (state, trigger) => {
+                if (trigger) trigger.disabled = true;
+                stopFlow(state.provider);
+                try {
+                    await api('/api/accounts/' + encodeURIComponent(state.handle), { method: 'DELETE' });
+                } catch { /* ignore */ }
+                showStatus(state.provider + ' link cancelled.', '');
+                await loadAccounts();
+            };
+
+            const completeManual = async (state, input, trigger) => {
+                const value = input.value.trim();
+                const isKitsu = state.provider === 'kitsu';
+                if (!value) {
+                    state.note = isKitsu ? 'Enter your public Kitsu username or slug.' : 'Paste the authorization code first.';
+                    renderProviders();
+                    return;
+                }
+                if (trigger) trigger.disabled = true;
+                try {
+                    const payload = isKitsu
+                        ? { handle: state.handle, username: value }
+                        : { handle: state.handle, code: value };
+                    const response = await api('/api/accounts/' + state.provider + '/complete', {
+                        method: 'POST',
+                        body: JSON.stringify(payload),
+                    });
+                    if (!response.ok) {
+                        state.note = failure('Could not finish linking', response);
+                        renderProviders();
+                        return;
+                    }
+                    stopFlow(state.provider);
+                    showStatus(state.provider + ' connected.', 'ok');
+                    await loadAccounts();
+                } catch {
+                    state.note = 'Could not reach the accounts API.';
+                    renderProviders();
+                }
+            };
+
+            const pollFlow = async (state) => {
+                if (!flows.has(state.provider)) return;
+                if (state.mode === 'callback') {
+                    // MAL auto-completes via GET /callback; refresh the account list to detect it.
+                    await loadAccounts();
+                    const linked = accountEntries.find((e) => e && e.handle === state.handle && e.status === 'linked');
+                    if (linked) {
+                        stopFlow(state.provider);
+                        showStatus('MyAnimeList connected.', 'ok');
+                        renderProviders();
+                        return;
+                    }
+                    state.note = 'Waiting for approval — last checked ' + new Date().toLocaleTimeString();
+                    renderProviders();
+                    return;
+                }
+                try {
+                    const response = await api('/api/accounts/' + state.provider + '/poll', {
+                        method: 'POST',
+                        body: JSON.stringify({ handle: state.handle }),
+                    });
+                    if (!response.ok) {
+                        stopFlow(state.provider);
+                        state.note = failure('Link stopped', response);
+                        await loadAccounts();
+                        return;
+                    }
+                    const data = unwrap(await readJson(response));
+                    const status = data && typeof data.status === 'string' ? data.status : '';
+                    if (status === 'linked') {
+                        stopFlow(state.provider);
+                        showStatus(state.provider + ' connected.', 'ok');
+                        await loadAccounts();
+                        return;
+                    }
+                    state.note = 'Waiting for approval — last checked ' + new Date().toLocaleTimeString();
+                    renderProviders();
+                } catch {
+                    state.note = 'Could not reach the accounts API.';
+                    renderProviders();
+                }
+            };
+
+            const startLink = async (provider, trigger) => {
+                if (!token) { showStatus('Enter your ADMIN_TOKEN to connect an account.', 'error'); return; }
+                trigger.disabled = true;
+                try {
+                    const response = await api('/api/accounts/' + provider + '/start', { method: 'POST' });
+                    if (!response.ok) {
+                        showStatus(failure('Could not start ' + provider, response), 'error');
+                        if (response.status === 400 && provider !== 'kitsu') openKeyDrawers.add(provider);
+                        renderProviders();
+                        return;
+                    }
+                    const data = unwrap(await readJson(response));
+                    const handle = data && typeof data.handle === 'string' ? data.handle : '';
+                    if (!handle) { showStatus('Could not start link flow.', 'error'); return; }
+                    stopFlow(provider);
+                    const mode = provider === 'mal'
+                        ? 'callback'
+                        : (provider === 'anilist' || provider === 'kitsu') ? 'manual' : 'poll';
+                    const state = {
+                        provider,
+                        handle,
+                        auth: (data && data.auth) || {},
+                        mode,
+                        note: mode === 'callback'
+                            ? 'Open MyAnimeList, click Allow, and this card will switch to Connected automatically.'
+                            : mode === 'poll'
+                                ? 'Waiting for approval — polling automatically.'
+                                : '',
+                        timer: null,
+                    };
+                    flows.set(provider, state);
+                    if (mode === 'poll' || mode === 'callback') {
+                        state.timer = window.setInterval(() => { pollFlow(state); }, POLL_MS);
+                    }
+                    await loadAccounts();
+                } catch {
+                    showStatus('Could not reach the accounts API.', 'error');
+                } finally {
+                    trigger.disabled = false;
+                }
+            };
+
+            const disconnectAccount = async (handle, trigger) => {
+                if (trigger) trigger.disabled = true;
+                try {
+                    const response = await api('/api/accounts/' + encodeURIComponent(handle), { method: 'DELETE' });
+                    if (!response.ok) { showStatus(failure('Could not disconnect', response), 'error'); return; }
+                    showStatus('Disconnected and manifest URL revoked.', 'ok');
+                    await loadAccounts();
+                } catch {
+                    showStatus('Could not reach the accounts API.', 'error');
+                } finally {
+                    if (trigger) trigger.disabled = false;
+                }
+            };
+
+            const renderFlowDrawer = (def, state) => {
+                const box = document.createElement('div');
+                box.className = 'provider-flow';
+                const auth = state.auth || {};
+
+                const head = document.createElement('div');
+                head.className = 'flow-head';
+                const badge = document.createElement('span');
+                badge.className = 'badge pending';
+                badge.textContent = 'Connecting';
+                const cancel = button('Cancel', 'link-button', () => cancelFlow(state, cancel));
+                head.append(badge, cancel);
+                box.append(head);
+
+                const links = document.createElement('div');
+                links.className = 'flow-links';
+                const addLink = (url, label) => {
+                    if (!isHttpsUrl(url)) return;
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.target = '_blank';
+                    a.rel = 'noopener noreferrer';
+                    a.textContent = label;
+                    links.append(a);
+                };
+                addLink(auth.url, 'Open ' + def.name + ' authorization page');
+                addLink(auth.verificationUrl, 'Open ' + hostOf(auth.verificationUrl, 'verification page'));
+                if (links.childElementCount) box.append(links);
+
+                if (typeof auth.userCode === 'string' && auth.userCode) {
+                    const codeLine = document.createElement('p');
+                    codeLine.className = 'flow-code';
+                    const lbl = document.createElement('span');
+                    lbl.textContent = 'Code';
+                    const codeEl = document.createElement('code');
+                    codeEl.textContent = auth.userCode;
+                    codeLine.append(lbl, codeEl);
+                    box.append(codeLine);
+                }
+
+                const row = document.createElement('div');
+                row.className = 'flow-row';
+                if (state.mode === 'manual') {
+                    const isKitsu = def.id === 'kitsu';
+                    const input = document.createElement('input');
+                    input.type = 'text';
+                    input.autocomplete = 'off';
+                    input.spellcheck = false;
+                    input.placeholder = isKitsu ? 'Public Kitsu username or slug' : 'Paste authorization code from ' + def.name;
+                    const complete = button(isKitsu ? 'Connect' : 'Complete link', 'action small', () => completeManual(state, input, complete));
+                    input.addEventListener('keydown', (event) => { if (event.key === 'Enter') complete.click(); });
+                    row.append(input, complete);
+                } else {
+                    row.append(button('Check status', 'action small secondary', () => pollFlow(state)));
+                }
+                box.append(row);
+
+                if (state.note) {
+                    const note = document.createElement('p');
+                    note.className = 'flow-note';
+                    note.textContent = state.note;
+                    box.append(note);
+                }
+                return box;
+            };
+
+            const renderProviders = () => {
+                providersGrid.textContent = '';
+                let readyCount = 0;
+
+                for (const def of PROVIDERS) {
+                    const account = accountFor(def.id);
+                    const statusText = account && typeof account.status === 'string' ? account.status : '';
+                    const readiness = readinessOf(def.id);
+                    if (readiness.ready) readyCount += 1;
+                    const keys = settingsFor(def.id);
+                    const flowState = flows.get(def.id);
+
+                    const card = document.createElement('div');
+                    card.className = 'provider-card' + (statusText === 'linked' ? ' is-linked' : '');
+
+                    const head = document.createElement('div');
+                    head.className = 'provider-head';
+
+                    const info = document.createElement('div');
+                    info.className = 'provider-info';
+                    const titleRow = document.createElement('div');
+                    titleRow.className = 'provider-title-row';
+                    const name = document.createElement('span');
+                    name.className = 'provider-name';
+                    name.textContent = def.name;
+                    const pill = document.createElement('span');
+                    if (statusText === 'linked') {
+                        pill.className = 'badge linked';
+                        pill.textContent = 'Connected';
+                    } else if (statusText === 'expired' || statusText === 'error') {
+                        pill.className = 'badge ' + statusText;
+                        pill.textContent = statusText;
+                    } else if (readiness.ready) {
+                        pill.className = 'badge ok';
+                        pill.textContent = 'Ready';
+                    } else {
+                        pill.className = 'badge partial';
+                        pill.textContent = token ? 'Needs keys' : def.desc;
+                    }
+                    titleRow.append(name);
+                    if (token || statusText) titleRow.append(pill);
+
+                    const meta = document.createElement('p');
+                    meta.className = 'provider-meta';
+                    if (statusText === 'linked') {
+                        const who = account.label || account.accountId || '';
+                        const exp = account.expiresAt ? 'Expires ' + formatTimestamp(account.expiresAt) : 'Active';
+                        meta.textContent = who ? who + ' — ' + exp : exp;
+                    } else if (statusText === 'expired' || statusText === 'error') {
+                        const errorCode = account.meta && typeof account.meta === 'object' ? account.meta.error : null;
+                        const detail = (typeof errorCode === 'string' && ERROR_CODE.test(errorCode)) ? errorCode + '. ' : '';
+                        meta.textContent = detail + 'Disconnect this entry, then connect again to relink.';
+                    } else {
+                        meta.textContent = def.desc;
+                    }
+                    info.append(titleRow, meta);
+
+                    const actions = document.createElement('div');
+                    actions.className = 'provider-actions';
+                    if (statusText === 'linked') {
+                        const copy = button('Copy manifest URL', 'action small secondary', async () => {
+                            copy.disabled = true;
+                            try {
+                                const response = await api('/api/accounts/' + encodeURIComponent(account.handle) + '/manifest-url', { method: 'POST' });
+                                const body = await response.json().catch(() => ({}));
+                                if (!response.ok) { showStatus(failure('Could not create manifest URL', response), 'error'); return; }
+                                const url = body && body.data && body.data.url;
+                                if (typeof url !== 'string' || !url) { showStatus('Manifest URL unavailable.', 'error'); return; }
+                                if (await copyText(url)) {
+                                    showStatus('Manifest URL copied. Treat it like a password (capability URL).', 'ok');
+                                } else {
+                                    showManualCopy(card, url);
+                                    showStatus('Clipboard unavailable - copy the manifest URL shown below. Treat it like a password.', 'error');
+                                }
+                            } catch { showStatus('Could not create manifest URL.', 'error'); }
+                            finally { copy.disabled = false; }
+                        });
+                        const disconnect = button('Disconnect', 'action small ghost danger', () => disconnectAccount(account.handle, disconnect));
+                        actions.append(copy, disconnect);
+                    } else if (statusText === 'expired' || statusText === 'error') {
+                        const disconnect = button('Disconnect', 'action small secondary danger', () => disconnectAccount(account.handle, disconnect));
+                        actions.append(disconnect);
+                    } else if (!flowState) {
+                        const connect = button('Connect', 'action small', () => startLink(def.id, connect));
+                        connect.disabled = !token;
+                        actions.append(connect);
+                    }
+
+                    if (keys.length > 0) {
+                        const isOpen = openKeyDrawers.has(def.id);
+                        const keysBtn = button(isOpen ? 'Keys ▴' : 'Keys ▾', 'action small ghost', () => {
+                            if (openKeyDrawers.has(def.id)) openKeyDrawers.delete(def.id);
+                            else openKeyDrawers.add(def.id);
+                            renderProviders();
+                        });
+                        actions.append(keysBtn);
+                    }
+
+                    head.append(info, actions);
+                    card.append(head);
+
+                    if (flowState) card.append(renderFlowDrawer(def, flowState));
+
+                    if (keys.length > 0 && openKeyDrawers.has(def.id)) {
+                        const drawer = document.createElement('div');
+                        drawer.className = 'keys-drawer';
+                        for (const entry of keys) drawer.append(renderSettingRow(entry));
+                        card.append(drawer);
+                    }
+
+                    providersGrid.append(card);
+                }
+
+                // Core & metadata settings panel
+                const coreItems = settingsFor('core');
+                coreSettings.textContent = '';
+                if (!token) {
+                    const p = document.createElement('p');
+                    p.className = 'empty-hint';
+                    p.textContent = 'Unlock with your admin token to manage optional API keys and public URL settings.';
+                    coreSettings.append(p);
+                    coreBadge.className = 'badge';
+                    coreBadge.textContent = '—';
+                } else {
+                    const setCount = coreItems.filter((e) => e.set || e.source === 'env').length;
+                    coreBadge.className = 'badge ' + (setCount > 0 ? 'ok' : '');
+                    coreBadge.textContent = setCount + '/' + coreItems.length + ' set';
+                    for (const entry of coreItems) coreSettings.append(renderSettingRow(entry));
+                }
+
+                summarySettings.textContent = token ? readyCount + ' / ' + PROVIDERS.length : '—';
+            };
+
+            const loadSettings = async () => {
+                if (!token) {
+                    settingsEntries = [];
+                    renderProviders();
+                    return;
+                }
+                try {
+                    const response = await api('/api/settings/list', { method: 'POST' });
+                    if (!response.ok) { showStatus(failure('Could not load settings', response), 'error'); return; }
+                    const payload = await response.json();
+                    settingsEntries = Array.isArray(payload.data) ? payload.data : [];
+                    renderProviders();
+                } catch {
+                    showStatus('Could not reach the settings API.', 'error');
+                }
+            };
+
+            const loadAccounts = async () => {
+                if (!token) {
+                    accountEntries = [];
+                    pendingAccountHandles = [];
+                    accountsClearPending.hidden = true;
+                    summaryAccounts.textContent = '—';
+                    renderProviders();
+                    return;
+                }
+                try {
+                    const response = await api('/api/accounts/list', { method: 'POST' });
+                    if (!response.ok) { showStatus(failure('Could not load linked accounts', response), 'error'); return; }
+                    const data = unwrap(await readJson(response));
+                    const entries = Array.isArray(data) ? data : (data && Array.isArray(data.accounts) ? data.accounts : []);
+                    accountEntries = entries;
+                    pendingAccountHandles = [];
+                    for (const entry of entries) {
+                        if (!entry || typeof entry !== 'object') continue;
+                        if (entry.status === 'pending') {
+                            if (entry.handle) pendingAccountHandles.push(entry.handle);
+                            continue;
+                        }
+                    }
+                    accountsClearPending.hidden = pendingAccountHandles.length === 0;
+                    accountsClearPending.textContent = pendingAccountHandles.length === 1
+                        ? 'Clear 1 pending'
+                        : 'Clear ' + pendingAccountHandles.length + ' pending';
+                    const linkedCount = entries.filter((entry) => entry && entry.status === 'linked').length;
+                    summaryAccounts.textContent = linkedCount + ' linked';
+                    renderProviders();
+                } catch {
+                    showStatus('Could not reach the accounts API.', 'error');
+                }
+            };
+
+            const clearPendingAccounts = async () => {
+                if (!token || !pendingAccountHandles.length) return;
+                accountsClearPending.disabled = true;
+                try {
+                    for (const handle of pendingAccountHandles.slice()) {
+                        await api('/api/accounts/' + encodeURIComponent(handle), { method: 'DELETE' });
+                    }
+                    for (const provider of [...flows.keys()]) stopFlow(provider);
+                    showStatus('Cleared pending link requests.', 'ok');
+                    await loadAccounts();
+                } catch {
+                    showStatus('Could not clear pending accounts.', 'error');
+                } finally {
+                    accountsClearPending.disabled = false;
+                }
+            };
+
+            const loadHealth = async () => {
+                try {
+                    const response = await fetch(basePath + '/health', { cache: 'no-store' });
+                    const payload = await response.json();
+                    healthJson.textContent = JSON.stringify(payload, null, 2);
+                    const db = payload && payload.db;
+                    summaryDb.textContent = db ? (db.fallback ? 'memory (fallback)' : db.mode) : 'unknown';
+                    const crosswalk = payload && payload.crosswalkEntries;
+                    summaryDatasets.textContent = Number.isFinite(crosswalk) && crosswalk > 0
+                        ? crosswalk.toLocaleString() + ' titles'
+                        : 'Empty';
+                } catch {
+                    healthJson.textContent = 'Could not reach /health.';
+                    summaryDb.textContent = 'Offline';
+                    summaryDatasets.textContent = '—';
+                }
+            };
+
+            const unlock = () => {
+                token = tokenInput.value.trim();
+                tokenStore.write(token);
+                syncTokenUi();
+                if (token) {
+                    showStatus('', '');
+                    loadSettings();
+                    loadAccounts();
+                }
+            };
+            const lock = () => {
+                for (const provider of [...flows.keys()]) stopFlow(provider);
+                token = '';
+                tokenStore.write('');
+                syncTokenUi();
+                showStatus('Token cleared from this tab.', '');
+                loadSettings();
+                loadAccounts();
+            };
+
+            tokenSave.addEventListener('click', unlock);
+            tokenInput.addEventListener('keydown', (event) => { if (event.key === 'Enter') unlock(); });
+            tokenForget.addEventListener('click', lock);
+            tokenLock.addEventListener('click', lock);
+            providersReload.addEventListener('click', () => { loadSettings(); loadAccounts(); });
+            accountsClearPending.addEventListener('click', clearPendingAccounts);
+            diagnosticsReload.addEventListener('click', (event) => {
+                event.preventDefault();
+                event.stopPropagation();
+                loadHealth();
+            });
+
+            refreshNow.addEventListener('click', async () => {
+                if (!token) { showStatus('Enter your ADMIN_TOKEN to refresh datasets.', 'error'); return; }
+                refreshNow.disabled = true;
+                try {
+                    const response = await api('/api/refresh', { method: 'POST' });
+                    if (!response.ok) { showStatus(failure('Refresh failed', response), 'error'); return; }
+                    const body = unwrap(await readJson(response));
+                    const started = body && body.started;
+                    refreshStatus.textContent = started ? 'Refresh started in the background…' : 'A refresh is already running.';
+                    showStatus(started ? 'Dataset refresh started.' : 'Dataset refresh already running.', 'ok');
+                    window.setTimeout(loadHealth, 3000);
+                } catch {
+                    showStatus('Could not reach the refresh API.', 'error');
+                } finally {
+                    refreshNow.disabled = false;
+                }
+            });
+
+            lookupForm.addEventListener('submit', async (event) => {
+                event.preventDefault();
+                const raw = lookupInput.value.trim();
+                const match = /^([a-z-]+):([A-Za-z0-9-]+)$/.exec(raw);
+                if (!match) {
+                    lookupResult.hidden = false;
+                    lookupResult.textContent = 'Use kind:value (e.g. mal:5114, imdb:tt1355642, tvdb:85249)';
+                    return;
+                }
+                const [, kind, value] = match;
+                lookupResult.hidden = false;
+                lookupResult.textContent = 'Looking up…';
+                try {
+                    const response = await fetch(
+                        basePath + '/v4/mappings/' + encodeURIComponent(kind.toLowerCase()) + '/' + encodeURIComponent(value) + '?include=episodes',
+                        { cache: 'no-store' }
+                    );
+                    const payload = await response.json().catch(() => ({ error: 'Invalid response' }));
+                    lookupResult.textContent = 'HTTP ' + response.status + '\n' + JSON.stringify(payload, null, 2);
+                } catch {
+                    lookupResult.textContent = 'Could not reach /v4/mappings.';
+                }
+            });
+
+            document.addEventListener('visibilitychange', () => {
+                if (!document.hidden) return;
+                for (const state of flows.values()) {
+                    if (!state.timer) continue;
+                    window.clearInterval(state.timer);
+                    state.timer = null;
+                    state.note = 'Polling paused while this tab is hidden. Use Check status to resume.';
+                }
+                renderProviders();
+            });
+
+            syncTokenUi();
+            renderProviders();
+            loadHealth();
+            if (token) {
+                loadSettings();
+                loadAccounts();
+            }
+        })();
+    </script>
+</body>
+
+</html>

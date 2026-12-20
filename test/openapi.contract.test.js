@@ -111,8 +111,12 @@ test('documented paths cover the core routes and stay valid', async () => {
     const declared = (item.get.parameters || []).filter((p) => p.in === 'path').map((p) => p.name);
     assert.deepEqual(declared, template, `${pathname} path parameters must match the template`);
     for (const parameter of item.get.parameters || []) {
-      assert.equal(parameter.in, 'path');
-      assert.equal(parameter.required, true);
+      if (parameter.in === 'path') {
+        assert.equal(parameter.required, true);
+      } else {
+        assert.equal(parameter.in, 'query');
+        assert.equal(parameter.required, false);
+      }
     }
     assert.ok(!pathname.includes(':'), `${pathname} must not keep Express parameter syntax`);
   }
@@ -131,12 +135,24 @@ test('/v4/mappings is documented although it is registered outside the v4 router
   assert.ok(operation, 'mapping route must be documented');
   assert.deepEqual(
     operation.get.parameters.map((p) => p.name),
-    ['kind', 'value']
+    ['kind', 'value', 'include']
   );
   for (const parameter of operation.get.parameters) {
-    assert.equal(parameter.in, 'path');
-    assert.equal(parameter.required, true);
+    if (parameter.name === 'include') {
+      assert.equal(parameter.in, 'query');
+      assert.equal(parameter.required, false);
+    } else {
+      assert.equal(parameter.in, 'path');
+      assert.equal(parameter.required, true);
+    }
   }
+
+  const animeMappings = spec.paths['/v4/anime/{id}/mappings'];
+  assert.ok(animeMappings, 'anime mappings route must be documented');
+  assert.deepEqual(
+    animeMappings.get.parameters.map((p) => p.name),
+    ['id']
+  );
 
   const mappingEnvelope = '#/components/schemas/MappingEnvelope';
   assert.equal(operation.get.responses['200'].content['application/json'].schema.$ref, mappingEnvelope);
@@ -155,7 +171,7 @@ test('/v4/mappings is documented although it is registered outside the v4 router
   const mapping = spec.components.schemas.Mapping;
   assert.deepEqual(
     Object.keys(mapping.properties).sort(),
-    ['ambiguous', 'candidates', 'kitsuId', 'malId', 'provenance']
+    ['ambiguous', 'candidates', 'episodes', 'kitsuId', 'malId', 'provenance']
   );
 });
 test('response envelopes and common errors match the real wire format', async () => {

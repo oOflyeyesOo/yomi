@@ -10,6 +10,8 @@
 const { toPreview, anilistPreview } = require('./mapping');
 const { state, startAddonRefresh, getAddonState } = require('./state');
 const { getJson } = require('./apiClient');
+const accounts = require('../accounts');
+const session = require('../linking/session');
 const { titleIdOf } = require('./ids');
 const { resolveTitleId, preferredPreview } = require('./resolution');
 const { loadMeta } = require('./meta');
@@ -194,6 +196,18 @@ function isTruthy(value) {
 // MAL's most explicit age rating ("Rx - Hentai" from the detail page).
 function isExplicitRating(rating) {
   return typeof rating === 'string' && /^rx\b/i.test(rating.trim());
+}
+
+// MAL's age-rating vocabulary: G, PG, PG-13, R, R+ and Rx (explicit). SFW
+// needs a recognized non-Rx value: a missing, empty or unknown rating cannot
+// prove a title is safe.
+const SFW_RATING = /^(PG-13|PG|G|R\+|R|Rx)(?![A-Za-z0-9])/i;
+
+/** True for a recognized MAL age rating that is not Rx. */
+function isSfwRating(rating) {
+  if (typeof rating !== 'string') return false;
+  const match = SFW_RATING.exec(rating.trim());
+  return Boolean(match) && match[1].toLowerCase() !== 'rx';
 }
 
 // Extras can arrive in the path (/catalog/.../genre=Action.json) and as plain
@@ -584,6 +598,174 @@ async function handleDiscoveryCatalog(res, catalog, ctx, extras, sfw) {
   return sendJson(res, 200, { metas }, CATALOG_CACHE);
 }
 
+const ACCOUNT_CATALOG_STATUS = {
+  'yomi-acct-watching': 'watching',
+  'yomi-acct-plan': 'plan',
+  'yomi-acct-completed': 'completed',
+  'yomi-acct-hold': 'hold',
+  'yomi-acct-dropped': 'dropped',
+};
+
+// Account catalogs fan out one /full enrichment per returned row on top of the
+// provider list call. One request gets a total budget (list + enrichment) and a
+// small worker pool, so a slow provider or a huge library cannot hold the
+// player; a deep skip only ever enriches the requested window.
+const ACCOUNT_CATALOG_DEADLINE_MS = intEnv('ACCOUNT_CATALOG_DEADLINE_MS', 4000, 50, 15000);
+const ACCOUNT_RESOLVE_WORKERS = 4;
+
+/** Positive safe integer from a number or a digit string, else null. */
+function positiveId(value) {
+  const number = typeof value === 'string' && /^\d+$/.test(value.trim()) ? Number.parseInt(value, 10) : value;
+  return Number.isSafeInteger(number) && number > 0 ? number : null;
+}
+
+/**
+ * Deterministic card for one account-list entry: no upstream work, so skip
+ * offsets stay stable across requests and deep skips stay cheap. Ids are
+ * validated into the spaces the addon can serve (mal/kitsu/anilist numbers,
+ * canonical tt imdb ids); a title-only entry keeps its display card with a
+ * deterministic synthetic id.
+ */
+function accountCard(item, ctx) {
+  if (!item || typeof item !== 'object') return null;
+  const malId = positiveId(item.malId);
+  const anilistId = positiveId(item.anilistId);
+  const kitsuId = positiveId(item.kitsuId);
+  const imdbId = typeof item.imdbId === 'string' && /^tt\d+$/.test(item.imdbId) ? item.imdbId : null;
+  const id = malId
+    ? `mal:${malId}`
+    : anilistId
+      ? `anilist:${anilistId}`
+      : imdbId || (kitsuId ? `kitsu:${kitsuId}` : null);
+  const title = typeof item.title === 'string' && item.title.trim() ? item.title.trim().slice(0, 200) : null;
+  if (!id && !title) return null;
+  const year = positiveId(item.year);
+  const poster = typeof item.poster === 'string' && /^https?:\/\//i.test(item.poster) ? item.poster : null;
+  return {
+    key: id || `title:${title}`,
+    malId,
+    fallback: {
+      id: id || `yomi-acct:${Buffer.from(title).toString('base64url').slice(0, 40)}`,
+      type: ctx.type,
+      name: title || id,
+      ...(poster ? { poster } : {}),
+      ...(year ? { releaseInfo: String(year) } : {}),
+    },
+  };
+}
+
+/** True while the capability handle still points at a linked account. */
+function accountStillLinked(handle) {
+  try {
+    const account = accounts.get(handle);
+    return Boolean(account) && account.status === 'linked';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * One account-catalog row. A MAL id is enriched through the same /full call
+ * the player would make; under SFW only a recognized non-Rx MAL rating is
+ * kept - explicit, missing, empty or unknown ratings are dropped. Other id
+ * spaces are already a complete card, but under SFW their rating is unknown,
+ * so they are dropped too.
+ */
+async function accountPreview(card, ctx, deadline) {
+  if (!card.malId) return ctx.sfw ? null : preferredPreview(state, card.fallback, ctx.preferences);
+  let full = null;
+  try {
+    const json = await boundedByDeadline(
+      (signal) => getJson(`/anime/${card.malId}/full`, { signal }),
+      deadline
+    );
+    full = json && json.data ? json.data : null;
+  } catch {
+    full = null;
+  }
+  if (full) {
+    if (ctx.sfw && !isSfwRating(full.rating)) return null;
+    const preview = toPreview(full, ctx.type, ctx.preferences);
+    if (preview) return preferredPreview(state, preview, ctx.preferences);
+  }
+  // No usable record (404, upstream error or deadline): keep the card by its
+  // usable mal id, except under SFW where the rating could not be verified.
+  return ctx.sfw ? null : preferredPreview(state, card.fallback, ctx.preferences);
+}
+
+/**
+ * Map `work` over `items` with at most `workers` calls in flight, preserving
+ * order. No new call starts once `deadline` (epoch ms) has passed.
+ */
+async function mapBounded(items, workers, deadline, work) {
+  const results = new Array(items.length).fill(null);
+  let next = 0;
+  const run = async () => {
+    while (next < items.length && Date.now() < deadline) {
+      const index = next;
+      next += 1;
+      results[index] = await work(items[index]);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(workers, items.length) }, run));
+  return results;
+}
+
+async function handleAccountCatalog(res, catalog, ctx, extras, preferences) {
+  // Capability URL: the opaque handle in the token authorizes read-only list
+  // access. Every answer - empty, partial or failed - is private to the user.
+  const sendPrivate = (body) => sendJson(res, 200, body, 'private, no-store');
+  const status = ACCOUNT_CATALOG_STATUS[catalog.id];
+  const handle = preferences && typeof preferences.account === 'string' ? preferences.account : null;
+  // Local exits first: no handle, an unknown status or a revoked account never
+  // reaches a provider.
+  if (!handle || !status || !accountStillLinked(handle)) return sendPrivate({ metas: [] });
+
+  // One budget covers the provider list call and the enrichment below.
+  const deadline = Date.now() + ACCOUNT_CATALOG_DEADLINE_MS;
+  let items;
+  try {
+    items = await boundedByDeadline(
+      (signal) => session.fetchLinkedList({ handle, status, signal }),
+      deadline
+    );
+  } catch {
+    return sendPrivate({ metas: [] });
+  }
+  if (!Array.isArray(items)) return sendPrivate({ metas: [] });
+  // The account may have been revoked while the provider call was in flight.
+  if (!accountStillLinked(handle)) return sendPrivate({ metas: [] });
+
+  try {
+    const cards = [];
+    const seen = new Set();
+    for (const item of items) {
+      const card = accountCard(item, ctx);
+      if (!card || seen.has(card.key)) continue;
+      seen.add(card.key);
+      cards.push(card);
+    }
+    const start = ctx.skip || 0;
+    const limit = ctx.windowSize || CATALOG_PAGE_SIZE;
+    // A deep skip slices directly: only the requested window is enriched.
+    const window = cards.slice(start, start + limit);
+    const previews = await mapBounded(window, ACCOUNT_RESOLVE_WORKERS, deadline, (card) =>
+      accountPreview(card, ctx, deadline)
+    );
+    const metas = [];
+    previews.forEach((preview, index) => {
+      if (preview) metas.push(preview);
+      // Past the deadline an unenriched non-SFW row is still a usable card.
+      else if (!ctx.sfw) metas.push(preferredPreview(state, window[index].fallback, ctx.preferences));
+    });
+    // Revocation can also happen during enrichment: never answer after it.
+    if (!accountStillLinked(handle)) return sendPrivate({ metas: [] });
+    return sendPrivate({ metas });
+  } catch {
+    return sendPrivate({ metas: [] });
+  }
+}
+
 /**
  * @param {object} [preferences] User preferences: { catalogs, sfw, pageSize,
  *   language, idPreference }. catalogs is the manifest whitelist, sfw wins
@@ -592,7 +774,10 @@ async function handleDiscoveryCatalog(res, catalog, ctx, extras, sfw) {
  */
 async function handleCatalog(res, requestedType, id, extraSegment, query, preferences) {
   const prefs = preferences && typeof preferences === 'object' ? preferences : {};
-  const catalog = CATALOGS.find((c) => c.id === id);
+  let catalog = CATALOGS.find((c) => c.id === id);
+  if (!catalog && Object.prototype.hasOwnProperty.call(ACCOUNT_CATALOG_STATUS, id)) {
+    catalog = { id, type: requestedType === 'movie' ? 'movie' : 'series' };
+  }
   if (!catalog || !catalogSelected(catalog, prefs)) return sendJson(res, 404, { metas: [] });
   // AIOStreams forwards type overrides for a known catalog id; echo the
   // requested type on every preview instead of the manifest one.
@@ -608,6 +793,9 @@ async function handleCatalog(res, requestedType, id, extraSegment, query, prefer
   };
 
   try {
+    if (Object.prototype.hasOwnProperty.call(ACCOUNT_CATALOG_STATUS, catalog.id)) {
+      return await handleAccountCatalog(res, catalog, ctx, extras, prefs);
+    }
     if (catalog.discovery) {
       return await handleDiscoveryCatalog(res, catalog, ctx, extras, sfw);
     }
@@ -641,30 +829,102 @@ async function handleCatalog(res, requestedType, id, extraSegment, query, prefer
   }
 }
 
+function intEnv(name, fallback, min, max) {
+  const value = Number.parseInt(process.env[name], 10);
+  if (!Number.isInteger(value)) return fallback;
+  return Math.min(Math.max(value, min), max);
+}
+
+// Last Videos resolves library ids one at a time, and each id can fan out to
+// Kitsu + Yuna + this process's own /v4 API. One request gets an overall
+// budget and a bounded scan, so a cold upstream or a huge library cannot hold
+// the player for minutes; ids resolved before the budget is spent are
+// returned as partial rows. Both are env-tunable (read at load time).
+const LAST_VIDEOS_DEADLINE_MS = intEnv('LAST_VIDEOS_DEADLINE_MS', 4000, 50, 15000);
+const LAST_VIDEOS_MAX_SCAN = intEnv('LAST_VIDEOS_MAX_SCAN', 30, 1, 100);
+
+/** Numeric Kitsu id of a canonical kitsu: title id, else null. */
+function kitsuIdOf(titleId) {
+  if (typeof titleId !== 'string' || !titleId.startsWith('kitsu:')) return null;
+  const id = Number.parseInt(titleId.slice('kitsu:'.length), 10);
+  return Number.isSafeInteger(id) && id > 0 ? id : null;
+}
+
+/**
+ * Resolve one title id under the process-wide live Kitsu cap shared with
+ * resolveKitsuEntries. A local crosswalk answer (unique or ambiguous) never
+ * takes a slot; when every slot is busy the id is left unresolved instead of
+ * queuing more upstream work. A slot stays held until the resolution settles,
+ * not until its caller stops waiting.
+ */
+async function resolveWithKitsuSlots(titleId) {
+  const kitsuId = kitsuIdOf(titleId);
+  if (kitsuId === null || localKitsuHit(kitsuId)) return resolveTitleId(state, titleId);
+  if (liveKitsuResolutions >= KITSU_RESOLVE_WORKERS) return null;
+  liveKitsuResolutions += 1;
+  try {
+    return await resolveTitleId(state, titleId);
+  } finally {
+    liveKitsuResolutions -= 1;
+  }
+}
+
+/**
+ * Wait for `work(signal)` at most until `deadline` (epoch ms). On timeout this
+ * resolves to null - never the abort Event - and aborts `signal` so in-flight
+ * upstream work can be cancelled; the timer is cleared as soon as the race
+ * settles, so a fast item leaves nothing behind. The underlying work is not
+ * otherwise stopped: its own upstream timeouts bound it.
+ */
+function boundedByDeadline(work, deadline) {
+  const remaining = deadline - Date.now();
+  if (remaining <= 0) return Promise.resolve(null);
+  const controller = new AbortController();
+  let timer;
+  const timeout = new Promise((resolve) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      resolve(null);
+    }, remaining);
+    // A pending race must never keep the process alive.
+    if (typeof timer.unref === 'function') timer.unref();
+  });
+  return Promise.race([work(controller.signal), timeout]).finally(() => clearTimeout(timer));
+}
+
+/** One Last Videos row: resolve the id, load the MAL record, map a preview. */
+async function resolveLastVideo(titleId, ctx, deadline, signal) {
+  try {
+    const resolved = await resolveWithKitsuSlots(titleId);
+    // A broader id shared by several MAL entries has no single winner.
+    if (!resolved || resolved.ambiguous || !resolved.malId) return null;
+    // Never start the self-call once the request budget is spent.
+    if (Date.now() >= deadline) return null;
+    // The deadline's signal cancels this self-call when the request stops
+    // waiting, instead of letting it run to its own upstream timeout.
+    const { data: full } = await getJson(`/anime/${resolved.malId}/full`, { signal });
+    // SFW must not surface explicit titles from the user's library.
+    if (ctx.sfw && isExplicitRating(full && full.rating)) return null;
+    const preview = toPreview(full, ctx.type, ctx.preferences);
+    if (!preview) return null;
+    preview.id = titleId;
+    return preview;
+  } catch {
+    // One stale library id must not break the whole resume row.
+    return null;
+  }
+}
+
 async function handleLastVideos(res, lastVideosIds, ctx) {
   const titleIds = [...new Set(String(lastVideosIds).split(',').map(titleIdOf).filter(Boolean))];
+  const deadline = Date.now() + LAST_VIDEOS_DEADLINE_MS;
   // skip counts resolved previews, so a stale library id does not shift the
-  // following pages; the scan is bounded by collectResolved's maxScan.
+  // following pages; the scan is bounded so a huge library cannot fan out,
+  // and past the deadline the partial rows are returned instead of failing.
   const metas = await collectResolved(
     titleIds,
-    async (titleId) => {
-      try {
-        const resolved = await resolveTitleId(state, titleId);
-        // A broader id shared by several MAL entries has no single winner.
-        if (!resolved || resolved.ambiguous || !resolved.malId) return null;
-        const { data: full } = await getJson(`/anime/${resolved.malId}/full`);
-        // SFW must not surface explicit titles from the user's library.
-        if (ctx.sfw && isExplicitRating(full && full.rating)) return null;
-        const preview = toPreview(full, ctx.type, ctx.preferences);
-        if (!preview) return null;
-        preview.id = titleId;
-        return preview;
-      } catch {
-        // One stale library id must not break the whole resume row.
-        return null;
-      }
-    },
-    { skip: ctx.skip, pageSize: ctx.windowSize }
+    (titleId) => boundedByDeadline((signal) => resolveLastVideo(titleId, ctx, deadline, signal), deadline),
+    { skip: ctx.skip, pageSize: ctx.windowSize, maxScan: LAST_VIDEOS_MAX_SCAN, deadline }
   );
   // The response reflects the user's private library: never cache it.
   return sendJson(res, 200, { metas }, 'private, no-store');

@@ -333,13 +333,27 @@ function resolveFromEpisodeIndex(state, kind, value) {
   return candidates.length === 1 ? resolvedResult(candidates[0], null, 'episode-index', candidates) : null;
 }
 
+function resolveFromStore(state, kind, value) {
+  if (kind !== 'tvdb' && kind !== 'tmdb') return null;
+  const store = state && state.mappingStore;
+  if (!store || typeof store.lookupIds !== 'function') return null;
+  try {
+    const candidates = malIdsFromIndexValue(store.lookupIds(kind, value));
+    if (candidates.length > 1) return ambiguousResult('anibridge', candidates);
+    return candidates.length === 1 ? resolvedResult(candidates[0], null, 'anibridge', candidates) : null;
+  } catch {
+    return null;
+  }
+}
+
 // Precedence: authoritative crosswalk, then explicit operator mappings, then
-// the automated AniBridge indexes.
+// the automated AniBridge indexes (in-memory view, optional store, episode index).
 function resolveBroader(state, kind, value) {
   return (
     resolveFromCrosswalk(state, kind, value) ||
     resolveFromLocalMappings(state, kind, value) ||
     resolveFromIdIndex(state, kind, value) ||
+    resolveFromStore(state, kind, value) ||
     (kind === 'tvdb' || kind === 'tmdb' ? resolveFromEpisodeIndex(state, kind, value) : null)
   );
 }

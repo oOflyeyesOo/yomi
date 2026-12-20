@@ -20,13 +20,26 @@ function isTimeout(err) {
   return err?.name === 'TimeoutError' || err?.cause?.name === 'TimeoutError';
 }
 
-async function getJson(pathname) {
+/**
+ * GET `pathname` from the Yomi API and parse the JSON body.
+ * @param {string} pathname
+ * @param {{signal?: AbortSignal}} [options] Optional caller signal (e.g. a
+ *   request deadline), combined with the fixed upstream timeout.
+ */
+async function getJson(pathname, { signal } = {}) {
+  // A caller deadline that already fired means no request can still be useful:
+  // fail like a timeout instead of opening a connection only to abort it.
+  if (signal && signal.aborted) throw new Error('Yomi request timed out');
   const headers = { accept: 'application/json' };
   if (IS_INTERNAL) headers['x-yomi-internal'] = INTERNAL_TOKEN;
+  // The caller's abort cancels work that can no longer be used; it never
+  // extends or replaces the fixed upstream budget.
+  const timeout = AbortSignal.timeout(UPSTREAM_TIMEOUT_MS);
+  const bounded = signal ? AbortSignal.any([timeout, signal]) : timeout;
   let res;
   try {
     res = await fetch(`${BASE_URL}${pathname}`, {
-      signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+      signal: bounded,
       headers,
       // Redirects on the trusted loopback call could carry the token to a
       // different origin, so they are an error there; a configured base is an
@@ -35,8 +48,10 @@ async function getJson(pathname) {
     });
   } catch (err) {
     // fetch errors embed the target URL in their cause chain, so they are
-    // replaced instead of forwarded.
-    throw new Error(isTimeout(err) ? 'Yomi request timed out' : 'Yomi request failed');
+    // replaced instead of forwarded. A caller abort (deadline) reads as a
+    // timeout: that is why the caller stopped waiting.
+    const timedOut = isTimeout(err) || Boolean(signal && signal.aborted);
+    throw new Error(timedOut ? 'Yomi request timed out' : 'Yomi request failed');
   }
   if (!res.ok) {
     const err = new Error(`Yomi request failed -> ${res.status}`);

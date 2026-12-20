@@ -16,17 +16,81 @@ const { createTtlCache } = require('../lib/ttlCache');
 const KITSU_BASE_URL = (process.env.KITSU_BASE_URL || 'https://kitsu.app/api/edge').replace(/\/+$/, '');
 const ANILIST_URL = process.env.ANILIST_URL || 'https://graphql.anilist.co';
 const YUNA_BASE_URL = (process.env.YUNA_BASE_URL || 'https://relations.yuna.moe/api/v2').replace(/\/+$/, '');
-const LUMIERE_API_BASE = (process.env.LUMIERE_API_BASE || '').replace(/\/+$/, '');
 const LUMIERE_TIMEOUT_MS = 1500;
 // Artwork is optional: never let it cost more than one second of a meta.
 const ANILIST_BANNER_TIMEOUT_MS = intEnv('ANILIST_BANNER_TIMEOUT_MS', 1000, 50, 1000);
-const FANART_API_KEY = process.env.FANART_APIKEY || '';
 const FANART_API_BASE = (process.env.FANART_API_BASE || 'https://webservice.fanart.tv/v3').replace(/\/+$/, '');
 const TIMEOUT_MS = 8000;
+
+// Absolute http(s) base without embedded credentials or a query/fragment:
+// the value is user input, and anything secret it carries must not be
+// forwarded to the search URL.
+function normalizeApiBase(value) {
+  const raw = typeof value === 'string' ? value.trim() : '';
+  if (!raw) return '';
+  try {
+    const url = new URL(raw);
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return '';
+    if (url.username || url.password) return '';
+    return `${url.origin}${url.pathname}`.replace(/\/+$/, '');
+  } catch {
+    return '';
+  }
+}
+
+// Read at call time: the stored setting (the value /health reports) wins
+// over the environment, and an invalid stored value falls back to it.
+function lumiereApiBase() {
+  return (
+    normalizeApiBase(configuredValue('lumiere:apiBase', '')) ||
+    normalizeApiBase(process.env.LUMIERE_API_BASE)
+  );
+}
+
+/** True when a validated Lumiere base is configured (stored or env). */
+function isLumiereConfigured() {
+  return Boolean(lumiereApiBase());
+}
+
+// A stored value (encrypted SQLite settings) wins over the environment. An
+// unavailable store - locked database, missing master key - falls back to
+// the env value: provider credentials must never break meta.
+function configuredValue(name, envValue) {
+  const fallback = typeof envValue === 'string' ? envValue : '';
+  try {
+    const settings = require('../settings');
+    const value = settings.resolve(name, fallback).value;
+    return typeof value === 'string' ? value : '';
+  } catch {
+    return fallback;
+  }
+}
+
+function fanartApiKey() {
+  return configuredValue('fanart:apiKey', process.env.FANART_APIKEY);
+}
+
+function tmdbToken() {
+  return configuredValue('tmdb:token', process.env.TMDB_TOKEN);
+}
+
+function tvdbApiKey() {
+  return configuredValue('tvdb:apiKey', process.env.TVDB_APIKEY);
+}
 
 const MINUTE_MS = 60 * 1000;
 const HOUR_MS = 60 * MINUTE_MS;
 const DAY_MS = 24 * HOUR_MS;
+
+const TMDB_API_BASE = (process.env.TMDB_API_BASE || 'https://api.themoviedb.org/3').replace(/\/+$/, '');
+const TVDB_API_BASE = (process.env.TVDB_API_BASE || 'https://api4.thetvdb.com/v4').replace(/\/+$/, '');
+// TheTVDB bearer tokens last months; refresh well before they expire.
+const TVDB_TOKEN_TTL_MS = 25 * DAY_MS;
+// Artwork only ever comes from the providers' own image hosts: TMDB has one
+// fixed host, TheTVDB artwork lives on its CDN allowlist.
+const TMDB_IMAGE_BASE = 'https://image.tmdb.org/t/p/w1280';
+const TMDB_BACKDROP_PATH = /^\/[A-Za-z0-9_-]+\.(?:jpe?g|png|webp)$/;
+const TVDB_ARTWORK_HOSTS = new Set(['artworks.thetvdb.com']);
 
 function intEnv(name, fallback, min = 1, max = Number.MAX_SAFE_INTEGER) {
   const value = Number.parseInt(process.env[name], 10);
@@ -53,6 +117,8 @@ const caches = {
   kitsuCatalog: createTtlCache({ maxSize: 200, defaultTtlMs: 30 * MINUTE_MS, negativeTtlMs: 2 * MINUTE_MS }),
   lumiere: createTtlCache({ maxSize: 10000, defaultTtlMs: DAY_MS, negativeTtlMs: 30 * MINUTE_MS }),
   logo: createTtlCache({ maxSize: 10000, defaultTtlMs: 7 * DAY_MS, negativeTtlMs: HOUR_MS }),
+  tmdbFind: createTtlCache({ maxSize: 1000, defaultTtlMs: DAY_MS, negativeTtlMs: 30 * MINUTE_MS }),
+  tvdbPoster: createTtlCache({ maxSize: 1000, defaultTtlMs: 7 * DAY_MS, negativeTtlMs: HOUR_MS }),
 };
 
 const KITSU_JSON_HEADERS = { accept: 'application/vnd.api+json' };
@@ -62,6 +128,8 @@ async function fetchJson(url, options = {}) {
   const signal = options.signal ? AbortSignal.any([timeout, options.signal]) : timeout;
   const res = await fetch(url, {
     ...options,
+    // Provider redirects could carry a request to another origin: reject them.
+    redirect: 'error',
     signal,
     headers: { accept: 'application/json', ...(options.headers || {}) },
   });
@@ -105,6 +173,14 @@ function safeHttpsUrl(value) {
   } catch {
     return null;
   }
+}
+
+/** Artwork URL that is https and never carries a provider key. */
+function safeArtworkUrl(value, secret) {
+  const url = safeHttpsUrl(value);
+  if (!url) return null;
+  if (secret && url.includes(secret)) return null;
+  return url;
 }
 
 const isNegativeRelations = (value) => !value || Object.keys(value).length === 0;
@@ -428,9 +504,10 @@ function pickImdbCandidate(candidates, year, titleType) {
   return unique.size === 1 ? [...unique.values()][0].tconst : null;
 }
 
-async function searchLumiere(query) {
-  const res = await fetch(`${LUMIERE_API_BASE}/search?query=${encodeURIComponent(query)}`, {
+async function searchLumiere(base, query) {
+  const res = await fetch(`${base}/search?query=${encodeURIComponent(query)}`, {
     // Lumiere is local: fail fast instead of the 8s upstream timeout.
+    redirect: 'error',
     signal: AbortSignal.timeout(LUMIERE_TIMEOUT_MS),
     headers: { accept: 'application/json' },
   });
@@ -450,7 +527,8 @@ async function searchLumiere(query) {
  * rejects candidates of the wrong kind. Exact normalized title only.
  */
 async function findImdbIdByTitle(title, year, options = {}) {
-  if (!LUMIERE_API_BASE || !title) return null;
+  const base = lumiereApiBase();
+  if (!base || !title) return null;
   const wanted = normalizeTitle(title);
   if (!wanted) return null;
   const yearKey = Number.isInteger(year) ? year : null;
@@ -466,12 +544,14 @@ async function findImdbIdByTitle(title, year, options = {}) {
     if (alternates.length >= LUMIERE_MAX_ALTERNATE_TITLES) break;
   }
   const accepted = new Set([wanted, ...alternates.map((a) => a.normalized)]);
-  const cacheKey = `${wanted}|${yearKey === null ? '' : yearKey}|${titleType || ''}|${alternates.map((a) => a.normalized).join('|')}`;
+  // The base is part of the key: a changed setting must take effect at once
+  // instead of serving a negative cached against the previous endpoint.
+  const cacheKey = `${base}|${wanted}|${yearKey === null ? '' : yearKey}|${titleType || ''}|${alternates.map((a) => a.normalized).join('|')}`;
   try {
     return await caches.lumiere.getOrLoad(cacheKey, async () => {
       const candidates = new Map();
       for (const query of [title, ...alternates.map((a) => a.query)]) {
-        for (const item of await searchLumiere(query)) {
+        for (const item of await searchLumiere(base, query)) {
           if (!item || typeof item.tconst !== 'string' || !/^tt\d+$/.test(item.tconst)) continue;
           if (!candidateTitles(item).some((name) => accepted.has(name))) continue;
           candidates.set(item.tconst, item);
@@ -576,12 +656,16 @@ async function getKitsuCatalog(kind, page, sfw = false) {
 }
 
 async function findLogoByTvdbId(tvdbId) {
-  if (!FANART_API_KEY || !Number.isInteger(tvdbId) || tvdbId <= 0) return null;
+  const apiKey = fanartApiKey();
+  if (!apiKey || !Number.isInteger(tvdbId) || tvdbId <= 0) return null;
   try {
     return await caches.logo.getOrLoad(String(tvdbId), async () => {
-      const res = await fetch(`${FANART_API_BASE}/tv/${tvdbId}?api_key=${FANART_API_KEY}`, {
+      // The key travels in a header, never in the URL, so it cannot leak
+      // through request logs or error messages that embed the URL.
+      const res = await fetch(`${FANART_API_BASE}/tv/${tvdbId}`, {
+        redirect: 'error',
         signal: AbortSignal.timeout(3000),
-        headers: { accept: 'application/json' },
+        headers: { accept: 'application/json', 'api-key': apiKey },
       });
       if (res.status === 404) return null; // definitive miss: cache it negative
       if (!res.ok) {
@@ -592,10 +676,196 @@ async function findLogoByTvdbId(tvdbId) {
       const json = await res.json();
       const logos = json && Array.isArray(json.clearlogo) ? json.clearlogo : [];
       const pick = logos.find((l) => l && l.lang === 'en' && l.url) || logos.find((l) => l && l.url) || null;
-      return pick ? pick.url : null;
+      return pick ? safeArtworkUrl(pick.url, apiKey) : null;
     });
   } catch (err) {
     warnProvider('fanart logo', err);
+    return null;
+  }
+}
+
+// --- Optional TMDB / TheTVDB credentials -----------------------------------
+// Both providers are user-keyed: with no key every helper returns null before
+// any fetch, and a key only ever travels in a header or a POST body.
+
+/** Fixed TMDB image URL from a validated relative backdrop path, or null. */
+function tmdbBackdropUrl(value) {
+  const path = typeof value === 'string' ? value.trim() : '';
+  if (!TMDB_BACKDROP_PATH.test(path)) return null;
+  return `${TMDB_IMAGE_BASE}${path}`;
+}
+
+function parseTmdbFind(json, titleType) {
+  const movies = Array.isArray(json && json.movie_results) ? json.movie_results : [];
+  const shows = Array.isArray(json && json.tv_results) ? json.tv_results : [];
+  const movie = movies.find((entry) => entry && intOrNull(entry.id));
+  const show = shows.find((entry) => entry && intOrNull(entry.id));
+  // Anime is usually a series, so a TV match wins by default; a caller that
+  // knows the kind only accepts that kind, so a movie can never supply a
+  // series backdrop (or the reverse).
+  const pick = titleType === 'movie' ? movie : titleType === 'series' ? show : show || movie;
+  if (!pick) return null;
+  const isShow = pick === show;
+  const date = isShow ? pick.first_air_date : pick.release_date;
+  return {
+    tmdbId: intOrNull(pick.id),
+    mediaType: isShow ? 'tv' : 'movie',
+    title: (isShow ? pick.name || pick.original_name : pick.title || pick.original_title) || null,
+    year: date ? Number.parseInt(String(date).slice(0, 4), 10) || null : null,
+    // Only the validated relative path, rebased on the fixed image host.
+    backdrop: tmdbBackdropUrl(pick.backdrop_path),
+  };
+}
+
+/**
+ * IMDb id -> { tmdbId, mediaType, title, year, backdrop } via TMDB find, or
+ * null. `options.titleType` ('movie' | 'series') restricts the match to that
+ * kind. Answers are cached with a TTL and single-flight.
+ */
+async function tmdbFindByImdb(imdbId, options = {}) {
+  const id = String(imdbId || '').trim();
+  if (!/^tt\d+$/.test(id)) return null;
+  if (!tmdbToken()) return null;
+  const titleType =
+    options.titleType === 'movie' || options.titleType === 'series' ? options.titleType : null;
+  try {
+    const json = await caches.tmdbFind.getOrLoad(id, () =>
+      fetchJson(`${TMDB_API_BASE}/find/${id}?external_source=imdb_id`, {
+        // The token travels in a header, never in the URL.
+        headers: { authorization: `Bearer ${tmdbToken()}` },
+      })
+    );
+    return parseTmdbFind(json, titleType);
+  } catch (err) {
+    warnProvider('tmdb find', err);
+    return null;
+  }
+}
+
+// In-memory TheTVDB session: one bearer token per API key, shared by all
+// callers. Tokens are never logged and never placed in a URL.
+let tvdbAuth = null; // { apiKey, token, expiresAt }
+let tvdbLoginPromise = null; // { apiKey, promise }
+
+async function requestTvdbLogin(apiKey) {
+  try {
+    const res = await fetch(`${TVDB_API_BASE}/login`, {
+      method: 'POST',
+      redirect: 'error',
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+      headers: { accept: 'application/json', 'content-type': 'application/json' },
+      // The key is a POST body field: never a URL, never a log line.
+      body: JSON.stringify({ apikey: apiKey }),
+    });
+    if (!res.ok) {
+      const err = new Error('tvdb login failed');
+      err.status = res.status;
+      throw err;
+    }
+    const json = await res.json();
+    const token = json && json.data && typeof json.data.token === 'string' ? json.data.token : '';
+    if (!token) return null;
+    tvdbAuth = { apiKey, token, expiresAt: Date.now() + TVDB_TOKEN_TTL_MS };
+    return token;
+  } catch (err) {
+    warnProvider('tvdb login', err);
+    return null;
+  }
+}
+
+/**
+ * Cached TheTVDB bearer token, or null without a configured key. `staleToken`
+ * is a token a caller just got a 401 for: it is dropped only while it is
+ * still the cached one, so concurrent 401s share a single refetch.
+ */
+async function tvdbLogin(staleToken) {
+  const apiKey = tvdbApiKey();
+  if (!apiKey) return null;
+  if (staleToken !== undefined && tvdbAuth && tvdbAuth.token === staleToken) tvdbAuth = null;
+  if (tvdbAuth && tvdbAuth.apiKey === apiKey && Date.now() < tvdbAuth.expiresAt) return tvdbAuth.token;
+  if (!tvdbLoginPromise || tvdbLoginPromise.apiKey !== apiKey) {
+    const promise = requestTvdbLogin(apiKey);
+    tvdbLoginPromise = { apiKey, promise };
+    promise.finally(() => {
+      if (tvdbLoginPromise && tvdbLoginPromise.promise === promise) tvdbLoginPromise = null;
+    });
+  }
+  return tvdbLoginPromise.promise;
+}
+
+/** Only relative v4 API paths: an absolute URL would send the token elsewhere. */
+function tvdbRelativePath(value) {
+  const target = String(value || '').trim().replace(/^\/+/, '');
+  if (!target || /^[a-z][a-z0-9+.-]*:/i.test(target)) return null;
+  if (target.split(/[/?#]/).some((segment) => segment === '..' || segment === '.')) return null;
+  return target;
+}
+
+function tvdbRequest(target, token) {
+  return fetch(`${TVDB_API_BASE}/${target}`, {
+    redirect: 'error',
+    signal: AbortSignal.timeout(TIMEOUT_MS),
+    // The token travels in a header, never in the URL.
+    headers: { accept: 'application/json', authorization: `Bearer ${token}` },
+  });
+}
+
+/** GET a TheTVDB v4 path (e.g. 'series/123'), retrying once after a 401. */
+async function tvdbFetch(path) {
+  const target = tvdbRelativePath(path);
+  if (!target) return null;
+  try {
+    let token = await tvdbLogin();
+    if (!token) return null;
+    let res = await tvdbRequest(target, token);
+    if (res.status === 401) {
+      token = await tvdbLogin(token);
+      if (!token) return null;
+      res = await tvdbRequest(target, token);
+    }
+    if (!res.ok) {
+      const err = new Error('tvdb request failed');
+      err.status = res.status;
+      throw err;
+    }
+    return await res.json();
+  } catch (err) {
+    warnProvider('tvdb fetch', err);
+    return null;
+  }
+}
+
+/** https artwork URL on an allowlisted TheTVDB host, or null. */
+function safeTvdbArtworkUrl(value) {
+  if (typeof value !== 'string' || !value.trim()) return null;
+  try {
+    const url = new URL(value.trim());
+    if (url.protocol !== 'https:') return null;
+    if (url.username || url.password) return null;
+    if (!TVDB_ARTWORK_HOSTS.has(url.hostname.toLowerCase())) return null;
+    // Drop any query/fragment a provider payload might carry.
+    return `${url.origin}${url.pathname}`;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Series poster from TheTVDB when Yomi has none. Only with a configured key
+ * and a verified tvdb id; cached with a TTL and single-flight, and only an
+ * https artwork URL on an allowlisted host is returned.
+ */
+async function findTvdbPoster(tvdbId) {
+  const id = intOrNull(tvdbId);
+  if (!id || !tvdbApiKey()) return null;
+  try {
+    return await caches.tvdbPoster.getOrLoad(String(id), async () => {
+      const json = await tvdbFetch(`series/${id}`);
+      const image = json && json.data && json.data.image;
+      return safeTvdbArtworkUrl(image);
+    });
+  } catch (err) {
+    warnProvider('tvdb poster', err);
     return null;
   }
 }
@@ -637,6 +907,10 @@ const __test = {
   resetCaches() {
     for (const cache of Object.values(caches)) cache.clear();
   },
+  resetProviderAuth() {
+    tvdbAuth = null;
+    tvdbLoginPromise = null;
+  },
 };
 
 module.exports = {
@@ -650,6 +924,11 @@ module.exports = {
   findImdbIdByTitle,
   getKitsuCatalog,
   findLogoByTvdbId,
+  tmdbFindByImdb,
+  tvdbLogin,
+  tvdbFetch,
+  findTvdbPoster,
+  isLumiereConfigured,
   extractEpisodeData,
   getEpisodeData,
   getAnilistBanner,

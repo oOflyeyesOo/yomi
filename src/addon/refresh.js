@@ -21,11 +21,7 @@ const path = require('node:path');
 const { loadCrosswalk } = require('./crosswalk');
 const { getKitsuCatalog } = require('./external');
 const { createAliasIndex } = require('./aliasIndex');
-
-const DATA_DIR = process.env.ANIME_META_DATA_DIR
-  || path.dirname(process.env.DB_PATH && process.env.DB_PATH !== ':memory:'
-    ? process.env.DB_PATH
-    : path.join(__dirname, '..', '..', 'data', 'cache.db'));
+const { ANIME_META_DATA_DIR: DATA_DIR } = require('../config');
 const FRIBB_REF_DEFAULT = 'aeaaf9b5b1647be4aa20541b669c017d127d22a8';
 const OTAKU_REF_DEFAULT = '58f5e5799c3513fc047f308ce54c9c5435befed9';
 const STALE_MS = 20 * 60 * 60 * 1000;
@@ -323,12 +319,18 @@ function makeEpisodeLookup(index, malId, imdbId) {
   if (!entry || !Array.isArray(entry.ranges)) return () => null;
   return (absoluteEpisode) => {
     if (!Number.isInteger(absoluteEpisode)) return null;
+    let match = null;
     for (const r of entry.ranges) {
-      if (absoluteEpisode >= r.a && absoluteEpisode <= r.b) {
-        return { imdbId: imdbId || null, imdbSeason: r.s, imdbEpisode: absoluteEpisode + r.o };
+      if (absoluteEpisode < r.a || absoluteEpisode > r.b) continue;
+      const candidate = { imdbId: imdbId || null, imdbSeason: r.s, imdbEpisode: absoluteEpisode + r.o };
+      if (!match) {
+        match = candidate;
+      } else if (match.imdbSeason !== candidate.imdbSeason || match.imdbEpisode !== candidate.imdbEpisode) {
+        // Overlapping ranges disagree: stay ambiguous instead of guessing.
+        return null;
       }
     }
-    return null;
+    return match;
   };
 }
 
@@ -389,10 +391,68 @@ function errorLabel(err) {
   return 'request failed';
 }
 
+// Node's fetch reports a rejected redirect as TypeError('fetch failed')
+// whose cause says the redirect was unexpected. Network failures are fetch
+// TypeErrors too, so match the cause text rather than the class alone.
+function isRedirectRejection(err) {
+  return (
+    err instanceof TypeError &&
+    !err.status &&
+    err.cause instanceof Error &&
+    /redirect/i.test(String(err.cause.message))
+  );
+}
+
+// The AniBridge mappings dataset is only published as a GitHub release
+// asset, and GitHub answers that download with a single 302 to its asset
+// CDN. Follow exactly that hop, only for the pinned official v3 asset URL,
+// and only to the exact HTTPS CDN host: never to another origin, with
+// credentials, a non-default port, or a second redirect. The pin fails
+// closed for any other tag until it is deliberately updated. The signed CDN
+// URL is untrusted input: it is requested but never logged or put into an
+// error.
+const ANIBRIDGE_MAPPINGS_PATH =
+  /^\/anibridge\/anibridge-mappings\/releases\/download\/v3\/mappings\.min\.json$/;
+const ANIBRIDGE_ASSET_HOST = 'release-assets.githubusercontent.com';
+
+function parseHttpsUrl(value) {
+  let url;
+  try {
+    url = new URL(String(value));
+  } catch {
+    return null;
+  }
+  return url.protocol === 'https:' ? url : null;
+}
+
+function isOfficialAnibridgeMappingsUrl(value) {
+  const url = parseHttpsUrl(value);
+  return Boolean(
+    url &&
+      url.hostname === 'github.com' &&
+      !url.port &&
+      !url.username &&
+      !url.password &&
+      !url.search &&
+      !url.hash &&
+      ANIBRIDGE_MAPPINGS_PATH.test(url.pathname)
+  );
+}
+
+function anibridgeReleaseHop(sourceUrl, location) {
+  if (!isOfficialAnibridgeMappingsUrl(sourceUrl)) return null;
+  const target = parseHttpsUrl(location);
+  if (!target || target.hostname !== ANIBRIDGE_ASSET_HOST || target.port || target.username || target.password) {
+    return null;
+  }
+  return target.href;
+}
+
 // Fetch JSON with bounded retries for transient failures (network errors,
 // 5xx, 429). Client errors (404, ...) fail immediately: retrying cannot fix
 // them and hides the real cause.
 async function fetchJson(url, timeoutMs, options = {}) {
+  const hop = typeof options.hop === 'function' ? options.hop : null;
   const attempts =
     Number.isInteger(options.attempts) && options.attempts > 0 ? options.attempts : FETCH_ATTEMPTS;
   const retryDelayMs = Number.isInteger(options.retryDelayMs) ? options.retryDelayMs : RETRY_DELAY_MS;
@@ -401,10 +461,33 @@ async function fetchJson(url, timeoutMs, options = {}) {
   for (let attempt = 1; attempt <= attempts; attempt++) {
     let requestedWaitMs = 0;
     try {
-      const res = await fetch(url, {
-        signal: AbortSignal.timeout(timeoutMs),
+      // One timeout budget covers both legs of an approved hop.
+      const signal = AbortSignal.timeout(timeoutMs);
+      let res = await fetch(url, {
+        // Dataset URLs are fixed upstreams: a redirect is an error, never a
+        // reason to follow the request to another origin. The AniBridge
+        // release asset is the one approved exception: its hop is inspected
+        // and validated instead of being followed blindly.
+        redirect: hop ? 'manual' : 'error',
+        signal,
         headers: { accept: 'application/json' },
       });
+      if (hop && res.status >= 300 && res.status < 400) {
+        const location =
+          res.headers && typeof res.headers.get === 'function' ? res.headers.get('location') : null;
+        const nextUrl = hop(url, location);
+        if (!nextUrl) {
+          const rejected = new Error('unexpected redirect');
+          rejected.retryable = false;
+          throw rejected;
+        }
+        res = await fetch(nextUrl, {
+          // Exactly one hop: the asset CDN response must never redirect.
+          redirect: 'error',
+          signal,
+          headers: { accept: 'application/json' },
+        });
+      }
       if (res.ok) {
         try {
           return await res.json();
@@ -434,6 +517,9 @@ async function fetchJson(url, timeoutMs, options = {}) {
     } catch (err) {
       if (err && err.retryable === false) throw err;
       if (err && err.status && err.status < 500 && err.status !== 429) throw err;
+      // A rejected redirect is deterministic: retry only real transient
+      // failures (the fixed error label is unchanged either way).
+      if (isRedirectRejection(err)) throw err;
       lastError = err;
     }
     if (attempt < attempts) await wait(Math.max(retryDelayMs * attempt, requestedWaitMs));
@@ -494,10 +580,12 @@ async function runRefresh(callbacks = {}) {
     try {
       const otakuRes = await fetch(
         `https://raw.githubusercontent.com/Goldenfreddy0703/Otaku-Mappings/${otakuRef}/anime_mappings.db`,
-        { signal: AbortSignal.timeout(60000) }
+        { redirect: 'error', signal: AbortSignal.timeout(60000) }
       );
       if (!otakuRes.ok) throw new Error(`otaku db HTTP ${otakuRes.status}`);
-      const tmpDb = path.join(DATA_DIR, '.otaku-tmp.db');
+      // Unique per run: a shared fixed name lets concurrent refreshes
+      // overwrite and delete each other's temp database.
+      const tmpDb = path.join(DATA_DIR, `.otaku-tmp.${process.pid}.${Date.now()}.${++tmpWriteSeq}.db`);
       fs.writeFileSync(tmpDb, Buffer.from(await otakuRes.arrayBuffer()));
       try {
         const { DatabaseSync } = require('node:sqlite');
@@ -563,17 +651,62 @@ async function runRefresh(callbacks = {}) {
         ? release.assets.find((a) => a && a.name === 'mappings.min.json')
         : null;
     if (!asset || !asset.browser_download_url) throw new Error('mappings.min.json asset not found');
-    const mappings = await fetchJson(asset.browser_download_url, 60000);
-    const parsed = parseAnibridgeMappings(mappings);
-    const index = episodeIndexFromParsed(parsed);
-    if (!Object.keys(index).length) throw new Error('empty anibridge index from upstream');
-    const idIndex = idIndexFromParsed(parsed);
-    writeJsonAtomic(path.join(DATA_DIR, 'anibridge-ids.json'), idIndex);
-    writeJsonAtomic(path.join(DATA_DIR, 'anibridge-index.json'), index);
-    if (typeof callbacks.onEpisodeIndex === 'function') callbacks.onEpisodeIndex(index);
-    if (typeof callbacks.onEpisodeIdIndex === 'function') callbacks.onEpisodeIdIndex(idIndex);
-    recordStep('anibridge', true);
-    console.log(`[anime-meta] anibridge index refreshed: ${Object.keys(index).length} shows`);
+    if (!isOfficialAnibridgeMappingsUrl(asset.browser_download_url)) {
+      throw new Error('unexpected mappings asset URL');
+    }
+    const assetRevision = asset.id != null ? String(asset.id) : null;
+    let storeDb = null;
+    let mappingStore = null;
+    try {
+      const db = require('../db');
+      const dbState = typeof db.dbStatus === 'function' ? db.dbStatus() : null;
+      if (dbState && dbState.mode === 'sqlite' && !dbState.fallback) {
+        storeDb = db;
+        mappingStore = require('./mappingStore');
+      }
+    } catch {
+      storeDb = null;
+      mappingStore = null;
+    }
+    const idsPath = path.join(DATA_DIR, 'anibridge-ids.json');
+    const indexPath = path.join(DATA_DIR, 'anibridge-index.json');
+    const jsonReady = (() => {
+      try {
+        return fs.statSync(indexPath).size > 2 && fs.statSync(idsPath).size > 2;
+      } catch {
+        return false;
+      }
+    })();
+    if (
+      assetRevision &&
+      storeDb &&
+      mappingStore &&
+      jsonReady &&
+      mappingStore.getSourceRevision(storeDb, 'anibridge') === assetRevision &&
+      mappingStore.hasStoreData(storeDb)
+    ) {
+      recordStep('anibridge', true);
+      console.log('[anime-meta] anibridge index unchanged (skipped download)');
+    } else {
+      const mappings = await fetchJson(asset.browser_download_url, 60000, { hop: anibridgeReleaseHop });
+      const parsed = parseAnibridgeMappings(mappings);
+      const index = episodeIndexFromParsed(parsed);
+      if (!Object.keys(index).length) throw new Error('empty anibridge index from upstream');
+      const idIndex = idIndexFromParsed(parsed);
+      writeJsonAtomic(idsPath, idIndex);
+      writeJsonAtomic(indexPath, index);
+      if (storeDb && mappingStore) {
+        try {
+          mappingStore.replaceAnibridge(storeDb, { episodeIndex: index, idIndex }, { revision: assetRevision });
+        } catch {
+          // Mapping store is best-effort while JSON files remain persisted.
+        }
+      }
+      if (typeof callbacks.onEpisodeIndex === 'function') callbacks.onEpisodeIndex(index);
+      if (typeof callbacks.onEpisodeIdIndex === 'function') callbacks.onEpisodeIdIndex(idIndex);
+      recordStep('anibridge', true);
+      console.log(`[anime-meta] anibridge index refreshed: ${Object.keys(index).length} shows`);
+    }
   } catch (err) {
     recordStep('anibridge', false, err);
     console.warn('[anime-meta] anibridge refresh failed (keeping previous):', errorLabel(err));

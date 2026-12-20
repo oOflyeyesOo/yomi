@@ -21,8 +21,9 @@ sidecars to look after.
   defaults. The same manifest works in Stremio or Nuvio if you connect those
   apps directly.
 - **Tune the addon without an account.** Selected catalogs, an SFW filter,
-  title language, page size, and ID preference travel in the manifest URL.
-  Nothing is stored on the server.
+  title language, page size, and ID preference travel in the manifest URL, so
+  a plain configuration stores nothing on the server. Optional linked tracking
+  accounts are stored encrypted in the data volume.
 - **Keep using Jikan-based tools.** Point an app that already supports Jikan at
   your Yomi `/v4` address. Yomi fetches and caches MyAnimeList data for your
   instance instead of making every tool use a shared endpoint.
@@ -57,25 +58,34 @@ persistent data folder.
 ## Quick start
 
 The quickest way to try Yomi is with Docker. This starts the published image
-and gives it a named volume for its cache and addon datasets:
+and gives it a named volume for its cache, settings and addon datasets:
 
 ```bash
 docker run -d --name yomi \
+  --init --stop-timeout 15 \
   -p 3000:3000 \
   -v yomi-data:/app/data \
-  ghcr.io/ooflyeyesoo/yomi-api:latest
+  ghcr.io/ooflyeyesoo/yomi:latest
 ```
 
 Open <http://localhost:3000> to see the Yomi homepage. Keep the `yomi-data`
-volume: it holds the local cache and the addon's matching data, and survives
-container restarts. Back up that volume to keep your local data safe.
+volume: it holds the local cache, the addon's matching data, stored settings,
+encrypted linked-account tokens, and the key that decrypts them, and it
+survives container restarts. Back up that volume to keep your local data safe.
+
+The image runs as a non-root user (uid/gid 1000) and stops on `SIGTERM`, draining
+open connections for up to 10 seconds - exactly Docker's default stop grace
+period. `--init` forwards signals and reaps zombies, and `--stop-timeout 15`
+leaves room for the full drain. Published images carry provenance and SBOM
+attestations (visible with `docker buildx imagetools inspect`), and the publish
+workflow pins every action to a commit SHA.
 
 Prefer Docker Compose? The same setup looks like this:
 
 ```yaml
 services:
   yomi:
-    image: ghcr.io/ooflyeyesoo/yomi-api:latest
+    image: ghcr.io/ooflyeyesoo/yomi:latest
     ports:
       - "3000:3000"
     volumes:
@@ -121,7 +131,9 @@ genres, and recommendations. The result is a practical local source for an
 app, script, or media setup that already knows how to talk to Jikan. Yomi is
 not a new anime database you have to fill in by hand: it reads from
 MyAnimeList and builds up its local cache as requests come in. The served
-routes are listed in `/v4/openapi.json`.
+routes are listed in `/v4/openapi.json`. Paged endpoints accept `page` values
+up to 500; a larger page returns 400 instead of an empty result (an endpoint
+may impose a smaller limit).
 
 ### Jikan v4 compatibility
 
@@ -139,7 +151,8 @@ from server errors.
 | Surface | Status | Notes |
 | --- | --- | --- |
 | `/v4`, `/v4/openapi.json` | Yomi-specific | Service descriptor; OpenAPI 3 document generated from the live router |
-| `/v4/mappings/:kind/:value` | Yomi extension | Resolve `mal`, `kitsu`, `anilist`, `anidb`, `imdb` (`tt`), `tvdb`, `tmdb`, `simkl` and `animeplanet` IDs to `{data: {malId, kitsuId, provenance, ambiguous, candidates}}`. Invalid IDs return 400, unknown mappings 404, ambiguous matches 409. Simkl/Anime-Planet need `local-mappings.json`. |
+| `/v4/mappings/:kind/:value` | Yomi extension | Resolve `mal`, `kitsu`, `anilist`, `anidb`, `imdb` (`tt`), `tvdb`, `tmdb`, `simkl` and `animeplanet` IDs to `{data: {malId, kitsuId, provenance, ambiguous, candidates}}`. Pass `?include=episodes` to attach AniBridge episode ranges when resolved. Invalid IDs or unknown `include` values return 400, unknown mappings 404, ambiguous matches 409. Simkl/Anime-Planet need `local-mappings.json`. |
+| `/v4/anime/:id/mappings` | Yomi extension | Resolve a MAL ID together with its AniBridge episode ranges without changing Jikan `/v4/anime/:id` payloads. Invalid IDs return 400. |
 | `/anime` | Supported | `q` (3-255 chars), `page`, `limit` <= 50, `letter`, `type`, `status`, `rating`, `score`, `min_score`, `max_score`, `genres`, `genres_exclude`, `producer(s)`, `start_date`, `end_date`, `order_by`, `sort`, `sfw`. `order_by` is limited to fields MAL can sort: `mal_id`, `scored_by`, `rank`, `popularity` and `favorites` are rejected with 400. `unapproved` is unsupported. |
 | `/anime/:id` and subresources | Supported | `/full`, `/characters`, `/episodes`, `/episodes/:episode`, `/pictures`, `/news`, `/statistics`, `/videos`, `/videos/episodes`, `/moreinfo`, `/relations`, `/themes`, `/external`, `/streaming`. The short form omits relations/themes/external/streaming, as in Jikan. |
 | `/anime/:id/recommendations` | Supported | Per-title user recommendations from MAL; returns `data` only, with no pagination parameters. |
@@ -181,6 +194,11 @@ Yomi also covers studios (producers). The routes are:
   a richer page with stats, genres, years, and top titles.
 - `GET /v4/producers/:id/anime` - the studio's titles with filters.
 - `GET /v4/producers/:id/similar` - studios with a similar genre mix.
+
+Producer IDs are strict: digits only, positive, and within the safe integer
+range, otherwise 400. Invalid `page`/`limit` values also return 400 - the list
+and `/anime` accept `limit` up to 100, and `/similar` takes only `limit`
+(default 5, max 20).
 
 A background indexer walks studio pages one at a time so the catalog fills in
 without blocking requests. It is on by default, starts a few seconds after boot,
@@ -238,11 +256,15 @@ token is `y1-` followed by base64url-encoded JSON. The same token can be
 appended to the addon paths (`/<token>/catalog/...`, `/<token>/meta/...`) and
 `/<token>/configure` reopens the page with the saved choices.
 
-The token holds no secrets: it is readable, editable, and shareable by design,
-and Yomi validates it strictly rather than trusting it. Settings live only in
-the URL - no account, no secret, nothing stored on the server. Keep the URL to
-keep the configuration. Invalid tokens return HTTP 400 on the manifest,
-catalog and metadata routes. Reopen the configuration page to rebuild a broken link.
+The token is readable and editable, not encrypted, and Yomi validates it
+strictly rather than trusting it. For a plain configuration it holds only your
+choices, so settings live in the URL and nothing is stored on the server; keep
+the URL to keep the configuration. A token built for a linked account also
+carries that account's opaque handle: anyone with the URL can read the
+account's lists through your Yomi, so treat it as a secret and do not share
+it. Disconnecting the account revokes it. Invalid tokens return HTTP 400 on
+the manifest, catalog and metadata routes. Reopen the configuration page to
+rebuild a broken link.
 
 ### One title, several ID systems
 
@@ -341,7 +363,8 @@ then checks again about once a day. The refresh brings together:
 The downloaded files live beside Yomi's database by default, on the same
 volume shown in Quick start. Writes are atomic, and if a refresh step fails it
 keeps the previous good dataset where possible. `/health` reports the dataset
-timestamp and addon dataset state. This reduces repeated lookups, but does
+timestamp, addon dataset state, database mode, provider availability and
+settings-key status. This reduces repeated lookups, but does
 not make the whole service offline: new anime details and some optional
 metadata still come from external sources.
 
@@ -387,24 +410,30 @@ want to change:
 | Setting | Default | When to change it |
 | --- | --- | --- |
 | `PORT` | `3000` | If Yomi should listen on a different container port |
-| `DB_PATH` | `/app/data/cache.db` in Docker | If the cache database should live somewhere else |
+| `DB_PATH` | `/app/data/cache.db` in Docker | If the database should live somewhere else. It also holds stored settings and encrypted linked accounts, so keep it backed up |
 | `CACHE_TTL_MS` | `604800000` (7 days) | How long a cached item stays fresh before it is refreshed |
 | `CACHE_STALE_GRACE_MS` | `3600000` (1 hour) | How long a stale copy is still served while a refresh runs or fails |
 | `CACHE_PRUNE_INTERVAL_MS` | `21600000` (6 hours) | How often cache rows past the stale window are pruned; `0` disables the prune |
 | `DB_BUSY_TIMEOUT_MS` | `5000` | How long SQLite waits for a competing writer before returning busy |
-| `ADMIN_TOKEN` | *(not set)* | Set a private token to enable the admin endpoints and protect `/metrics` |
-| `ALLOWED_ORIGINS` | `https://an0ncer.github.io` | If a browser-based app on another site needs API access |
+| `ADMIN_TOKEN` | *(not set)* | Private token for the admin console API, the cache/stats routes and `/metrics`; unset disables them (settings/refresh API and `/metrics` answer 401, the older admin routes 403) |
+| `YOMI_SECRET_KEY` | *(not set)* | 32-byte key (64 hex characters or base64) that encrypts stored settings and linked-account tokens; unset generates a `0600` `secret.key` in the data directory on first write. Keep it with your backups - without it those values cannot be decrypted |
+| `ALLOWED_ORIGINS` | `https://an0ncer.github.io` | Comma-separated exact browser origins (`scheme://host[:port]`, no path) allowed to send an `Origin` header. Add your deployment origin for admin writes from a non-local address; `localhost` and `127.0.0.1` are always allowed |
 | `STRICT_ORIGIN` | `false` | Set to `true` to reject API requests that send no `Origin` header |
 | `RATE_LIMIT_PER_MIN` | `180` | Per-IP request budget reported in `X-RateLimit-*` headers; `0` turns the headers off |
-| `RATE_LIMIT_ENFORCE` | `false` | Set to `true` to return HTTP 429 when the budget is exceeded |
+| `RATE_LIMIT_BURST` | `120` | Extra requests in a client's first window only (startup bursts); `0` disables the allowance |
+| `RATE_LIMIT_ENFORCE` | `true` | Returns HTTP 429 when the budget is exceeded; set to `false` for report-only `X-RateLimit-*` headers |
 | `RATE_LIMIT_MAX_BUCKETS` | `5000` | Cap on in-memory per-IP buckets; least-recently-used ones are evicted |
 | `TRUST_PROXY` | `false` | Set to `true` only behind a proxy you control, so `X-Forwarded-For` sets the client address |
-| `REQUEST_LOG` | `false` | Set to `true` for JSON request log lines (no query strings or client addresses) |
+| `TRUST_PROXY_HOPS` | `1` | Proxy hops trusted in `X-Forwarded-For`, read from the right; `0` ignores the header. Applies when `TRUST_PROXY=true`, and the proxy must set or overwrite the header |
+| `REQUEST_LOG` | `false` | Set to `true` for JSON request log lines (route templates only - no token, handle, query or client-address values) |
 | `METRICS_ENABLED` | `false` | Set to `true` to serve Prometheus-style `/metrics` |
 | `YOMI_BASE_URL` | `http://127.0.0.1:<PORT>/v4` | Override the `/v4` base the addon calls, for example behind a reverse proxy |
-| `YOMI_PUBLIC_URL` | *(not set)* | Public origin (optionally with a path prefix) used for manifest links and assets when Yomi is behind a proxy |
+| `YOMI_PUBLIC_URL` | *(not set)* | Public origin (optionally with a path prefix) used for manifest links, assets and linked-account manifest URLs; set it whenever clients use a non-loopback address or a proxy |
 | `ANIME_META_DATA_DIR` | Folder containing `DB_PATH` | If addon datasets should live in a different folder |
 | `ANIME_META_REFRESH_DISABLED` | `false` | Set to `true` to pause automatic addon dataset refreshes |
+| `LAST_VIDEOS_DEADLINE_MS` | `4000` | Time budget for one Last Videos catalog request (50-15000 ms); the page returns the rows resolved so far |
+| `LAST_VIDEOS_MAX_SCAN` | `30` | Maximum library IDs scanned per Last Videos page (1-100); deep pages can be partial |
+| `ACCOUNT_CATALOG_DEADLINE_MS` | `4000` | Total time budget for one linked-account catalog request (50-15000 ms), covering the provider list call and title enrichment; under SFW, rows whose rating cannot be verified are dropped |
 | `INDEXER_ENABLED` | `true` | Set to `false` to stop the background studio crawl |
 | `INDEX_DELAY_MS` | `2000` | Pause between studio requests to MyAnimeList |
 | `INDEX_CYCLE_MS` | `21600000` (6 hours) | How often the studio queue is rebuilt |
@@ -418,14 +447,112 @@ string, or a fragment. A path is kept, so a reverse-proxy prefix such as
 request's protocol and Host header (never from forwarded headers), so set it
 when the public address differs from what the container sees.
 
+The same origin is used for linked-account manifest URLs (a stored
+`yomi:publicUrl` setting wins over `YOMI_PUBLIC_URL`); without either, the
+copied URL falls back to `http://127.0.0.1:<PORT>`.
+
 The Docker example already stores the database and addon datasets on the same
 persistent volume. For the complete configuration list, see
 [configuration defaults](src/config.js).
 
+### Settings and admin console
+
+`/admin` is a browser console for stored settings, linked accounts, a manual
+dataset refresh, and the `/health` diagnostics.
+Behind a `/yomi` prefix, open `/yomi/admin`; its
+API calls keep the prefix, so they only reach Yomi through a proxy that strips
+it. The page asks for `ADMIN_TOKEN`, keeps it in the tab's `sessionStorage`
+only, and sends it as an `X-Admin-Token` header - never as a cookie or in the
+URL.
+
+The console's POST, PUT and DELETE calls carry the browser's `Origin` header
+even when they target the same host. To use `/admin` from a non-local address
+(a LAN IP or a proxy host), add that exact origin - scheme, host and port, with
+no path - to `ALLOWED_ORIGINS`. Behind a proxy, list the public origin the
+browser shows, not the internal upstream. `localhost` and `127.0.0.1` are
+always allowed.
+
+The same actions are available as a token-guarded JSON API:
+
+| Endpoint | Result |
+| --- | --- |
+| `GET /api/settings` | `{data: [{name, set, source}]}` - names, whether a value is stored, and where it comes from; never the values |
+| `POST /api/settings/list` | Same response as `GET /api/settings`; the console uses it so the browser sends an `Origin` under strict-origin checks |
+| `PUT /api/settings/:name` | Stores `{"value": "..."}` and returns `{data: {name, set: true}}`; the stored value overrides the environment |
+| `DELETE /api/settings/:name` | Returns `{data: {name, set: false}}`; the environment default applies again |
+| `POST /api/refresh` | `202` with `{data: {started: true}}`, or `{data: {started: false}}` when a refresh is already running |
+
+The store holds provider API keys, OAuth client credentials and a few service
+settings (for example `fanart:apiKey`, `tmdb:token` or `yomi:publicUrl`).
+Values are encrypted with `YOMI_SECRET_KEY` (or the generated `secret.key`) and are
+write-only: no endpoint returns them. A manual refresh swaps the rebuilt
+datasets into the running process; `ANIME_META_REFRESH_DISABLED` only stops the
+automatic daily refresh. `/health` reports `db` (`{mode, fallback}`),
+`providers` (`fanart`, `lumiere`, `tmdb` and `tvdb` as configured booleans -
+never keys) and `settings` (`{persistent, key}`, where `key` is `env`, `file` or
+`unavailable`). Settings writes return `503` when storage is not persistent (the
+database fell back to memory) or when stored values cannot be decrypted with the
+current key (restore the original key, or delete stored settings). Back up the
+data volume: it holds the cache, the settings key and encrypted linked-account
+tokens; a restored backup needs the original key to decrypt them. If `DB_PATH`
+or `ANIME_META_DATA_DIR` points outside that volume, back it up too, and keep
+`YOMI_SECRET_KEY` with the backup if you set it.
+
+### Linked tracking accounts
+
+The console can link an AniList, Trakt, Simkl, MyAnimeList or Kitsu account;
+the manifest URL it copies for one adds Watching, Plan to Watch, Completed,
+On Hold and Dropped catalogs.
+
+- **Setup:** set `ADMIN_TOKEN`, provide the provider's app credentials, and
+  keep the database on disk. Credentials come from the settings store with an
+  environment fallback: `anilist:clientId`/`anilist:clientSecret`
+  (`ANILIST_CLIENT_ID`/`ANILIST_CLIENT_SECRET`), `trakt:clientId`
+  (`TRAKT_CLIENT_ID`) with optional `trakt:clientSecret`/`trakt:redirectUri`
+  (`TRAKT_CLIENT_SECRET`/`TRAKT_REDIRECT_URI`), `simkl:clientId`
+  (`SIMKL_CLIENT_ID`), or `mal:clientId` (`MAL_CLIENT_ID`) with optional
+  `mal:clientSecret`/`mal:redirectUri` (`MAL_CLIENT_SECRET`/`MAL_REDIRECT_URI`).
+  Kitsu needs no credentials (public username/slug only — no password stored).
+  Linking answers 503 when Yomi runs on its in-memory fallback.
+- **AniList** uses an authorization code: approve the app, then paste the code
+  from AniList's pin page into the console. Access is read-only, and AniList
+  issues no refresh token.
+- **Trakt** uses the device flow (open the verification page, enter the code).
+  Its token endpoint requires a redirect URI matching your registered Trakt
+  app: set `trakt:redirectUri` (or `TRAKT_REDIRECT_URI`); the default is
+  `urn:ietf:wg:oauth:2.0:oob`. The Trakt client secret is optional and
+  deprecated - Yomi sends one only if it is stored. Trakt renews an expired
+  or rejected access token from its stored refresh token.
+- **Simkl** uses Simkl's **AUTH V2** device/PIN flow (`POST /oauth2/device` and
+  `/oauth2/token`, read-only `media:read` scope). Refresh tokens are stored
+  encrypted and renewed automatically.
+- **MyAnimeList** uses OAuth 2.0 with PKCE (`plain`): approve access, then
+  paste the `code` query parameter from your registered redirect URL. Access
+  and refresh tokens are stored encrypted and renewed automatically.
+- **Kitsu** links by public username or profile slug only (read-only public
+  anime lists; no password is ever requested or stored).
+- **The copied manifest URL is a capability** for the account's lists: keep it
+  private. Disconnecting deletes the local tokens and revokes the URL; revoke
+  Yomi at the provider too to invalidate the tokens themselves.
+- **SFW is strict here:** with the SFW filter on, an explicitly Rx-rated title
+  is dropped, and so is any row whose rating cannot be verified - non-MAL IDs,
+  failed title lookups, or rows past the deadline. `ACCOUNT_CATALOG_DEADLINE_MS`
+  (default 4000, range 50-15000) bounds the whole request, including the
+  provider list call.
+- **Limits:** a restart forgets an unfinished link, and AniList or Simkl
+  tokens need a re-link when they expire or are revoked. Set
+  `YOMI_PUBLIC_URL` (or the `yomi:publicUrl` setting) when AIOStreams reaches
+  Yomi at a non-loopback address - otherwise the copied URL points at
+  127.0.0.1 and only works on the same machine.
+
+See [running Yomi](docs/operations.md#linked-tracking-accounts) for the API,
+recovery steps and log precautions.
+
 ## Run from source
 
 For development, install Node.js 22.13 or newer (the Docker image uses Node
-24), then run:
+24). Yomi uses Node's built-in SQLite (`node:sqlite`, unflagged since 22.13),
+so there is no native database module to build. Then run:
 
 ```bash
 npm install
@@ -445,9 +572,13 @@ npm test
   running. If another app already uses port 3000 on your computer, change the
   left side of the port mapping to `-p 3001:3000`, then open
   <http://localhost:3001>.
-- **The API says `403 Origin not allowed`:** add the browser app's exact site
-  address to `ALLOWED_ORIGINS`. Separate multiple addresses with commas.
-  Requests from tools such as `curl` do not normally send an Origin header.
+- **The API says `403 Origin not allowed`:** add the browser app's exact origin
+  - scheme, host and port, with no path - to `ALLOWED_ORIGINS`, separated by
+  commas. This includes your own deployment origin when you use `/admin` from a
+  non-local address: POST, PUT and DELETE send `Origin` even same-origin, and a
+  proxy does not change what the browser sends. `localhost` and `127.0.0.1` are
+  always allowed. Requests from tools such as `curl` do not normally send an
+  Origin header.
 - **A configuration link is rejected:** the `y1-` token was edited or
   truncated. Open `/configure` and build a fresh URL; an invalid token returns
   HTTP 400.
@@ -462,12 +593,27 @@ npm test
 - **An episode list, IMDb match, or logo is missing:** these enrichments depend
   on the title being matched in the source data. A title can still have its
   regular Yomi details when an optional match is unavailable.
-- **Admin endpoints return 403:** they are disabled until you set `ADMIN_TOKEN`.
-  When enabled, send it as `Authorization: Bearer <token>`.
-- **`/metrics` returns 401:** it uses the same `ADMIN_TOKEN`; send it too.
+- **Admin endpoints return 403 or 401:** with `ADMIN_TOKEN` unset they are
+  disabled: `/api/stats` and the cache routes answer 403, while
+  `/api/settings`, `/api/refresh` and `/metrics` answer 401. When enabled, send
+  the token as `Authorization: Bearer <token>` or `X-Admin-Token`.
+- **Settings or cache vanish after a restart:** the data volume is not
+  writable. Yomi logs one `[db] WARNING` line and keeps running with in-memory
+  storage; `/health` shows `db.mode` as `memory` with `fallback: true`. Fix the
+  volume permissions (the image runs as uid/gid 1000) and restart.
+- **Account linking fails:** `/api/accounts` needs `ADMIN_TOKEN`, the
+  provider's client credentials, and a writable data volume - it answers 503
+  when the database is in memory. An unfinished link also expires; start it
+  again.
+- **Linked account catalogs are empty:** the provider token expired or was
+  revoked, the encryption key changed, or the manifest URL came from another
+  Yomi instance. Re-link, or restore the original key.
 - **You want to start fresh:** remove the `yomi-data` volume after stopping the
-  container. This also deletes the cache and downloaded addon data; Yomi will
-  need to build them again.
+  container. This also deletes the cache, downloaded addon data, stored
+  settings and linked accounts (their encrypted tokens); Yomi will need to
+  build them again. The database is not disposable cache - if you only want to
+  reclaim cache space, use the `POST /api/cache/clear` or
+  `POST /api/cache/prune` admin routes instead.
 
 ## Reference
 
@@ -477,9 +623,6 @@ in this repository:
 - [CHANGELOG.md](CHANGELOG.md) - notable changes by version.
 - [docs/ROADMAP.md](docs/ROADMAP.md) - planned and in-progress improvements.
 - `/v4/openapi.json` on a running instance - the routes the API actually serves.
-- [jikan-rest-slim/README.md](jikan-rest-slim/README.md) - the separate,
-  experimental PHP-based full-Jikan track; it is not required for the Node
-  Yomi service described here.
 - [LICENSE](LICENSE) - MIT license text.
 - [API routes](src/api/), [addon](src/addon/),
   [configuration defaults](src/config.js), and [service wiring](src/server.js).

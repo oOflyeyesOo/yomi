@@ -69,7 +69,7 @@ require.cache[refreshPath].exports = {
 };
 
 const { createAliasIndex } = require('../src/addon/aliasIndex');
-const { state, startAddonRefresh, getAddonState } = require('../src/addon/state');
+const { state, startAddonRefresh, refreshAddon, getAddonState } = require('../src/addon/state');
 
 // localMappings.js returns Maps today; plain objects are the hand-built form.
 function ownersOf(index, key) {
@@ -146,6 +146,42 @@ test('startAddonRefresh forwards every refresh callback into the shared state', 
   refreshCallbacks.onAliasIndex(aliasIndex);
   assert.strictEqual(state.aliasIndex, aliasIndex);
   assert.strictEqual(getAddonState().aliasIndexEntries, 1);
+});
+
+test('refreshAddon gives a manual refresh the same callbacks as the schedule', async () => {
+  // refreshAll is stubbed at call time: state.js must look it up on the module
+  // object, never capture it, or an in-flight stub could not be observed.
+  const refreshExports = require(refreshPath);
+  const originalRefreshAll = refreshExports.refreshAll;
+  let manualCallbacks = null;
+  refreshExports.refreshAll = (callbacks) => {
+    manualCallbacks = callbacks;
+    return Promise.resolve('refresh-result');
+  };
+  try {
+    assert.strictEqual(await refreshAddon(), 'refresh-result');
+    assert.ok(manualCallbacks, 'refreshAll received the shared callbacks');
+    for (const name of ['onCrosswalk', 'onEpisodeIndex', 'onEpisodeIdIndex', 'onSnapshots', 'onAliasIndex']) {
+      assert.strictEqual(typeof manualCallbacks[name], 'function', `${name} is provided`);
+    }
+
+    // Providing the callbacks is not enough: they must update the state the
+    // router serves from.
+    manualCallbacks.onCrosswalk({ entries: 4 });
+    assert.strictEqual(state.crosswalk.entries, 4);
+    manualCallbacks.onEpisodeIndex({ '3': { tvdbId: 30 } });
+    assert.deepStrictEqual(state.episodeIndex, { '3': { tvdbId: 30 } });
+    manualCallbacks.onSnapshots({ movie: [] });
+    assert.deepStrictEqual(getAddonState().kitsuSnapshots, ['movie']);
+    manualCallbacks.onEpisodeIdIndex({ byTvdbId: { '30': [3] }, byTmdbId: {} });
+    assert.deepStrictEqual(getAddonState().anibridgeIdIndex, { tvdbIds: 1, tmdbIds: 0 });
+    const aliasIndex = createAliasIndex();
+    aliasIndex.add({ malId: 3, titles: ['Third'] });
+    manualCallbacks.onAliasIndex(aliasIndex);
+    assert.strictEqual(getAddonState().aliasIndexEntries, 1);
+  } finally {
+    refreshExports.refreshAll = originalRefreshAll;
+  }
 });
 
 test('health counts are cached at load and refreshed only by callbacks', () => {

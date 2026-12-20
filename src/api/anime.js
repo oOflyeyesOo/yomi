@@ -25,7 +25,7 @@ function asApiError(err) {
   return err;
 }
 
-async function loadDetailPage(key, pagePath, parse, ttlMs) {
+async function loadDetailPage(key, pagePath, parse, options = {}) {
   return cached(
     key,
     async () => {
@@ -36,7 +36,7 @@ async function loadDetailPage(key, pagePath, parse, ttlMs) {
         throw asApiError(err);
       }
     },
-    ttlMs
+    options
   );
 }
 
@@ -95,7 +95,8 @@ module.exports = function register(v4) {
       const { data, cache } = await loadDetailPage(
         `anime/${id}/episodes?page=${page}`,
         `/anime/${id}/_/episode?offset=${offset}`,
-        (html) => parseAnimeEpisodes(html, { id, page })
+        (html) => parseAnimeEpisodes(html, { id, page }),
+        { skipEmpty: true }
       );
       res.set('X-Cache', cache);
       res.json({
@@ -130,7 +131,7 @@ module.exports = function register(v4) {
         `anime/${id}/videos?page=1`,
         `/anime/${id}/_/video`,
         (html) => parseAnimeVideos(html, { id, page: 1 }),
-        DAY_MS
+        { ttlMs: DAY_MS, skipEmpty: true }
       );
       res.set('X-Cache', cache);
       res.json({
@@ -153,7 +154,7 @@ module.exports = function register(v4) {
         `anime/${id}/videos?page=${page}`,
         page > 1 ? `/anime/${id}/_/video?p=${page}` : `/anime/${id}/_/video`,
         (html) => parseAnimeVideos(html, { id, page }),
-        DAY_MS
+        { ttlMs: DAY_MS, skipEmpty: true }
       );
       res.set('X-Cache', cache);
       res.json({
@@ -173,7 +174,7 @@ module.exports = function register(v4) {
         `anime/${id}/news?page=${page}`,
         `/anime/${id}/_/news?p=${page}`,
         (html) => parseAnimeNews(html, { id }),
-        DAY_MS
+        { ttlMs: DAY_MS, skipEmpty: true }
       );
       res.set('X-Cache', cache);
       res.json({

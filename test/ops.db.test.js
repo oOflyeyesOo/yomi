@@ -11,6 +11,7 @@ const db = require('../src/db');
 assert.strictEqual(db.prepare('PRAGMA journal_mode').get().journal_mode, 'wal');
 assert.strictEqual(db.prepare('PRAGMA busy_timeout').get().timeout, 5000, 'busy_timeout waits for a competing writer');
 assert.strictEqual(db.prepare('PRAGMA synchronous').get().synchronous, 1, 'WAL + NORMAL');
+assert.deepStrictEqual(db.dbStatus(), { mode: 'sqlite', fallback: false }, 'disk-backed, no fallback');
 
 // Pre-is_studio schema, as written by an older release.
 db.exec(`
@@ -68,5 +69,33 @@ assert.deepStrictEqual(
   ]
 );
 
+// The SQLite driver is Node's built-in node:sqlite; package.json engines
+// guarantees it, so there must be no optional native-addon fallback.
+assert.strictEqual(db.constructor.name, 'DatabaseSync', 'uses the built-in node:sqlite driver');
+
+const { spawnSync } = require('node:child_process');
+const blockBuiltin = `
+  const Module = require('module');
+  const load = Module._load;
+  Module._load = function (request, ...rest) {
+    if (request === 'node:sqlite') {
+      const err = new Error("Cannot find module 'node:sqlite'");
+      err.code = 'MODULE_NOT_FOUND';
+      throw err;
+    }
+    return load.call(this, request, ...rest);
+  };
+  process['env'].DB_PATH = ':memory:';
+  require(process.argv[1]);
+`;
+const withoutBuiltin = spawnSync(process.execPath, ['-e', blockBuiltin, path.join(__dirname, '..', 'src', 'db.js')], {
+  encoding: 'utf8',
+});
+assert.notStrictEqual(withoutBuiltin.status, 0, 'a missing node:sqlite must fail instead of loading a native addon');
+assert.match(withoutBuiltin.stderr, /Node >= 22\.13/, 'the failure names the Node version that ships node:sqlite');
+assert.ok(!withoutBuiltin.stderr.includes('better-sqlite3'), 'no mention of the removed fallback');
+
+const pkg = require('../package.json');
+assert.ok(!(pkg.optionalDependencies || {})['better-sqlite3'], 'better-sqlite3 is not an optional dependency');
 console.log('ops.db.test.js: OK');
 process.exit(0);

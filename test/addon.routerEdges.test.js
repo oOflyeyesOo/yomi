@@ -20,8 +20,13 @@ const { env } = require('node:process');
 
 const requests = [];
 const stalled = [];
+const fullCalls = [];
 let mappingHits = 0;
 let topFails = false;
+let slowFullDelayMs = 0;
+let concurrentMappings = 0;
+let maxConcurrentMappings = 0;
+let stalledFullClosed = 0;
 
 function json(status, body) {
   return (req, res) => {
@@ -39,6 +44,31 @@ const yomi = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://127.0.0.1');
   requests.push(url);
   const p = url.pathname;
+  // Full-record calls are the per-id upstream work Last Videos must bound.
+  const full = /^\/v4\/anime\/(\d+)\/full$/.exec(p);
+  if (full) {
+    const malId = Number(full[1]);
+    fullCalls.push(malId);
+    // A slow full-record upstream: 100 library ids must not become 100
+    // sequential calls when a deadline is in place.
+    // A full-record call that never answers: only the request deadline (and
+    // the abort it triggers) can end it.
+    if (malId >= 4000 && malId < 5000) {
+      res.on('close', () => {
+        stalledFullClosed += 1;
+      });
+      return;
+    }
+    if (malId >= 5000 && malId < 6000) {
+      setTimeout(() => {
+        if (res.destroyed) return;
+        json(200, {
+          data: { mal_id: malId, title: `Slow ${malId}`, type: 'TV', episodes: 1, rating: 'PG-13 - Teens 13 or older' },
+        })(req, res);
+      }, slowFullDelayMs);
+      return;
+    }
+  }
   if (p === '/v4/anime') {
     const page = Math.max(Number.parseInt(url.searchParams.get('page') || '1', 10), 1);
     const limit = Math.min(Number.parseInt(url.searchParams.get('limit') || '25', 10) || 25, 25);
@@ -83,9 +113,21 @@ const kitsu = http.createServer((req, res) => {
   const mapping = /^\/api\/edge\/anime\/(\d+)\/mappings$/.exec(url.pathname);
   if (mapping) {
     mappingHits += 1;
+    const kitsuId = Number(mapping[1]);
+    // Last Videos slot test ids: track how many live resolutions run at once
+    // and never answer, so only a process-wide cap can bound them.
+    if (kitsuId >= 7000) {
+      concurrentMappings += 1;
+      maxConcurrentMappings = Math.max(maxConcurrentMappings, concurrentMappings);
+      res.on('close', () => {
+        concurrentMappings -= 1;
+      });
+      stalled.push(res);
+      return;
+    }
     // Four cold misses never answer: the process-wide resolve cap must end
     // the request instead of waiting for the 8s fetch timeout.
-    if (Number(mapping[1]) >= 801 && Number(mapping[1]) <= 804) {
+    if (kitsuId >= 801 && kitsuId <= 804) {
       stalled.push(res);
       return;
     }
@@ -129,6 +171,9 @@ before(async () => {
   env.YUNA_BASE_URL = `http://127.0.0.1:${yunaPort}/api/v2`;
   env.ANILIST_URL = `http://127.0.0.1:${yomiPort}/graphql`;
   env.ANIME_META_REFRESH_DISABLED = 'true';
+  // Read at require time: a short budget keeps the deadline tests fast while
+  // still exercising the same mechanism as the 4s production default.
+  env.LAST_VIDEOS_DEADLINE_MS = '1000';
   // Owned unique data dir: state reads DATA_DIR once at require time.
   dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'yomi-router-edges-'));
   env.ANIME_META_DATA_DIR = dataDir;
@@ -368,5 +413,80 @@ test('upstream error logs never include the requested URL or ids', async () => {
   assert.match(logged, /upstream failure \d+/, `numeric status is logged: ${logged}`);
   for (const leak of ['top/anime', '127.0.0.1', 'http']) {
     assert.ok(!logged.includes(leak), `log must not contain ${leak}: ${logged}`);
+  }
+});
+
+test('Last Videos returns within its deadline and bounds upstream calls', async () => {
+  fullCalls.length = 0;
+  slowFullDelayMs = 150;
+  const ids = Array.from({ length: 100 }, (_, i) => `mal:${5000 + i}:1`).join(',');
+  try {
+    const started = Date.now();
+    const r = await get(`/catalog/series/yomi-last-videos/lastVideosIds=${ids}.json`);
+    const elapsed = Date.now() - started;
+    assert.strictEqual(r.status, 200);
+    assert.strictEqual(r.cacheControl, 'private, no-store');
+    assert.ok(elapsed < 1000 + 1500, `bounded by the deadline, took ${elapsed}ms`);
+    // 100 ids against a 150ms upstream would be 100 calls: the deadline only
+    // leaves room for the calls it could fit, plus the one it raced out.
+    assert.ok(fullCalls.length <= 12, `bounded upstream calls, made ${fullCalls.length}`);
+    assert.ok(r.body.metas.length <= 12);
+  } finally {
+    slowFullDelayMs = 0;
+  }
+});
+
+test('a /full raced out by the deadline is no row and its fetch is aborted', async () => {
+  fullCalls.length = 0;
+  stalledFullClosed = 0;
+  // mal:1 and mal:2 answer at once; mal:4001 never answers, so only the
+  // request deadline can end it. mal:3 must not be attempted after that.
+  const started = Date.now();
+  const r = await get('/catalog/series/yomi-last-videos/lastVideosIds=mal:1:1,mal:2:1,mal:4001:1,mal:3:1.json');
+  const elapsed = Date.now() - started;
+  assert.strictEqual(r.status, 200);
+  assert.strictEqual(r.cacheControl, 'private, no-store');
+  assert.ok(elapsed < 1000 + 1500, `bounded by the deadline, took ${elapsed}ms`);
+  assert.deepStrictEqual(fullCalls, [1, 2, 4001], 'no /full call starts after the deadline');
+  // Exactly the rows resolved before the deadline: a timed-out id is not a
+  // preview (the abort Event must never leak into metas).
+  assert.deepStrictEqual(r.body.metas.map((m) => m.id), ['mal:1', 'mal:2']);
+  for (const meta of r.body.metas) assert.strictEqual(typeof meta.name, 'string', JSON.stringify(meta));
+  // The raced-out /full fetch is cancelled instead of running to its own 10s.
+  const waitUntil = Date.now() + 1000;
+  while (!stalledFullClosed && Date.now() < waitUntil) await new Promise((done) => setTimeout(done, 25));
+  assert.strictEqual(stalledFullClosed, 1, 'the timed-out /full request was aborted');
+});
+
+test('Last Videos caps the scan at maxScan ids', async () => {
+  fullCalls.length = 0;
+  // Every id resolves to a MAL id whose full record 404s: without a scan cap
+  // all 100 ids would be attempted.
+  const ids = Array.from({ length: 100 }, (_, i) => `mal:${6000 + i}:1`).join(',');
+  const r = await get(`/catalog/series/yomi-last-videos/lastVideosIds=${ids}.json`);
+  assert.strictEqual(r.status, 200);
+  assert.deepStrictEqual(r.body.metas, []);
+  assert.strictEqual(fullCalls.length, 30, 'only maxScan ids are attempted');
+});
+
+test('concurrent Last Videos requests share the process-wide Kitsu slots', async () => {
+  maxConcurrentMappings = 0;
+  // Distinct first ids per request: every request needs a live Kitsu
+  // resolution, and the mapping endpoint never answers.
+  const inFlight = Array.from({ length: 10 }, (_, i) =>
+    get(
+      `/catalog/series/yomi-last-videos/lastVideosIds=${Array.from({ length: 10 }, (_, j) => `kitsu:${7001 + i * 10 + j}`).join(',')}.json`
+    )
+  );
+  try {
+    const results = await Promise.all(inFlight);
+    for (const r of results) {
+      assert.strictEqual(r.status, 200);
+      assert.strictEqual(r.cacheControl, 'private, no-store');
+    }
+    // KITSU_RESOLVE_WORKERS is 4: a Last Videos burst must not exceed them.
+    assert.ok(maxConcurrentMappings <= 4, `at most 4 live mappings, saw ${maxConcurrentMappings}`);
+  } finally {
+    for (const pending of stalled.splice(0)) pending.destroy();
   }
 });

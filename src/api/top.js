@@ -109,7 +109,8 @@ module.exports = function register(v4) {
         const { data, cache } = await cached(
           `top/anime?${qs}`,
           async () => parseTopAnime(await fetchPage(pagePath)),
-          SIX_HOURS_MS
+          SIX_HOURS_MS,
+          { skipEmpty: true }
         );
         cacheStates.push(cache);
         // Never let a chunk without a pager downgrade a bound another chunk named.
@@ -209,7 +210,8 @@ async function rankedPage(req, res, { malPath, cachePrefix, parser }) {
     const { data, cache } = await cached(
       `${cachePrefix}?${chunkOffset}`,
       async () => parser(await fetchPage(`${malPath}${qs}`)),
-      SIX_HOURS_MS
+      SIX_HOURS_MS,
+      { skipEmpty: true }
     );
     cacheStates.push(cache);
     return data.entries;

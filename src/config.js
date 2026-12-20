@@ -85,9 +85,15 @@ module.exports = {
       ? 0
       : Number.parseInt(process.env.RATE_LIMIT_PER_MIN, 10) || 180,
 
-  // Enforcement is opt-in: Stremio/AIOMetadata clients burst on startup and
-  // would otherwise be throttled behind a shared Docker NAT address.
-  RATE_LIMIT_ENFORCE: process.env.RATE_LIMIT_ENFORCE === 'true',
+  // Extra requests allowed in a client's first window only. Stremio and
+  // AIOMetadata clients burst on startup (manifest, catalogs, meta) and often
+  // share one Docker NAT address; after that window the steady budget above
+  // applies again. 0 disables the allowance.
+  RATE_LIMIT_BURST: intEnv('RATE_LIMIT_BURST', 120),
+
+  // Enforcement is on by default. Set RATE_LIMIT_ENFORCE=false to keep the
+  // X-RateLimit-* headers (report-only) without rejecting requests.
+  RATE_LIMIT_ENFORCE: process.env.RATE_LIMIT_ENFORCE !== 'false',
 
   // Cap on the in-memory per-IP bucket map (eviction only, never enforcement).
   RATE_LIMIT_MAX_BUCKETS: intEnv('RATE_LIMIT_MAX_BUCKETS', 5000),
@@ -96,6 +102,11 @@ module.exports = {
   // the header is client-supplied, so trusting it lets anyone mint a new
   // rate-limit bucket per request.
   TRUST_PROXY: process.env.TRUST_PROXY === 'true',
+
+  // How many reverse-proxy hops in front of Yomi append to X-Forwarded-For.
+  // The client address is read that many entries from the right, so
+  // client-supplied entries further left are ignored. 0 ignores the header.
+  TRUST_PROXY_HOPS: intEnv('TRUST_PROXY_HOPS', 1),
 
   // Opt-in observability: JSON request lines and a Prometheus-style /metrics.
   // Neither logs query strings, headers or client addresses.

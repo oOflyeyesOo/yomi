@@ -79,14 +79,20 @@ function snapshotWindow(snapshot, skip, pageSize = 20) {
  * Resolve ids in order and return the `pageSize` resolved items starting at
  * `skip` *resolved* items. Unresolvable ids do not consume an offset slot, so
  * pages do not repeat or skip when some ids fail. `maxScan` bounds the work a
- * deep skip can trigger.
+ * deep skip can trigger, and `deadline` (an epoch-ms timestamp) stops the
+ * scan once the caller's budget is spent: whatever was resolved up to then is
+ * returned instead of failing the whole page.
  */
-async function collectResolved(ids, resolve, { skip = 0, pageSize = DEFAULT_PAGE_SIZE, maxScan = 100 } = {}) {
+async function collectResolved(
+  ids,
+  resolve,
+  { skip = 0, pageSize = DEFAULT_PAGE_SIZE, maxScan = 100, deadline = Infinity, now = Date.now } = {}
+) {
   const metas = [];
   let resolved = 0;
   let scanned = 0;
   for (const id of Array.isArray(ids) ? ids : []) {
-    if (metas.length >= pageSize || scanned >= maxScan) break;
+    if (metas.length >= pageSize || scanned >= maxScan || now() >= deadline) break;
     scanned += 1;
     const meta = await resolve(id);
     if (!meta) continue;

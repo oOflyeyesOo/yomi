@@ -1,5 +1,12 @@
 const { ApiError } = require('../errors');
 
+// Hard ceiling for every paged endpoint: each distinct page value becomes
+// its own cache row and its own upstream fetch, so walking page=1..N could
+// exhaust disk. 500 is far past any real list's end; beyond it the request
+// is rejected like any other invalid value instead of silently clamped.
+// An explicit per-call max still wins over this default.
+const MAX_PAGE = 500;
+
 /**
  * Strict integer query parameter (Jikan v4 behaviour).
  *
@@ -7,7 +14,7 @@ const { ApiError } = require('../errors');
  * base-10 integer (letters, floats, exponent notation, comma-joined
  * repeats) or that falls outside [min, max] is a 400 - never silently
  * clamped or defaulted, so a client bug surfaces instead of serving the
- * wrong page.
+ * wrong page. `page` is capped at MAX_PAGE unless the caller sets max.
  */
 function intParam(req, name, { fallback, min, max } = {}) {
   const raw = req.query[name];
@@ -17,7 +24,8 @@ function intParam(req, name, { fallback, min, max } = {}) {
     throw new ApiError(400, 'BadRequestException', `Invalid ${name}: ${raw}`);
   }
   const value = Number.parseInt(text, 10);
-  if ((min !== undefined && value < min) || (max !== undefined && value > max)) {
+  const upper = max === undefined && name === 'page' ? MAX_PAGE : max;
+  if ((min !== undefined && value < min) || (upper !== undefined && value > upper)) {
     throw new ApiError(400, 'BadRequestException', `Invalid ${name}: ${raw}`);
   }
   return value;
@@ -79,4 +87,4 @@ function floatParam(req, name, { min, max } = {}) {
   return value;
 }
 
-module.exports = { intParam, boolParam, parseBoolean, enumParam, enumValue, floatParam };
+module.exports = { MAX_PAGE, intParam, boolParam, parseBoolean, enumParam, enumValue, floatParam };

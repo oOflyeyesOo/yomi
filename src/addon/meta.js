@@ -22,6 +22,30 @@ const resolution = require('./resolution');
 const ids = require('./ids');
 const { makeEpisodeLookup } = require('./refresh');
 
+// Optional artwork fallbacks (TMDB backdrop, TheTVDB poster) share one wait
+// budget so a slow provider can never hold a meta longer than this; tunable
+// for tests and ops.
+const ARTWORK_FALLBACK_BUDGET_MS = (() => {
+  const value = Number.parseInt(process.env.ARTWORK_FALLBACK_BUDGET_MS, 10);
+  return Number.isInteger(value) && value >= 50 ? value : 1000;
+})();
+
+function artworkBudget(ms) {
+  const expiresAt = Date.now() + ms;
+  return function within(promise) {
+    const remaining = expiresAt - Date.now();
+    if (remaining <= 0) return Promise.resolve(null);
+    let timer;
+    const expiry = new Promise((resolve) => {
+      timer = setTimeout(() => resolve(null), remaining);
+      if (typeof timer.unref === 'function') timer.unref();
+    });
+    return Promise.race([Promise.resolve(promise).catch(() => null), expiry]).finally(() =>
+      clearTimeout(timer)
+    );
+  };
+}
+
 function positiveInt(value) {
   if (typeof value === 'number') return Number.isSafeInteger(value) && value > 0 ? value : null;
   if (typeof value === 'string' && /^\d+$/.test(value.trim())) {
@@ -234,6 +258,25 @@ async function loadMeta(state, type, input, preferences, getJson) {
   imdbId = imdbId || resolvedImdb;
   kitsuId = kitsuId || resolvedKitsu;
 
+  // Optional artwork fallbacks run beside the episode fetch: a missing AniList
+  // banner falls back to the TMDB backdrop for the verified IMDb id (matching
+  // movie/TV kind only), and a TheTVDB poster fills a missing one. Without the
+  // relevant key each helper is a no-op, and both share one wait budget.
+  const withinArtworkBudget = artworkBudget(ARTWORK_FALLBACK_BUDGET_MS);
+  const artworkPromise = Promise.all([
+    !banner && imdbId
+      ? withinArtworkBudget(
+          external.tmdbFindByImdb(imdbId, { titleType: isMovie ? 'movie' : 'series' })
+        )
+      : null,
+    !mapping.posterOf(full) && tvdbId ? withinArtworkBudget(external.findTvdbPoster(tvdbId)) : null,
+  ])
+    .then(([tmdb, poster]) => ({
+      backdrop: tmdb && typeof tmdb.backdrop === 'string' ? tmdb.backdrop : null,
+      poster: typeof poster === 'string' ? poster : null,
+    }))
+    .catch(() => ({ backdrop: null, poster: null }));
+
   const imdbLookup = makeEpisodeLookup(state && state.episodeIndex, malId, imdbId);
 
   const expectedEpisodes = Number.isInteger(full.episodes) && full.episodes > 0 ? full.episodes : null;
@@ -247,15 +290,16 @@ async function loadMeta(state, type, input, preferences, getJson) {
     partialKitsu = expectedEpisodes !== null && episodes.length < expectedEpisodes;
     richVideos = mapping.kitsuEpisodeVideos(episodes, metaId, partialKitsu ? null : imdbLookup);
   }
+  const artwork = await artworkPromise;
 
   const anilistId = positiveInt(record && record.anilistId);
   const metaOptions = {
     metaId,
     imdbId,
     logo,
-    // Landscape AniList banner when available; toMeta falls back to the
-    // trailer still or poster when it is null.
-    background: banner,
+    // Landscape AniList banner when available, else the TMDB backdrop; toMeta
+    // falls back to the trailer still or poster when both are null.
+    background: banner || artwork.backdrop,
     imdbLookup,
     preferences,
     anilistId,
@@ -278,6 +322,9 @@ async function loadMeta(state, type, input, preferences, getJson) {
     );
     if (Array.isArray(fallback.videos)) meta.videos = mergeVideos(meta.videos || [], fallback.videos);
   }
+
+  // The TVDB poster only fills a missing one; ids and videos are untouched.
+  if (!meta.poster && artwork.poster) meta.poster = artwork.poster;
 
   meta.type = compatibleType(type, meta.type);
   addAliases(state && state.aliasIndex, malId, full);

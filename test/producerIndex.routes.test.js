@@ -161,7 +161,7 @@ const DAY = 24 * 60 * 60 * 1000;
   assert.ok(!ids(await get('/producers/4/similar')).includes(4));
   r = await get('/producers/45/similar');
   assert.deepStrictEqual(ids(r), [3], 'an 18+ studio only matches 18+ ones');
-  assert.strictEqual((await get('/producers/1/similar?limit=0')).body.data.length, 1);
+  assert.strictEqual((await get('/producers/1/similar?limit=0')).status, 400, 'limit is strict');
 
   // ---- demand: persisted to the DB and affects refresh order ----
   hits.flush();

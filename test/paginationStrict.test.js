@@ -1,6 +1,4 @@
 const http = require('node:http');
-const os = require('node:os');
-const path = require('node:path');
 const assert = require('node:assert');
 
 // Strict pagination params: non-integer or out-of-range page/limit must be
@@ -88,7 +86,23 @@ const RECS_HTML = `
 </div>
 </body></html>`;
 
+const PRODUCERS_LIST_HTML = `<html><body>
+  <a class="genre-name-link" href="/anime/producer/1/Studio_One">Studio One (300)</a>
+  <a class="genre-name-link" href="/anime/producer/2/Studio_Two">Studio Two (200)</a>
+</body></html>`;
+
+const producerPageHtml = (id, slug, name) => `<html><head>
+  <meta property="og:url" content="https://myanimelist.net/anime/producer/${id}/${slug}">
+  <title>${name}</title></head><body>
+  <h1 class="title-name">${name}</h1>
+</body></html>`;
+const PRODUCER_PAGES = {
+  '/anime/producer/1': producerPageHtml(1, 'Studio_One', 'Studio One'),
+  '/anime/producer/2': producerPageHtml(2, 'Studio_Two', 'Studio Two'),
+};
+
 const animeRequests = [];
+const producerRequests = [];
 const mal = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://127.0.0.1');
   if (url.pathname === '/topanime.php') {
@@ -116,6 +130,16 @@ const mal = http.createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/html' });
     return res.end(searchPageHtml(url.searchParams.get('show'), { ...spec, includePagination }));
   }
+  if (url.pathname === '/anime/producer') {
+    producerRequests.push(url.pathname);
+    res.writeHead(200, { 'Content-Type': 'text/html' });
+    return res.end(PRODUCERS_LIST_HTML);
+  }
+  if (PRODUCER_PAGES[url.pathname]) {
+    producerRequests.push(url.pathname);
+    res.writeHead(200, { 'Content-Type': 'text/html' });
+    return res.end(PRODUCER_PAGES[url.pathname]);
+  }
   res.writeHead(404);
   res.end('not found');
 });
@@ -123,7 +147,7 @@ const mal = http.createServer((req, res) => {
 (async () => {
   await new Promise((r) => mal.listen(0, '127.0.0.1', r));
   process.env.MAL_BASE_URL = `http://127.0.0.1:${mal.address().port}`;
-  process.env.DB_PATH = path.join(os.tmpdir(), `yomi-pagination-strict-${Date.now()}.db`);
+  process.env.DB_PATH = ':memory:';
   process.env.CACHE_STALE_GRACE_MS = '0';
 
   const app = require('../src/server');
@@ -339,6 +363,95 @@ const mal = http.createServer((req, res) => {
   assert.deepStrictEqual(r.body.pagination.items, { count: 1, total: null, per_page: 100 });
   assert.strictEqual(r.body.pagination.current_page, 1);
   assert.strictEqual(r.body.pagination.last_visible_page, 3);
+
+  // Pages have a global cap: every distinct page value would otherwise mint
+  // its own permanent cache row (and upstream fetch). 501 is a 400, 500 works.
+  for (const p of [
+    '/top/anime?page=501', '/anime?q=Cowboy&page=501', '/recommendations/anime?page=501',
+    '/seasons/now?page=501', '/schedules?page=501',
+  ]) await expect400(p);
+  r = await get('/recommendations/anime?page=500');
+  assert.strictEqual(r.status, 200, 'the cap itself stays a valid page');
+  assert.strictEqual(r.body.pagination.current_page, 500);
+
+  // intParam directly: the default cap applies to `page` only, and an
+  // explicit max still wins.
+  const { intParam } = require('../src/lib/query');
+  const q = (query) => ({ query });
+  const is400 = (e) => e.status === 400 && e.type === 'BadRequestException';
+  assert.strictEqual(intParam(q({ page: '500' }), 'page', { fallback: 1, min: 1 }), 500);
+  assert.throws(() => intParam(q({ page: '501' }), 'page', { fallback: 1, min: 1 }), is400);
+  assert.strictEqual(intParam(q({ page: '10' }), 'page', { max: 10 }), 10);
+  assert.throws(() => intParam(q({ page: '11' }), 'page', { max: 10 }), is400);
+  assert.strictEqual(intParam(q({ limit: '100000' }), 'limit', {}), 100000, 'other params keep their own bounds');
+  // ---- /producers and /producers/:id/anime: strict page/limit ----
+  // Shared page cap (500) and a strict limit (1..100): malformed or
+  // out-of-range values are 400s, never silently clamped.
+  for (const p of [
+    '/producers?page=abc', '/producers?page=0', '/producers?page=-1', '/producers?page=1.5',
+    '/producers?page=501',
+    '/producers?limit=0', '/producers?limit=101', '/producers?limit=abc', '/producers?limit=2.5',
+  ]) await expect400(p);
+  r = await get('/producers');
+  assert.strictEqual(r.status, 200);
+  assert.strictEqual(r.body.pagination.current_page, 1, 'default page');
+  assert.strictEqual(r.body.pagination.items.per_page, 25, 'default limit');
+  r = await get('/producers?page=500&limit=100');
+  assert.strictEqual(r.status, 200, 'the page cap itself is valid');
+  assert.strictEqual(r.body.pagination.current_page, 500);
+
+  for (const p of [
+    '/producers/1/anime?page=abc', '/producers/1/anime?page=0', '/producers/1/anime?page=-1',
+    '/producers/1/anime?page=1.5', '/producers/1/anime?page=501',
+    '/producers/1/anime?limit=0', '/producers/1/anime?limit=101', '/producers/1/anime?limit=abc',
+    '/producers/1/anime?limit=2.5',
+  ]) await expect400(p);
+  r = await get('/producers/1/anime');
+  assert.strictEqual(r.status, 200);
+  assert.strictEqual(r.body.pagination.current_page, 1, 'default page');
+  assert.strictEqual(r.body.pagination.items.per_page, 25, 'default limit');
+  r = await get('/producers/1/anime?page=500&limit=100');
+  assert.strictEqual(r.status, 200, 'the page cap itself is valid');
+  assert.strictEqual(r.body.pagination.current_page, 500);
+
+  // Invalid values are rejected before any upstream fetch or cache write
+  // (id 2 has no cached snapshot yet, so a lenient parser would fetch it).
+  const db = require('../src/db');
+  const cacheRows = () => db.prepare('SELECT COUNT(*) AS n FROM cache').get().n;
+  const upstreamBefore = producerRequests.length;
+  const rowsBefore = cacheRows();
+  for (const p of [
+    '/producers?page=501', '/producers?limit=nope',
+    '/producers/2/anime?page=abc', '/producers/2/anime?limit=0',
+  ]) await expect400(p);
+  assert.strictEqual(producerRequests.length, upstreamBefore, 'no upstream fetch for invalid page/limit');
+  assert.strictEqual(cacheRows(), rowsBefore, 'no cache write for invalid page/limit');
+
+  // ---- producer ids: strict positive safe integers ----
+  // parseInt would accept '12abc' as 12, '1e3' as 1 and unsafe integers past
+  // 2^53; all of them must be 400s before any upstream fetch.
+  const upstreamIds = producerRequests.length;
+  for (const p of [
+    '/producers/12abc', '/producers/1.5', '/producers/1e3', '/producers/0', '/producers/-1',
+    '/producers/9007199254740993', '/producers/12abc/anime', '/producers/9007199254740993/full',
+  ]) await expect400(p);
+  assert.strictEqual(producerRequests.length, upstreamIds, 'no upstream fetch for invalid producer ids');
+  r = await get('/producers/01');
+  assert.strictEqual(r.status, 200, 'leading zeros address the same id');
+  assert.strictEqual(r.body.data.mal_id, 1);
+
+  // ---- /producers/:id/similar: strict limit (default 5, max 20) ----
+  for (const p of [
+    '/producers/1/similar?limit=0', '/producers/1/similar?limit=21',
+    '/producers/1/similar?limit=abc', '/producers/1/similar?limit=2.5',
+  ]) await expect400(p);
+  const upstreamSimilar = producerRequests.length;
+  await expect400('/producers/2/similar?limit=21');
+  assert.strictEqual(producerRequests.length, upstreamSimilar, 'limit is validated before the lookup');
+  r = await get('/producers/1/similar');
+  assert.strictEqual(r.status, 200);
+  r = await get('/producers/1/similar?limit=20');
+  assert.strictEqual(r.status, 200, 'max limit is valid');
 
   server.close();
   mal.close();

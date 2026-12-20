@@ -57,3 +57,32 @@ test('buildEpisodeIndex + lookup handle multi-season MAL entries', () => {
   assert.strictEqual(lookup(99), null);
   assert.strictEqual(makeEpisodeLookup(index, 5114, 'tt1355642')(64).imdbEpisode, 64);
 });
+
+test('makeEpisodeLookup returns null when overlapping ranges disagree', () => {
+  const index = {
+    '1': {
+      tmdbId: 100,
+      tvdbId: null,
+      ranges: [
+        { s: 1, a: 1, b: 12, o: 0 },
+        { s: 2, a: 10, b: 20, o: -9 },
+      ],
+    },
+    '2': {
+      tmdbId: 101,
+      tvdbId: null,
+      ranges: [
+        { s: 1, a: 1, b: 12, o: 0 },
+        { s: 1, a: 10, b: 20, o: 0 },
+      ],
+    },
+  };
+  const disagreeing = makeEpisodeLookup(index, 1, 'tt0000001');
+  assert.deepStrictEqual(disagreeing(5), { imdbId: 'tt0000001', imdbSeason: 1, imdbEpisode: 5 });
+  assert.strictEqual(disagreeing(10), null);
+  assert.strictEqual(disagreeing(12), null);
+  assert.deepStrictEqual(disagreeing(13), { imdbId: 'tt0000001', imdbSeason: 2, imdbEpisode: 4 });
+
+  const agreeing = makeEpisodeLookup(index, 2, 'tt0000002');
+  assert.deepStrictEqual(agreeing(10), { imdbId: 'tt0000002', imdbSeason: 1, imdbEpisode: 10 });
+});

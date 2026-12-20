@@ -1,5 +1,6 @@
 const db = require('../db');
 const { HITS_HALF_LIFE_DAYS } = require('../config');
+const { hasProducer } = require('./producerIndex');
 
 // Studio demand: request count with decay (half-life HITS_HALF_LIFE_DAYS).
 // Requests accumulate in memory and are written to the DB in batches, so disk is not touched on every request.
@@ -36,8 +37,13 @@ function recordHit(id) {
 /** Writes the accumulated requests to the DB. */
 function flush(now = Date.now()) {
   if (!pending.size) return;
-  const batch = [...pending];
+  // Only studios that are actually in the index are persisted: an arbitrary
+  // id served through the upstream fallback must not mint a permanent row.
+  // Unindexed pending counts still rank the indexer queue (getScores), they
+  // are just never written to disk.
+  const batch = [...pending].filter(([id]) => hasProducer(id));
   pending.clear();
+  if (!batch.length) return;
   db.exec('BEGIN');
   try {
     for (const [id, n] of batch) {

@@ -103,6 +103,28 @@ const SERVICE_DESCRIPTOR_SCHEMA = {
   },
 };
 
+const MAPPING_EPISODES_SCHEMA = {
+  type: 'object',
+  nullable: true,
+  properties: {
+    tmdbId: { type: 'integer', nullable: true },
+    tvdbId: { type: 'integer', nullable: true },
+    ranges: {
+      type: 'array',
+      items: {
+        type: 'object',
+        required: ['s', 'a', 'b', 'o'],
+        properties: {
+          s: { type: 'integer' },
+          a: { type: 'integer' },
+          b: { type: 'integer' },
+          o: { type: 'integer' },
+        },
+      },
+    },
+  },
+};
+
 const MAPPING_SCHEMA = {
   type: 'object',
   required: ['malId', 'kitsuId', 'provenance', 'ambiguous', 'candidates'],
@@ -112,6 +134,7 @@ const MAPPING_SCHEMA = {
     provenance: { type: 'string' },
     ambiguous: { type: 'boolean' },
     candidates: { type: 'array', items: { type: 'integer' } },
+    episodes: { $ref: '#/components/schemas/MappingEpisodes' },
   },
 };
 
@@ -181,9 +204,40 @@ const EXTERNAL_ROUTES = [
         schema: { type: 'string' },
         description: 'Numeric id for numeric kinds, tt-prefixed id for imdb, slug for animeplanet.',
       },
+      {
+        name: 'include',
+        in: 'query',
+        required: false,
+        schema: { type: 'string', enum: ['episodes'] },
+        description: 'Optional comma-free include flag; set to episodes to attach AniBridge episode ranges.',
+      },
     ],
     responses: {
       200: jsonResponse('Resolved mapping', { $ref: '#/components/schemas/MappingEnvelope' }),
+      400: jsonResponse('Invalid title identifier or include parameter', { $ref: '#/components/schemas/MappingError' }),
+      403: jsonResponse('ForbiddenException - Origin not allowed or required', ERROR),
+      404: jsonResponse('No mapping found', { $ref: '#/components/schemas/MappingError' }),
+      409: jsonResponse(
+        'Ambiguous mapping: data.ambiguous is true and data.candidates lists the matches',
+        { $ref: '#/components/schemas/MappingEnvelope' }
+      ),
+      429: jsonResponse('RateLimitException - rate limit exceeded', ERROR),
+      500: jsonResponse('Exception - internal server error', ERROR),
+    },
+  },
+  {
+    path: '/v4/anime/{id}/mappings',
+    parameters: [
+      {
+        name: 'id',
+        in: 'path',
+        required: true,
+        schema: { type: 'string' },
+        description: 'Positive numeric MyAnimeList anime id.',
+      },
+    ],
+    responses: {
+      200: jsonResponse('Resolved mapping and episode ranges', { $ref: '#/components/schemas/MappingEnvelope' }),
       400: jsonResponse('Invalid title identifier', { $ref: '#/components/schemas/MappingError' }),
       403: jsonResponse('ForbiddenException - Origin not allowed or required', ERROR),
       404: jsonResponse('No mapping found', { $ref: '#/components/schemas/MappingError' }),
@@ -246,6 +300,7 @@ function buildOpenApi(
         DataEnvelope: DATA_ENVELOPE_SCHEMA,
         ServiceDescriptor: SERVICE_DESCRIPTOR_SCHEMA,
         Mapping: MAPPING_SCHEMA,
+        MappingEpisodes: MAPPING_EPISODES_SCHEMA,
         MappingEnvelope: MAPPING_ENVELOPE_SCHEMA,
         MappingError: MAPPING_ERROR_SCHEMA,
       },

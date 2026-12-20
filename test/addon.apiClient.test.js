@@ -28,8 +28,25 @@ function loadClient({ port, baseUrl }) {
 
 async function startServer() {
   const seen = [];
+  const slowRequests = [];
   const server = http.createServer((req, res) => {
     seen.push({ url: req.url, headers: req.headers });
+    if (req.url === '/v4/slow') {
+      // Answers late unless the caller aborts first: records whether the
+      // request was aborted (closed before the answer) or completed.
+      const entry = { closedAt: 0, answered: false };
+      slowRequests.push(entry);
+      res.on('close', () => {
+        entry.closedAt = Date.now();
+      });
+      setTimeout(() => {
+        if (res.destroyed) return;
+        entry.answered = true;
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ slow: true }));
+      }, 400);
+      return;
+    }
     if (req.url === '/v4/redirect') {
       res.writeHead(302, { location: '/v4/ok' });
       return res.end();
@@ -46,7 +63,7 @@ async function startServer() {
     res.end(JSON.stringify({ path: req.url }));
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  return { server, seen, port: server.address().port };
+  return { server, seen, slowRequests, port: server.address().port };
 }
 
 function stopServer(server) {
@@ -166,6 +183,50 @@ test('invalid JSON throws a redacted error instead of quoting the body', async (
       assert.ok(!err.message.includes('proxy error'));
       return true;
     });
+  } finally {
+    await stopServer(server);
+  }
+});
+
+test('an external signal aborts an in-flight request and stays redacted', async () => {
+  const { server, seen, slowRequests, port } = await startServer();
+  try {
+    const { client } = loadClient({ port });
+    const controller = new AbortController();
+    const pending = client.getJson('/slow', { signal: controller.signal });
+    const timer = setTimeout(() => controller.abort(), 25);
+    try {
+      await assert.rejects(pending, (err) => {
+        assert.strictEqual(err.message, 'Yomi request timed out');
+        assert.strictEqual(err.status, undefined);
+        assert.strictEqual(err.cause, undefined);
+        return true;
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+    assert.deepStrictEqual(seen.map((r) => r.url), ['/v4/slow']);
+    // The server saw the connection close before it could answer.
+    const waitUntil = Date.now() + 1000;
+    while (!slowRequests[0].closedAt && Date.now() < waitUntil) await new Promise((done) => setTimeout(done, 25));
+    assert.strictEqual(slowRequests[0].answered, false, 'the request was aborted, not completed');
+    assert.ok(slowRequests[0].closedAt, 'the aborted request closed its connection');
+  } finally {
+    await stopServer(server);
+  }
+});
+
+test('an already-aborted signal rejects before any request', async () => {
+  const { server, seen, port } = await startServer();
+  try {
+    const { client } = loadClient({ port });
+    const controller = new AbortController();
+    controller.abort();
+    await assert.rejects(client.getJson('/ok', { signal: controller.signal }), (err) => {
+      assert.strictEqual(err.message, 'Yomi request timed out');
+      return true;
+    });
+    assert.deepStrictEqual(seen, []);
   } finally {
     await stopServer(server);
   }

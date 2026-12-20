@@ -2,22 +2,33 @@ const { cached } = require('../cache');
 const { fetchPage } = require('../mal/client');
 const { parseProducersList, parseProducerFull } = require('../parsers/producers');
 const { ApiError } = require('../errors');
+const { intParam } = require('../lib/query');
 const { getProducerSnapshot } = require('../lib/producerSnapshot');
 const { buildSummary, baseTitles, genreVector, cosine } = require('../lib/producerStats');
 const { listTitles } = require('../lib/producerTitles');
 const {
-  ORDER_KEYS, queryCatalog, catalogItemsByIds, similarCandidates, indexedCount,
+  ORDER_KEYS, queryCatalog, catalogItemsByIds, similarCandidates, indexedCount, hasProducer,
 } = require('../lib/producerIndex');
 const { recordHit } = require('../lib/producerHits');
+const { createTtlCache } = require('../lib/ttlCache');
 
 const CATALOG_PARAMS = ['order_by', 'sort', 'founded_from', 'founded_to', 'adult', 'sfw', 'role'];
 
+// Same strict path-id rules as validId() in lib/animeResource: plain base-10
+// digits only (parseInt would accept '12abc' as 12 and '1e3' as 1), positive,
+// and within Number.MAX_SAFE_INTEGER.
+const DIGITS = /^\d+$/;
+const MAX_SAFE = BigInt(Number.MAX_SAFE_INTEGER);
+
 function parseId(value) {
-  const id = Number.parseInt(value, 10);
-  if (!Number.isInteger(id) || id <= 0) {
+  if (typeof value !== 'string' || !DIGITS.test(value)) {
     throw new ApiError(400, 'BadRequestException', 'Invalid producer id');
   }
-  return id;
+  const significant = value.replace(/^0+/, '');
+  if (!significant || BigInt(significant) > MAX_SAFE) {
+    throw new ApiError(400, 'BadRequestException', 'Invalid producer id');
+  }
+  return Number.parseInt(significant, 10);
 }
 
 function isTruthy(v) {
@@ -26,6 +37,17 @@ function isTruthy(v) {
 
 function badRequest(message) {
   return new ApiError(400, 'BadRequestException', message);
+}
+
+// The studio summary is rebuilt from up to 1000 titles on every /full and
+// /similar request, while it only changes with the snapshot or the date. A
+// small bounded TTL/LRU absorbs the repeats; the snapshot's fetched_at is part
+// of the key, so a refreshed page is never answered from an old summary.
+const summaryCache = createTtlCache({ maxSize: 200, defaultTtlMs: 5 * 60 * 1000 });
+
+function summaryFor(snap, sfw) {
+  const key = `${snap.mal_id}:${sfw ? 1 : 0}:${snap.fetched_at || ''}`;
+  return summaryCache.getOrLoad(key, () => buildSummary(snap.titles, { sfw, navTotal: snap.nav_total }));
 }
 
 /** Catalog parameters from the index, with value validation. */
@@ -66,8 +88,8 @@ module.exports = function register(v4) {
   // without them - the full MAL list, with stats added for companies in the index.
   v4.get('/producers', async (req, res, next) => {
     try {
-      const limit = Math.min(Math.max(Number.parseInt(req.query.limit, 10) || 25, 1), 100);
-      const page = Math.max(Number.parseInt(req.query.page, 10) || 1, 1);
+      const limit = intParam(req, 'limit', { fallback: 25, min: 1, max: 100 });
+      const page = intParam(req, 'page', { fallback: 1, min: 1 });
       const start = (page - 1) * limit;
       const pagination = (total, count) => {
         const lastPage = Math.max(Math.ceil(total / limit), 1);
@@ -88,10 +110,14 @@ module.exports = function register(v4) {
         });
       }
 
-      const { data: all, cache } = await cached('producers/list', async () => {
-        const html = await fetchPage('/anime/producer');
-        return parseProducersList(html);
-      });
+      const { data: all, cache } = await cached(
+        'producers/list',
+        async () => {
+          const html = await fetchPage('/anime/producer');
+          return parseProducersList(html);
+        },
+        { skipEmpty: true }
+      );
 
       let list = all;
       if (req.query.q) {
@@ -119,12 +145,12 @@ module.exports = function register(v4) {
   v4.get('/producers/:id/similar', async (req, res, next) => {
     try {
       const id = parseId(req.params.id);
+      const limit = intParam(req, 'limit', { fallback: 5, min: 1, max: 20 });
       const { data: snap, cache } = await getProducerSnapshot(id);
-      recordHit(id);
+      if (hasProducer(id)) recordHit(id);
 
-      const summary = buildSummary(snap.titles);
+      const summary = await summaryFor(snap, false);
       const target = genreVector(summary.genres, baseTitles(snap.titles).list.length);
-      const limit = Math.min(Math.max(Number.parseInt(req.query.limit, 10) || 5, 1), 20);
 
       const data = similarCandidates(summary.adult.is_adult_studio)
         .filter((c) => c.id !== id)
@@ -152,8 +178,8 @@ module.exports = function register(v4) {
     try {
       const id = parseId(req.params.id);
       const { data: snap, cache } = await getProducerSnapshot(id);
-      recordHit(id);
-      const summary = buildSummary(snap.titles, { sfw: isTruthy(req.query.sfw), navTotal: snap.nav_total });
+      if (hasProducer(id)) recordHit(id);
+      const summary = await summaryFor(snap, isTruthy(req.query.sfw));
 
       res.set('X-Cache', cache);
       res.json({
@@ -181,13 +207,13 @@ module.exports = function register(v4) {
   v4.get('/producers/:id/anime', async (req, res, next) => {
     try {
       const id = parseId(req.params.id);
+      const limit = intParam(req, 'limit', { fallback: 25, min: 1, max: 100 });
+      const page = intParam(req, 'page', { fallback: 1, min: 1 });
       const { data: snap, cache } = await getProducerSnapshot(id);
-      recordHit(id);
+      if (hasProducer(id)) recordHit(id);
       const { role, items } = listTitles(snap.titles, { ...req.query, sfw: isTruthy(req.query.sfw) });
 
       const total = items.length;
-      const limit = Math.min(Math.max(Number.parseInt(req.query.limit, 10) || 25, 1), 100);
-      const page = Math.max(Number.parseInt(req.query.page, 10) || 1, 1);
       const start = (page - 1) * limit;
       const pageItems = items.slice(start, start + limit);
       const lastPage = Math.max(Math.ceil(total / limit), 1);
@@ -213,10 +239,14 @@ module.exports = function register(v4) {
     try {
       const id = parseId(req.params.id);
 
-      const { data, cache } = await cached(`producers/${id}`, async () => {
-        const html = await fetchPage(`/anime/producer/${id}`);
-        return parseProducerFull(html);
-      });
+      const { data, cache } = await cached(
+        `producers/${id}`,
+        async () => {
+          const html = await fetchPage(`/anime/producer/${id}`);
+          return parseProducerFull(html);
+        },
+        { skipEmpty: true }
+      );
 
       res.set('X-Cache', cache);
       res.json({ data });
