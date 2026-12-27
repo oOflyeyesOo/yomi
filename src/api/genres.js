@@ -25,7 +25,8 @@ module.exports = function register(v4) {
       const { data, cache } = await cached(
         'genres/anime',
         async () => parseGenres(await fetchPage('/anime.php')),
-        7 * DAY_MS
+        7 * DAY_MS,
+        { skipEmpty: true }
       );
 
       const selected = filter ? data.filter((genre) => genre.bucket === filter) : data;

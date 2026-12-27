@@ -161,7 +161,74 @@ async function fetchPage(pagePath) {
     );
   }
 
-  return res.text();
+  const html = await readBoundedText(res, MAX_RESPONSE_BYTES);
+  assertBoundedHtmlDepth(html, MAX_HTML_DEPTH);
+  return html;
 }
 
-module.exports = { fetchPage, resolvePageUrl };
+const MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
+const MAX_HTML_DEPTH = 256;
+const VOID_TAGS = new Set([
+  'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr',
+]);
+
+// Mitigates domutils <= 4.0.2 deeply-nested-DOM DoS advisories until cheerio
+// supports css-select@7 / domutils@4. Runs linearly without building a DOM.
+function assertBoundedHtmlDepth(html, maxDepth) {
+  const { Parser } = require('htmlparser2');
+  let depth = 0;
+  let exceeded = false;
+  const parser = new Parser({
+    onopentag(name) {
+      if (exceeded || VOID_TAGS.has(name)) return;
+      depth += 1;
+      if (depth > maxDepth) {
+        exceeded = true;
+        parser.pause();
+      }
+    },
+    onclosetag(name) {
+      if (exceeded || VOID_TAGS.has(name)) return;
+      if (depth > 0) depth -= 1;
+    },
+  }, { lowerCaseTags: true });
+  parser.end(html);
+  if (exceeded) {
+    throw new ApiError(502, 'BadResponseException', 'MyAnimeList response exceeded nesting limit');
+  }
+}
+
+async function readBoundedText(res, maxBytes) {
+  const declared = Number.parseInt(res.headers && res.headers.get && res.headers.get('content-length'), 10);
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    try { await res.body?.cancel(); } catch { /* ignore */ }
+    throw new ApiError(502, 'BadResponseException', 'MyAnimeList response exceeded size limit');
+  }
+  if (!res.body || typeof res.body.getReader !== 'function') {
+    const text = await res.text();
+    if (Buffer.byteLength(text, 'utf8') > maxBytes) {
+      throw new ApiError(502, 'BadResponseException', 'MyAnimeList response exceeded size limit');
+    }
+    return text;
+  }
+  const reader = res.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw new ApiError(502, 'BadResponseException', 'MyAnimeList response exceeded size limit');
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks, total).toString('utf8');
+}
+
+module.exports = { fetchPage, resolvePageUrl, assertBoundedHtmlDepth };

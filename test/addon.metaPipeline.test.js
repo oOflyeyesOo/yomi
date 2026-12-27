@@ -477,3 +477,22 @@ test('no verified IMDb id means no TMDB call', async () => {
 
   assert.equal(tmdbCalls, 0);
 });
+
+test('a mismatched upstream title cannot be served under another MAL id', async () => {
+  resetStubs();
+  assert.equal(await loadMeta(makeState(), 'anime', 'mal:1', null,
+    jsonFetcher({ '/anime/1/full': { data: fullEntry() } })), null);
+});
+
+test('duplicate provider rows cannot shift season offsets onto the wrong episodes', async () => {
+  resetStubs();
+  externalStubs.getEpisodes = async () => [1, 3, 3].map((number) => ({ attributes: { number } }));
+  const state = makeState({
+    records: { 5114: { malId: 5114, kitsuId: 123, imdbId: 'tt1355642' } },
+    episodeIndex: { 5114: { ranges: [{ s: 2, a: 1, b: 3, o: 0 }] } },
+  });
+  const meta = await loadMeta(state, 'anime', 'mal:5114', null,
+    jsonFetcher({ '/anime/5114/full': { data: fullEntry({ episodes: 3 }) } }));
+  assert.deepEqual(meta.videos.map((v) => v.episode), [1, 2, 3]);
+  assert.ok(meta.videos.every((v) => !v.imdbEpisode));
+});

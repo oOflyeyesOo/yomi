@@ -1,4 +1,6 @@
 const cheerio = require('cheerio');
+const { Parser } = require('htmlparser2');
+const { loadPage } = require('./detailCommon');
 const {
   parseImageQuality,
   idFromUrl,
@@ -13,7 +15,7 @@ const {
  * Structure: div.anime-character-container > table.js-anime-character-table
  */
 function parseAnimeCharacters(html) {
-  const $ = cheerio.load(html);
+  const $ = typeof html === 'function' ? html : cheerio.load(html);
   const out = [];
 
   $('div.anime-character-container table.js-anime-character-table').each((_, tableEl) => {
@@ -100,4 +102,161 @@ function clean(s) {
   return s.replace(/ /g, ' ').replace(/\s+/g, ' ').trim();
 }
 
-module.exports = { parseAnimeCharacters };
+// MAL serves cast and staff on one page. Scope to the consecutive tables
+// after the Staff heading so voice actors cannot leak into production roles.
+function parseStaff($, tables) {
+  const staff = [];
+  tables.each((_, table) => {
+    const cells = $(table).find('tr').first().children('td');
+    const link = cells.eq(1).find('a[href*="/people/"]').first();
+    const href = link.attr('href');
+    const malId = idFromUrl(href);
+    const name = clean(link.text());
+    if (!malId || !name || !href) return;
+    let url;
+    try {
+      const parsed = new URL(href, 'https://myanimelist.net');
+      if (parsed.origin !== 'https://myanimelist.net') return;
+      url = parsed.href;
+    } catch {
+      return;
+    }
+    const positions = cells.eq(1).find('small').toArray()
+      .flatMap((el) => clean($(el).text()).split(','))
+      .map(clean)
+      .filter(Boolean);
+    const image = parseImageQuality(imageSrc(cells.first().find('img').first()));
+    staff.push({
+      person: {
+        mal_id: malId, url,
+        images: personImages(image), name,
+      },
+      positions,
+    });
+  });
+  return staff;
+}
+
+// Large casts can contain thousands of nested tables. A full Cheerio DOM
+// for One Piece exceeds a 256 MiB container. Tokenize once, retaining only
+// one batch of complete tables, including each character's nested actors.
+function parseAnimeCredits(html, id) {
+  const expected = { id, section: 'characters' };
+  if (html.length < 256 * 1024) {
+    const $ = loadPage(html, expected);
+    const heading = $('h2').filter((_, el) => clean($(el).text()) === 'Staff').first();
+    const block = heading.parent().hasClass('border_solid') ? heading.parent() : heading;
+    return { characters: parseAnimeCharacters($), staff: parseStaff($, block.nextUntil(':not(table)')) };
+  }
+
+  const characters = [];
+  const staff = [];
+  const options = { xml: { xmlMode: false } };
+  let verified = false;
+  let heading = null;
+  let inStaff = false;
+  let staffSeen = false;
+  let staffBorderDepth = 0;
+  let staffDepth = null;
+  let characterDepth = 0;
+  let divBorderStack = [];
+  let table = null;
+  let batch = '';
+  let batchKind;
+  function flush() {
+    if (!batch) return;
+    if (batchKind === 'staff') {
+      const $ = cheerio.load(batch, options, false);
+      staff.push(...parseStaff($, $.root().children('table')));
+    } else {
+      characters.push(...parseAnimeCharacters(cheerio.load('<div class="anime-character-container">' + batch + '</div>', options, false)));
+    }
+    batch = '';
+  }
+
+  const parser = new Parser({
+    onopentag(name, attrs) {
+      if (!verified && name === 'meta' && attrs.property === 'og:url') {
+        loadPage(html.slice(parser.startIndex, parser.endIndex + 1), expected);
+        verified = true;
+      }
+      if (!verified) return;
+      const classes = (attrs.class || '').split(/\s+/);
+      if (name === 'div') {
+        if (characterDepth > 0) characterDepth++;
+        else if (classes.includes('anime-character-container')) characterDepth = 1;
+        if (staffBorderDepth > 0) staffBorderDepth++;
+        divBorderStack.push(classes.includes('border_solid'));
+      }
+      if (table) {
+        if (name === 'table') table.depth++;
+        return;
+      }
+      if (name === 'h2') heading = '';
+      if (name !== 'table') {
+        if (staffDepth === null || (staffBorderDepth === 0 && !(name === 'h2' && heading === ''))) {
+          inStaff = false;
+        }
+        if (staffDepth !== null) staffDepth++;
+        return;
+      }
+      const cast = characterDepth > 0 && classes.includes('js-anime-character-table');
+      if (!cast && !inStaff) return;
+      table = { start: parser.startIndex, depth: 1, kind: cast ? 'cast' : 'staff' };
+    },
+    ontext(text) {
+      if (heading !== null) heading += text;
+    },
+    onclosetag(name) {
+      if (name === 'h2') {
+        const matched = !staffSeen && clean(heading) === 'Staff';
+        inStaff = matched;
+        heading = null;
+        if (matched) {
+          staffSeen = true;
+          if (divBorderStack.length && divBorderStack[divBorderStack.length - 1]) {
+            staffBorderDepth = 1;
+          }
+        }
+      }
+      let justClosedBorder = false;
+      if (name === 'div') {
+        divBorderStack.pop();
+        if (characterDepth > 0) characterDepth--;
+        if (staffBorderDepth > 0 && --staffBorderDepth === 0) {
+          // Staff tables live immediately after the .border_solid heading wrapper.
+          inStaff = true;
+          staffDepth = 0;
+          justClosedBorder = true;
+        }
+      }
+      if (table) {
+        if (name !== 'table' || --table.depth) return;
+        const end = parser.endIndex + 1;
+        if (batchKind !== table.kind || batch.length + end - table.start > 65536) flush();
+        batchKind = table.kind;
+        batch += html.slice(table.start, end);
+        table = null;
+        return;
+      }
+      if (!justClosedBorder && inStaff && staffDepth !== null && name !== 'table') {
+        if (--staffDepth < 0) {
+          inStaff = false;
+          staffDepth = null;
+        }
+      }
+    },
+  });
+  parser.end(html);
+  if (!verified) loadPage('', expected);
+  if (table && html.length > table.start) {
+    const end = html.length;
+    if (batchKind !== table.kind || batch.length + end - table.start > 65536) flush();
+    batchKind = table.kind;
+    batch += html.slice(table.start, end);
+  }
+  flush();
+  return { characters, staff };
+}
+
+module.exports = { parseAnimeCharacters, parseAnimeCredits };

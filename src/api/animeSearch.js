@@ -45,6 +45,9 @@ module.exports.searchAnime = searchAnime;
  */
 async function searchAnime(query) {
   const req = { query };
+  if (Array.isArray(req.query.q)) {
+    throw new ApiError(400, 'BadRequestException', 'Invalid q: repeated parameter');
+  }
   const q = req.query.q ? String(req.query.q) : '';
   if (q && q.length < 3) {
     throw new ApiError(400, 'BadRequestException', 'Search queries require at least 3 characters');
@@ -277,11 +280,15 @@ function parseGenreIds(value, name) {
     .split(',')
     .map((token) => token.trim())
     .filter((token) => token.length > 0);
+  if (tokens.length > 50) {
+    throw new ApiError(400, 'BadRequestException', `Too many ${name} values (max 50)`);
+  }
   return tokens.map((token) => {
-    if (!/^\d+$/.test(token) || Number.parseInt(token, 10) <= 0) {
+    const id = Number(token);
+    if (!/^\d+$/.test(token) || !Number.isSafeInteger(id) || id <= 0) {
       throw new ApiError(400, 'BadRequestException', `Invalid ${name}: ${value}`);
     }
-    return Number.parseInt(token, 10);
+    return id;
   });
 }
 

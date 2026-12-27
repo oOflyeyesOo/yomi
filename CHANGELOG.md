@@ -11,11 +11,21 @@ history in that repository.
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-27
+
 ### Added
 
+- Built-in Stremio-format addon for AIOStreams, Stremio and Nuvio with `/manifest.json`, `/configure` (catalog reorder, SFW, language, page size, ID preference, season grouping), and `/admin` (encrypted settings, account linking, Manifest Builder with `publicBase` support, custom lists, local overrides, cache tools, diagnostics).
+- Grouped IMDb franchise mapping (`src/addon/franchise.js`) with verified episode-boundary corrections, Cinemeta/TVmaze episode enrichment, and ongoing-series episode bounding for long runs (One Piece, Detective Conan).
+- Search query shortcut expansion and page ranking (`src/addon/search.js`), smart personal views (`src/addon/smartLists.js`: Continue Watching, Upcoming Episodes, Because You Watch), and new MAL catalogs (`yomi-completed-tv`, `yomi-rated-ona`).
+- Linked tracking accounts (AniList, Trakt, Simkl AUTH V2, MyAnimeList PKCE with `/callback`, public Kitsu usernames) with AES-256-GCM encrypted token storage and single-flight refresh for Trakt, Simkl and MAL.
+- Custom external lists (MDBList/Trakt) and hot-reloaded local mapping overrides (`local-mappings.json`, `/api/local-mappings`).
+- Jikan v4 endpoints: `/v4/anime/:id/staff`, `?include=staff` on `/v4/anime/:id/characters`, `/v4/anime/:id/forum`, `/v4/anime/:id/reviews`, `/v4/anime/:id/userupdates`, `/v4/mappings/:kind/:value`, `/v4/anime/:id/mappings`, and live `/v4/openapi.json`.
+- Offline and optional live release verification (`scripts/release-check.js`, `docs/release-checks.md`) wired into GitHub Actions CI.
+- Poster template support (`POSTER_URL_TEMPLATE`) plus dedicated `RPDB_APIKEY` and `TOPPOSTERS_APIKEY` settings.
 - `GET /health` — liveness/readiness payload (`status`, `name`, `version`,
-  `uptime_seconds`, cache entry/pending counts). Answers before the Origin gate
-  so Docker and Kubernetes probes work in strict mode.
+  `uptime_seconds`, cache entry/pending counts, dataset status, refresh state).
+  Answers before the Origin gate so Docker and Kubernetes probes work in strict mode.
 - `GET /v4` — service descriptor with name, version, documentation and health
   URL. Previously this path 404'd, which breaks health checks that probe the API
   root.
@@ -37,33 +47,11 @@ history in that repository.
   with `no-store` on `/api/*`.
 - `CACHE_STALE_GRACE_MS`, `ADMIN_TOKEN`, `RATE_LIMIT_PER_MIN` and
   `RATE_LIMIT_ENFORCE` environment variables.
-- Root `Dockerfile` (Node 24 slim, non-root, `/app/data` volume, `/health`
+- Root `Dockerfile` (Node 24 Alpine, non-root, `/app/data` volume, `/health`
   healthcheck) and `.dockerignore`.
 - Tests: `test/swr.test.js`, `test/topAnime.parser.test.js`,
   `test/top.route.test.js`, `test/genres.parser.test.js`,
   `test/transport.test.js`.
-- PHP track in `jikan-rest-slim/`: the pinned Jikan core v4.2.4 RoadRunner build
-  plus an **experimental** Jikan core v5 / Laravel 13 / Octane image
-  (`Dockerfile.laravel13`, upstream `laravel-12` at `d668dda3`, PHP 8.4.27,
-  `/up` liveness), each with `RepositoryQuery` worker-leak hardening.
-  The v5 track ships jikan core 5.0.0's parser consistency fixes (UTC-midnight
-  dates, null placeholder images, no cross-request DOM mutation) and the same v4
-  HTTP surface plus `/v4/docs`, `/v4/ai/manifest.json` and Swagger UI — note that
-  the core's new news/article methods are **not** exposed as `/v4/news` or
-  `/v4/articles` routes on `laravel-12`. v4.2.4 stays the byte-exact v4
-  reference. Measured: 437 MiB image, `/up` in ~2 s, `indexer:genres` yields the
-  same 78 genres / `1 Action 5077` as the Node build, and indexing + Mongo `$text`
-  search work once `APP_URL` points at the container itself (port included) and
-  `php artisan migrate --force` has run once. See `jikan-rest-slim/README.md` for
-  build instructions, the measured prerequisites, and the parity checklist.
-- Three-way benchmark of the Node server, the v4.2.4 build and the v5 image on
-  one host (cold hit + median of five warm hits, identical routes, `curl` timing):
-  Node 216 MB image / **66 MiB RSS** / 662 ms boot / 1.5–5.3 ms warm; Yomi v5
-  458 MB / 462 MiB + 101 MiB MongoDB / ~2 s / 7.5–21 ms warm; v4.2.4 435 MB /
-  379 MiB at its 384 MiB cap + 116 MiB MongoDB / 37–539 ms warm. Genres agree
-  across all three (78 entries, `1 Action 5077`). The same run flagged two Node
-  surface gaps, `/v4/anime/{id}` and `/v4/characters/{id}`, which are fixed
-  in the entry below.
 
 ### Changed
 

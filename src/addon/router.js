@@ -12,14 +12,17 @@ const { state, startAddonRefresh, getAddonState } = require('./state');
 const { getJson } = require('./apiClient');
 const accounts = require('../accounts');
 const session = require('../linking/session');
+const smart = require('./smartLists');
 const { titleIdOf } = require('./ids');
 const { resolveTitleId, preferredPreview } = require('./resolution');
+const { franchise } = require('./franchise');
 const { loadMeta } = require('./meta');
 const { addonRoutes } = require('./routes');
 const { discoveryCatalogs } = require('./manifest');
 const { localSearch } = require('./localSearch');
+const { expandQuery, rankPage } = require('./search');
 const { getKitsuCatalog, getAnilistCatalog } = require('./external');
-const { skipOf, collectWindow, snapshotWindow, collectResolved, createExpiringCache } = require('./catalog');
+const { skipOf, collectWindow, collectGrouped, snapshotWindow, collectResolved, createExpiringCache } = require('./catalog');
 
 // Provider page sizes differ: Yomi/Jikan and AniList page 25 rows, Kitsu at
 // most 20 (external.js), and Kitsu snapshots store page 1 only. skip is an
@@ -90,6 +93,22 @@ const CATALOGS = [
     path: (page) => `/top/anime?type=movie&page=${page}&limit=${CATALOG_PAGE_SIZE}`,
     genreQuery: { type: 'movie', order_by: 'score' },
     sfwViaSearch: true,
+  },
+  {
+    id: 'yomi-completed-tv',
+    name: 'Yomi Top Completed TV Series',
+    type: 'anime',
+    extra: [...GENRE_EXTRA, ...DECADE_EXTRA],
+    genreQuery: { type: 'tv', status: 'complete', order_by: 'score' },
+    viaSearch: true,
+  },
+  {
+    id: 'yomi-rated-ona',
+    name: 'Yomi Top Web Series (ONA)',
+    type: 'anime',
+    extra: [...GENRE_EXTRA, ...DECADE_EXTRA],
+    genreQuery: { type: 'ona', order_by: 'score' },
+    viaSearch: true,
   },
   {
     id: 'yomi-search',
@@ -306,32 +325,32 @@ function kitsuName(entry, language) {
   return entry.name;
 }
 
-// Genre name -> MAL genre/theme/demographic id. The expiring cache keeps a
-// successful map for hours but retries a failed load after a short delay, so
-// one upstream hiccup does not poison genre browsing until restart.
-async function loadGenreMap() {
+// Each group expires independently so one failed request cannot hide
+// themes or demographics for the full six-hour cache lifetime.
+async function loadGenreGroup(filter) {
   const map = new Map();
-  let fetched = 0;
-  for (const filter of ['genres', 'themes', 'demographics']) {
-    try {
-      const json = await getJson(`/genres/anime?filter=${filter}`);
-      fetched += 1;
-      for (const g of json.data || []) {
-        if (g && g.name && Number.isInteger(g.mal_id)) {
-          map.set(String(g.name).toLowerCase(), g.mal_id);
-        }
+  try {
+    const json = await getJson(`/genres/anime?filter=${filter}`);
+    for (const g of json.data || []) {
+      if (g && g.name && Number.isInteger(g.mal_id)) {
+        map.set(String(g.name).toLowerCase(), g.mal_id);
       }
-    } catch {
-      // A failed group just leaves those names unresolvable.
     }
+  } catch {
+    return { value: map, ok: false };
   }
-  return { value: map, ok: fetched > 0 };
+  return { value: map, ok: map.size > 0 };
 }
-const genreCache = createExpiringCache(loadGenreMap);
+
+const genreGroups = ['genres', 'themes', 'demographics'].map((filter) =>
+  createExpiringCache(() => loadGenreGroup(filter))
+);
 
 async function resolveGenreId(name) {
-  const map = await genreCache();
-  return (map && map.get(String(name || '').trim().toLowerCase())) || null;
+  const key = String(name || '').trim().toLowerCase();
+  const groups = await Promise.all(genreGroups.map((get) => get()));
+  // Preserve the original last-group-wins order for duplicate names.
+  return groups.findLast((group) => group.has(key))?.get(key) || null;
 }
 
 // Genre browsing and sfw browsing of ranked catalogs go through /anime, so
@@ -354,17 +373,42 @@ function identitySearchPath(catalog, page, sfw, genreId, decadeRange = null) {
   return `/anime?${params.toString()}`;
 }
 
-function dedupeGrouped(metas, preferences) {
-  if (!preferences || preferences.seasonGrouping !== 'grouped') return metas;
-  const seen = new Set();
-  const out = [];
-  for (const meta of metas) {
-    if (!meta || !meta.id) continue;
-    if (seen.has(meta.id)) continue;
-    seen.add(meta.id);
-    out.push(meta);
+const { createTtlCache } = require('../lib/ttlCache');
+const groupedCursors = createTtlCache({ maxSize: 64, defaultTtlMs: 30 * 60_000 });
+
+async function previewWindow(ctx, source, pageSize, fetchPage, project) {
+  const options = { skip: ctx.skip, pageSize, windowSize: ctx.windowSize };
+  if (ctx.preferences?.seasonGrouping !== 'grouped') {
+    const entries = await collectWindow(fetchPage, options);
+    return (await project(entries)).filter(Boolean);
   }
-  return out;
+  // Preserve nulls until after terminal-page detection.
+  return collectGrouped(async (page) => {
+    const raw = await fetchPage(page);
+    return { ...raw, items: await project(raw.items) };
+  }, {
+    ...options, cache: groupedCursors,
+    key: [source, ctx.type, ctx.preferences.idPreference, languageOfPreference(ctx.preferences)],
+  });
+}
+
+function yomiWindow(ctx, pathForPage, pageSize, emptyOn404 = false) {
+  const source = ctx.searchTerm ? [pathForPage(1), ctx.searchTerm] : pathForPage(1);
+  return previewWindow(ctx, source, pageSize, async (page) => {
+    const path = pathForPage(page);
+    if (!path) return { items: [], hasNextPage: false };
+    try {
+      const json = await getJson(path);
+      const rows = Array.isArray(json.data) ? json.data : [];
+      return {
+        items: ctx.searchTerm ? rankPage(rows, ctx.searchTerm) : rows,
+        hasNextPage: json.pagination?.has_next_page,
+      };
+    } catch (err) {
+      if (emptyOn404 && err?.status === 404) return { items: [], hasNextPage: false };
+      throw err;
+    }
+  }, (items) => items.map((entry) => previewOf(entry, ctx)));
 }
 
 function searchPathFor(catalog, term, page, sfw) {
@@ -378,31 +422,19 @@ function searchPathFor(catalog, term, page, sfw) {
 }
 
 
-async function sendYomiCatalog(res, ctx, pathForPage) {
-  const entries = await collectWindow(
-    async (page) => {
-      const json = await getJson(pathForPage(page));
-      return {
-        items: Array.isArray(json.data) ? json.data : [],
-        hasNextPage: json.pagination ? json.pagination.has_next_page : undefined,
-      };
-    },
-    { skip: ctx.skip, pageSize: CATALOG_PAGE_SIZE, windowSize: ctx.windowSize }
-  );
-  const metas = dedupeGrouped(entries.map((entry) => previewOf(entry, ctx)).filter(Boolean), ctx.preferences);
+async function sendYomiCatalog(res, ctx, pathForPage, onEmpty) {
+  const metas = await yomiWindow(ctx, pathForPage, CATALOG_PAGE_SIZE);
+  if (onEmpty && !metas.length) return onEmpty();
   return sendJson(res, 200, { metas }, CATALOG_CACHE);
 }
 
 async function sendAnilistCatalog(res, catalog, ctx, sfw) {
-  // AniList's Page is requested with perPage: 25 (external.js).
-  const media = await collectWindow(
+  const metas = await previewWindow(ctx, ['anilist', catalog.anilistSort, sfw], ANILIST_PAGE_SIZE,
     async (page) => ({ items: await getAnilistCatalog(catalog.anilistSort, page, sfw) }),
-    { skip: ctx.skip, pageSize: ANILIST_PAGE_SIZE, windowSize: ctx.windowSize }
-  );
-  const metas = media
-    .map((m) => anilistPreview(m, ctx.type, ctx.preferences))
-    .filter(Boolean)
-    .map((preview) => preferredPreview(state, preview, ctx.preferences));
+    (items) => items.map((m) => {
+      const preview = anilistPreview(m, ctx.type, ctx.preferences);
+      return preview && preferredPreview(state, preview, ctx.preferences);
+    }));
   return sendJson(res, 200, { metas }, CATALOG_CACHE);
 }
 
@@ -503,21 +535,23 @@ async function handleKitsuCatalog(res, catalog, ctx, sfw) {
   // A snapshot is built through the crosswalk, so unmapped entries can be
   // dropped: anything shorter than a full raw Kitsu page would shift every
   // later live offset. Only a complete page is trustworthy.
-  const fromSnapshot =
-    Array.isArray(snapshot) && snapshot.length >= KITSU_PAGE_SIZE
-      ? snapshotWindow(snapshot, ctx.skip, ctx.windowSize)
-      : null;
-  if (fromSnapshot) {
-    const metas = fromSnapshot.map((meta) =>
-      preferredPreview(state, { ...meta, type: ctx.type }, ctx.preferences)
-    );
-    return sendJson(res, 200, { metas }, CATALOG_CACHE);
-  }
-
-  const entries = await collectWindow(
-    async (page) => ({ items: await getKitsuCatalog(catalog.kitsuKind, page, sfw) }),
-    { skip: ctx.skip, pageSize: KITSU_PAGE_SIZE, windowSize: ctx.windowSize }
+  const complete = Array.isArray(snapshot) && snapshot.length >= KITSU_PAGE_SIZE;
+  const grouped = ctx.preferences?.seasonGrouping === 'grouped';
+  const fromSnapshot = complete && !grouped && snapshotWindow(snapshot, ctx.skip, ctx.windowSize);
+  const projectSnapshot = (items) => items.map((meta) =>
+    preferredPreview(state, { ...meta, type: ctx.type }, ctx.preferences)
   );
+  if (fromSnapshot) return sendJson(res, 200, { metas: projectSnapshot(fromSnapshot) }, CATALOG_CACHE);
+
+  const metas = await previewWindow(ctx, ['kitsu', catalog.kitsuKind, sfw, Boolean(complete)], KITSU_PAGE_SIZE,
+    async (page) => ({
+      items: grouped && complete && page === 1 ? snapshot : await getKitsuCatalog(catalog.kitsuKind, page, sfw),
+    }),
+    (items) => items === snapshot ? projectSnapshot(items) : kitsuPreviews(items, ctx, language));
+  return sendJson(res, 200, { metas }, CATALOG_CACHE);
+}
+
+async function kitsuPreviews(entries, ctx, language) {
   // One preview per upstream entry: skip is an offset into this list, so an
   // unresolvable id falls back to a kitsu: preview instead of being dropped.
   const malIds = await resolveKitsuEntries(entries, (entry) =>
@@ -538,12 +572,17 @@ async function handleKitsuCatalog(res, catalog, ctx, sfw) {
     if (entry.genres && entry.genres.length) preview.genres = entry.genres;
     metas.push(preferredPreview(state, preview, ctx.preferences));
   });
-  return sendJson(res, 200, { metas }, CATALOG_CACHE);
+  return metas;
 }
 
+// Keep scrolling on the same index after an empty or unavailable first page.
+const localSearchPages = createTtlCache({ maxSize: 128, defaultTtlMs: 5 * 60_000 });
+
 async function handleSearchCatalog(res, catalog, ctx, extras, sfw) {
-  const term = String(extras.search || '').trim();
-  if (!term) return sendJson(res, 200, { metas: [] });
+  const raw = String(extras.search || '').trim();
+  if (!raw || raw.length > 256) return sendJson(res, 200, { metas: [] });
+  const term = expandQuery(raw);
+  const key = JSON.stringify([ctx.type, catalog.searchType, term, sfw, ctx.preferences?.seasonGrouping, ctx.preferences?.idPreference]);
   const fromIndex = () => {
     const metas = localSearch(state.aliasIndex, {
       term,
@@ -551,15 +590,21 @@ async function handleSearchCatalog(res, catalog, ctx, extras, sfw) {
       skip: ctx.skip,
       limit: ctx.windowSize,
       sfw,
-    }).map((preview) => preferredPreview(state, preview, ctx.preferences));
-    return sendJson(res, 200, { metas }, CATALOG_CACHE);
+      project: (preview) => applyPosterTemplate(preferredPreview(state, preview, ctx.preferences), ctx),
+    });
+    if (!ctx.skip && metas.length && term.length >= 3) localSearchPages.set(key, true);
+    return sendJson(res, 200, { metas }, 'private, max-age=30');
   };
   // MAL rejects queries shorter than 3 characters; the local index can match.
-  if (term.length < 3) return fromIndex();
+  if (term.length < 3 || (ctx.skip && localSearchPages.has(key))) return fromIndex();
+  if (!ctx.skip) localSearchPages.delete(key);
   try {
-    return await sendYomiCatalog(res, ctx, (page) => searchPathFor(catalog, term, page, sfw));
+    // Only a first-page miss may start a local search. A terminal page
+    // must not silently switch data sources and restart pagination.
+    return await sendYomiCatalog(res, { ...ctx, searchTerm: raw }, (page) => searchPathFor(catalog, term, page, sfw),
+      !sfw && !ctx.skip ? fromIndex : null);
   } catch {
-    // The alias index is a fallback only: a working upstream page wins.
+    if (ctx.skip) return sendJson(res, 200, { metas: [] }, 'private, no-store');
     return fromIndex();
   }
 }
@@ -634,31 +679,14 @@ async function handleDiscoveryCatalog(res, catalog, ctx, extras, sfw) {
   };
   if (!pathForPage(1)) return sendJson(res, 200, { metas: [] });
 
-  const entries = await collectWindow(
-    async (page) => {
-      const pathname = pathForPage(page);
-      if (!pathname) return { items: [], hasNextPage: false };
-      let json;
-      try {
-        json = await getJson(pathname);
-      } catch (err) {
-        // An unknown discovery resource (e.g. a studio id with no page) is an
-        // empty row, not an addon error.
-        if (err && err.status === 404) return { items: [], hasNextPage: false };
-        throw err;
-      }
-      return {
-        items: Array.isArray(json.data) ? json.data : [],
-        hasNextPage: json.pagination ? json.pagination.has_next_page : undefined,
-      };
-    },
-    { skip: ctx.skip, pageSize, windowSize: ctx.windowSize }
-  );
-  const metas = dedupeGrouped(entries.map((entry) => previewOf(entry, ctx)).filter(Boolean), ctx.preferences);
+  const metas = await yomiWindow(ctx, pathForPage, pageSize, true);
   return sendJson(res, 200, { metas }, CATALOG_CACHE);
 }
 
 const ACCOUNT_CATALOG_STATUS = {
+  'yomi-acct-resume': 'resume',
+  'yomi-acct-airing': 'airing',
+  'yomi-acct-picks': 'picks',
   'yomi-acct-watching': 'watching',
   'yomi-acct-plan': 'plan',
   'yomi-acct-completed': 'completed',
@@ -666,7 +694,7 @@ const ACCOUNT_CATALOG_STATUS = {
   'yomi-acct-dropped': 'dropped',
 };
 
-const ACCOUNT_STATUS_SET = new Set(['watching', 'plan', 'completed', 'hold', 'dropped']);
+const ACCOUNT_STATUS_SET = new Set(Object.values(ACCOUNT_CATALOG_STATUS));
 const ACCOUNT_PROVIDER_SET = new Set(['anilist', 'trakt', 'simkl', 'mal', 'kitsu']);
 
 function parseAccountCatalog(id) {
@@ -701,8 +729,55 @@ function accountHandleFor(preferences, provider) {
 // provider list call. One request gets a total budget (list + enrichment) and a
 // small worker pool, so a slow provider or a huge library cannot hold the
 // player; a deep skip only ever enriches the requested window.
-const ACCOUNT_CATALOG_DEADLINE_MS = intEnv('ACCOUNT_CATALOG_DEADLINE_MS', 4000, 50, 15000);
+const ACCOUNT_CATALOG_DEADLINE_MS = intEnv('ACCOUNT_CATALOG_DEADLINE_MS', 7000, 50, 15000);
 const ACCOUNT_RESOLVE_WORKERS = 4;
+
+// Stremio opens several views of the same list simultaneously. Share only
+// the pending read, never the finished response or a user's rendered cards.
+const pendingLists = new Map();
+function readAccountList(handle, status, deadline) {
+  const remaining = deadline - Date.now();
+  if (remaining <= 0) return Promise.resolve(null);
+  const key = handle + ':' + status;
+  let entry = pendingLists.get(key);
+  if (!entry) {
+    const controller = new AbortController();
+    const created = { controller, waiters: 0, promise: null, settled: false };
+    created.promise = Promise.resolve()
+      .then(() => session.fetchLinkedList({ handle, status, signal: controller.signal }))
+      .finally(() => {
+        created.settled = true;
+        if (pendingLists.get(key) === created) pendingLists.delete(key);
+      });
+    // Prevent unhandled rejection when all waiters timed out or aborted early.
+    created.promise.catch(() => {});
+    entry = created;
+    if (pendingLists.size < 128) pendingLists.set(key, entry);
+  }
+  entry.waiters += 1;
+  return new Promise((resolve, reject) => {
+    let done = false;
+    const leave = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      entry.waiters -= 1;
+      if (entry.waiters === 0 && !entry.settled) {
+        if (pendingLists.get(key) === entry) pendingLists.delete(key);
+        entry.controller.abort();
+      }
+    };
+    const timer = setTimeout(() => {
+      leave();
+      resolve(null);
+    }, remaining);
+    if (typeof timer.unref === 'function') timer.unref();
+    entry.promise.then(
+      (value) => { leave(); resolve(value); },
+      (err) => { leave(); reject(err); }
+    );
+  });
+}
 
 /** Positive safe integer from a number or a digit string, else null. */
 function positiveId(value) {
@@ -734,6 +809,7 @@ function accountCard(item, ctx) {
   const poster = typeof item.poster === 'string' && /^https?:\/\//i.test(item.poster) ? item.poster : null;
   return {
     key: id || `title:${title}`,
+    note: item.note,
     malId,
     fallback: {
       id: id || `yomi-acct:${Buffer.from(title).toString('base64url').slice(0, 40)}`,
@@ -745,13 +821,13 @@ function accountCard(item, ctx) {
   };
 }
 
-/** True while the capability handle still points at a linked account. */
-function accountStillLinked(handle) {
+/** Return only a currently linked account. */
+function linkedAccount(handle) {
   try {
     const account = accounts.get(handle);
-    return Boolean(account) && account.status === 'linked';
+    return account?.status === 'linked' ? account : null;
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -763,7 +839,16 @@ function accountStillLinked(handle) {
  * so they are dropped too.
  */
 async function accountPreview(card, ctx, deadline) {
-  if (!card.malId) return ctx.sfw ? null : preferredPreview(state, card.fallback, ctx.preferences);
+  if (!card.malId) {
+    if (ctx.sfw) return null;
+    const preview = preferredPreview(state, card.fallback, ctx.preferences);
+    // An IMDb poster needs no crosswalk or episode download. Leave the
+    // optional Stremio image service disabled alongside Cinemeta.
+    if (!preview.poster && /^tt\d+$/.test(preview.id) && process.env.CINEMETA_EPISODES !== 'false') {
+      return { ...preview, poster: 'https://images.metahub.space/poster/medium/' + preview.id + '/img' };
+    }
+    return preview;
+  }
   let full = null;
   try {
     const json = await boundedByDeadline(
@@ -811,24 +896,39 @@ async function handleAccountCatalog(res, catalog, ctx, extras, preferences) {
   const handle = parsed ? accountHandleFor(preferences, parsed.provider) : null;
   // Local exits first: no handle, an unknown status or a revoked account never
   // reaches a provider.
-  if (!handle || !status || !accountStillLinked(handle)) return sendPrivate({ metas: [] });
+  const account = handle && status && linkedAccount(handle);
+  if (!account) return sendPrivate({ metas: [] });
+  const { provider } = account;
+  const stillLinked = () => {
+    const current = linkedAccount(handle);
+    return current && current.provider === provider;
+  };
+  if (parsed.provider && parsed.provider !== provider) return sendPrivate({ metas: [] });
+  const isView = ['resume', 'airing', 'picks'].includes(status);
+  if (isView && !smart.smartViews(provider).some(([id]) => id === status)) return sendPrivate({ metas: [] });
 
   // One budget covers the provider list call and the enrichment below.
   const deadline = Date.now() + ACCOUNT_CATALOG_DEADLINE_MS;
   let items;
   try {
-    items = await boundedByDeadline(
-      (signal) => session.fetchLinkedList({ handle, status, signal }),
-      deadline
-    );
+    items = await readAccountList(handle, isView ? 'watching' : status, deadline);
   } catch {
     return sendPrivate({ metas: [] });
   }
   if (!Array.isArray(items)) return sendPrivate({ metas: [] });
   // The account may have been revoked while the provider call was in flight.
-  if (!accountStillLinked(handle)) return sendPrivate({ metas: [] });
+  if (!stillLinked()) return sendPrivate({ metas: [] });
 
   try {
+    if (status === 'resume') items = smart.resume(items);
+    if (status === 'airing') items = smart.airing(items);
+    if (status === 'picks') {
+      items = await smart.picks(items, async (id) => {
+        const json = await boundedByDeadline((signal) => getJson('/anime/' + id + '/recommendations', { signal }), deadline);
+        return json?.data;
+      });
+      if (!stillLinked()) return sendPrivate({ metas: [] });
+    }
     const cards = [];
     const seen = new Set();
     for (const item of items) {
@@ -846,52 +946,49 @@ async function handleAccountCatalog(res, catalog, ctx, extras, preferences) {
     );
     const metas = [];
     previews.forEach((preview, index) => {
-      if (preview) metas.push(preview);
-      // Past the deadline an unenriched non-SFW row is still a usable card.
-      else if (!ctx.sfw) metas.push(preferredPreview(state, window[index].fallback, ctx.preferences));
+      const card = window[index];
+      const result = preview || (!ctx.sfw && preferredPreview(state, card.fallback, ctx.preferences));
+      if (!result) return;
+      metas.push(card.note ? { ...result, description: [card.note, result.description].filter(Boolean).join('\n') } : result);
     });
     // Revocation can also happen during enrichment: never answer after it.
-    if (!accountStillLinked(handle)) return sendPrivate({ metas: [] });
+    if (!stillLinked()) return sendPrivate({ metas: [] });
     return sendPrivate({ metas });
   } catch {
     return sendPrivate({ metas: [] });
   }
 }
 
-/**
- * @param {object} [preferences] User preferences: { catalogs, sfw, pageSize,
- *   language, idPreference }. catalogs is the manifest whitelist, sfw wins
- *   over the request extra, pageSize caps the returned window to 10/20/25,
- *   and language/idPreference reach the preview mappers.
- */
 const { fetchCustomListItems } = require('./customLists');
-const CUSTOM_LIST_CACHE = new Map();
 const CUSTOM_LIST_TTL_MS = 30 * 60 * 1000;
+const customListCache = createTtlCache({ maxSize: 50, defaultTtlMs: CUSTOM_LIST_TTL_MS });
 
 async function handleCustomListCatalog(res, catalog, ctx) {
   const lists = Array.isArray(state.customLists) ? state.customLists : [];
   const list = lists.find((entry) => `yomi-list-${entry.slug}` === catalog.id);
   if (!list) return sendJson(res, 404, { metas: [] });
+  // External feed previews have no reliable age rating, even on cache hits.
+  if (ctx.sfw) return sendJson(res, 200, { metas: [] });
+
   const cacheKey = `${list.slug}:${list.url}`;
-  const cached = CUSTOM_LIST_CACHE.get(cacheKey);
-  let items;
-  if (cached && Date.now() - cached.at < CUSTOM_LIST_TTL_MS) {
-    items = cached.items;
-  } else {
-    let traktClientId = null;
-    try {
-      const settings = require('../settings');
-      traktClientId = settings.resolve('trakt:clientId', process.env.TRAKT_CLIENT_ID || '').value || null;
-    } catch {
-      traktClientId = process.env.TRAKT_CLIENT_ID || null;
+  const items = await customListCache.getOrLoad(cacheKey, async () => {
+    let traktClientId = process.env.TRAKT_CLIENT_ID || null;
+    if (list.source === 'trakt') {
+      try {
+        const settings = require('../settings');
+        traktClientId = settings.resolve('trakt:clientId', traktClientId || '').value || null;
+      } catch {
+        // Keep the environment fallback when the settings store is unavailable.
+      }
     }
     try {
-      items = await fetchCustomListItems(list, { traktClientId });
+      return await fetchCustomListItems(list, { traktClientId });
     } catch {
-      items = [];
+      return [];
     }
-    CUSTOM_LIST_CACHE.set(cacheKey, { at: Date.now(), items });
-  }
+  }, { ttlMs: (rows) => rows.length ? CUSTOM_LIST_TTL_MS : 30_000 });
+  // Transient provider failures can look like empty lists. Allow a quick retry.
+  if (!items.length) return sendJson(res, 200, { metas: [] });
   const start = ctx.skip || 0;
   const limit = ctx.windowSize || CATALOG_PAGE_SIZE;
   const slice = items.slice(start, start + limit).map((item) => ({
@@ -901,6 +998,12 @@ async function handleCustomListCatalog(res, catalog, ctx) {
   return sendJson(res, 200, { metas: slice }, CATALOG_CACHE);
 }
 
+/**
+ * @param {object} [preferences] User preferences: { catalogs, sfw, pageSize,
+ *   language, idPreference }. catalogs is the manifest whitelist, sfw wins
+ *   over the request extra, pageSize caps the returned window to 10/20/25,
+ *   and language/idPreference reach the preview mappers.
+ */
 async function handleCatalog(res, requestedType, id, extraSegment, query, preferences) {
   const prefs = preferences && typeof preferences === 'object' ? preferences : {};
   let catalog = CATALOGS.find((c) => c.id === id);
@@ -945,7 +1048,7 @@ async function handleCatalog(res, requestedType, id, extraSegment, query, prefer
     const decadeRange = decadeKey && Object.prototype.hasOwnProperty.call(DECADE_RANGES, decadeKey)
       ? DECADE_RANGES[decadeKey]
       : null;
-    if ((extras.genre || decadeRange) && catalog.genreQuery) {
+    if ((extras.genre || decadeRange || catalog.viaSearch) && catalog.genreQuery) {
       let genreId = null;
       if (extras.genre) {
         genreId = await resolveGenreId(extras.genre);
@@ -1039,15 +1142,17 @@ function boundedByDeadline(work, deadline) {
 async function resolveLastVideo(titleId, ctx, deadline, signal) {
   try {
     const resolved = await resolveWithKitsuSlots(titleId);
-    // A broader id shared by several MAL entries has no single winner.
-    if (!resolved || resolved.ambiguous || !resolved.malId) return null;
+    const malId = !resolved?.malId
+      ? franchise(state, titleId, ctx.preferences)?.malId
+      : resolved?.malId;
+    if (!malId) return null;
     // Never start the self-call once the request budget is spent.
     if (Date.now() >= deadline) return null;
     // The deadline's signal cancels this self-call when the request stops
     // waiting, instead of letting it run to its own upstream timeout.
-    const { data: full } = await getJson(`/anime/${resolved.malId}/full`, { signal });
-    // SFW must not surface explicit titles from the user's library.
-    if (ctx.sfw && isExplicitRating(full && full.rating)) return null;
+    const { data: full } = await getJson(`/anime/${malId}/full`, { signal });
+    // SFW must not surface explicit or unverified titles from the user's library.
+    if (ctx.sfw && !isSfwRating(full && full.rating)) return null;
     const preview = toPreview(full, ctx.type, ctx.preferences);
     if (!preview) return null;
     preview.id = titleId;
@@ -1073,10 +1178,51 @@ async function handleLastVideos(res, lastVideosIds, ctx) {
   return sendJson(res, 200, { metas }, 'private, no-store');
 }
 
+const pendingMeta = new Map();
+
+function verifiedAccountPrefs(preferences) {
+  if (!preferences || typeof preferences !== 'object') return { prefs: preferences, personal: false };
+  const isLinked = (handle) => {
+    if (typeof handle !== 'string' || !handle) return false;
+    try {
+      return accounts.get(handle)?.status === 'linked';
+    } catch {
+      return false;
+    }
+  };
+  const hasSingle = isLinked(preferences.account);
+  const linkedList = Array.isArray(preferences.accounts) ? preferences.accounts.filter(isLinked) : [];
+  if (hasSingle || linkedList.length) {
+    if (!hasSingle && Array.isArray(preferences.accounts) && linkedList.length !== preferences.accounts.length) {
+      return { prefs: { ...preferences, accounts: linkedList }, personal: true };
+    }
+    return { prefs: preferences, personal: true };
+  }
+  if (preferences.account || (Array.isArray(preferences.accounts) && preferences.accounts.length)) {
+    const cleaned = { ...preferences };
+    delete cleaned.account;
+    delete cleaned.accounts;
+    return { prefs: cleaned, personal: false };
+  }
+  return { prefs: preferences, personal: false };
+}
+
 async function handleMeta(res, type, id, preferences) {
-  const meta = await loadMeta(state, type, id, preferences || null, getJson);
+  const { prefs, personal } = verifiedAccountPrefs(preferences);
+  // Stremio and aggregators may request the same title concurrently.
+  // Share only identical in-flight work. Never retain a private response.
+  const key = JSON.stringify([type, id, prefs]);
+  let task = pendingMeta.get(key);
+  if (!task) {
+    task = loadMeta(state, type, id, prefs || null, getJson);
+    if (pendingMeta.size < 128) {
+      task = task.finally(() => pendingMeta.delete(key));
+      pendingMeta.set(key, task);
+    }
+  }
+  const meta = await task;
   if (!meta) return sendJson(res, 404, { meta: {} });
-  return sendJson(res, 200, { meta }, 'public, max-age=3600, stale-while-revalidate=86400');
+  return sendJson(res, 200, { meta }, personal ? 'private, no-store' : 'public, max-age=3600, stale-while-revalidate=86400');
 }
 
 function sendUpstreamError(res, err) {

@@ -1,4 +1,5 @@
 const pkg = require('../../package.json');
+const { MAX_PAGE } = require('./query');
 
 const OPENAPI_VERSION = '3.0.3';
 
@@ -48,6 +49,86 @@ function registeredGetRoutes(router) {
   return routePaths;
 }
 
+// Route keys use the Express spelling, independent of the mount prefix.
+function query(name, schema, description) {
+  return { name, in: 'query', required: false, schema, description };
+}
+
+const choice = (name, values, description) => query(name, { type: 'string', enum: values }, description);
+const page = query('page', { type: 'integer', minimum: 1, maximum: MAX_PAGE, default: 1 });
+const limit = (maximum, fallback = 25) =>
+  query('limit', { type: 'integer', minimum: 1, maximum, default: fallback });
+const sfw = query('sfw', { type: 'boolean' });
+const sort = choice('sort', ['asc', 'desc']);
+const types = ['tv', 'movie', 'ova', 'ona', 'special', 'music', 'cm', 'pv', 'tv_special'];
+const rating = choice('rating', ['g', 'pg', 'pg13', 'r17', 'r', 'rx']);
+const season = [page, limit(25), choice('filter', types), sfw, query('continuing', { type: 'boolean' })];
+const schedule = [page, limit(25), sfw, query('kids', { type: 'boolean' }, 'Omit to include both audiences.')];
+const title = query('q', { type: 'string' });
+const number = (minimum, maximum) => ({ type: 'number', minimum, maximum });
+const year = { type: 'integer', minimum: 1800, maximum: 2100 };
+const QUERY_PARAMETERS = {
+  '/anime': [
+    page, limit(50), sfw, choice('type', types), rating,
+    query('q', { type: 'string', minLength: 3, maxLength: 255 }, 'Use q or letter, never both.'),
+    query('letter', { type: 'string', pattern: '^[A-Za-z]$' }),
+    choice('status', ['airing', 'complete', 'completed', 'upcoming']),
+    choice('order_by', ['title', 'start_date', 'end_date', 'episodes', 'score', 'members', 'type', 'rated', 'rating']),
+    sort, query('score', number(1, 9.99), 'Cannot be combined with min_score or max_score.'),
+    query('min_score', number(0, 10)), query('max_score', number(1, 10)),
+    ...['genres', 'genres_exclude'].map((key) =>
+      query(key, { type: 'string' }, 'Comma-separated genre IDs. Use only one genre filter.')),
+    ...['producer', 'producers'].map((key) =>
+      query(key, { type: 'string', pattern: '^[1-9][0-9]*$' }, 'One producer ID. Use only one spelling.')),
+    ...['start_date', 'end_date'].map((key) => query(key, { type: 'string' }, 'YYYY, YYYY-MM or YYYY-MM-DD.')),
+    query('unapproved', { type: 'boolean' }, 'Unsupported; truthy values return 400.'),
+  ],
+  '/anime/:id/characters': [choice('include', ['staff'], 'Optional: set to staff to include production credits.')],
+  '/anime/:id/episodes': [page],
+  '/anime/:id/videos/episodes': [page],
+  '/anime/:id/news': [page],
+  '/anime/:id/forum': [choice('filter', ['all', 'episode', 'other'])],
+  '/anime/:id/userupdates': [page],
+  '/anime/:id/reviews': [
+    page, query('preliminary', { type: 'boolean', default: false }),
+    query('spoilers', { type: 'boolean', default: false }),
+  ],
+  '/recommendations/anime': [page],
+  '/random/anime': [sfw],
+  '/genres/anime': [choice('filter', ['genres', 'themes', 'demographics', 'explicit_genres', 'explicit'])],
+  '/seasons/now': season,
+  '/seasons/upcoming': season,
+  '/seasons/:year/:season': season,
+  '/schedules': [...schedule, choice('filter', [
+    'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday', 'other', 'unknown',
+  ])],
+  '/schedules/:filter': [...schedule, choice('filter', [
+    'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday', 'other', 'unknown',
+  ], 'Optional; when present it must match the path segment.')],
+  '/top/anime': [
+    page, limit(25), sfw, rating,
+    choice('type', types, 'music, cm and pv require a search-backed ranking with rating, SFW or a filter.'),
+    choice('filter', ['airing', 'upcoming', 'bypopularity', 'favorite'], 'Use favorite without type, rating or SFW.'),
+  ],
+  '/top/characters': [page, limit(25)],
+  '/top/people': [page, limit(25)],
+  '/producers': [
+    page, limit(100), title, sfw, sort,
+    choice('order_by', ['members', 'titles', 'favorites', 'score', 'established', 'name']),
+    query('founded_from', year), query('founded_to', year),
+    choice('role', ['studio', 'all']), choice('adult', ['only', 'exclude']),
+  ],
+  '/producers/:id/similar': [limit(20, 5)],
+  '/producers/:id/full': [sfw],
+  '/producers/:id/anime': [
+    page, limit(100), title, sfw, sort,
+    choice('order_by', ['members', 'score', 'start_date', 'title']),
+    choice('role', ['studio', 'producer', 'licensor', 'all']),
+    choice('type', ['tv', 'movie', 'ova', 'ona', 'special', 'other']),
+    choice('status', ['upcoming']),
+  ],
+};
+
 const ERROR_SCHEMA = {
   type: 'object',
   required: ['status', 'type', 'message', 'error'],
@@ -61,7 +142,8 @@ const ERROR_SCHEMA = {
 
 const PAGINATION_SCHEMA = {
   type: 'object',
-  required: ['last_visible_page', 'has_next_page', 'current_page', 'items'],
+  // Episodes, video episodes and news only return these two fields.
+  required: ['last_visible_page', 'has_next_page'],
   properties: {
     last_visible_page: { type: 'integer' },
     has_next_page: { type: 'boolean' },
@@ -270,7 +352,7 @@ function buildOpenApi(
   const paths = {};
   for (const routePath of registeredGetRoutes(router)) {
     const openApiPath = joinPath(basePath, toOpenApiPath(routePath));
-    const parameters = pathParameters(openApiPath);
+    const parameters = [...pathParameters(openApiPath), ...(QUERY_PARAMETERS[routePath] || [])];
     const operation = {
       summary: `GET ${openApiPath}`,
       responses: responsesFor(routePath),

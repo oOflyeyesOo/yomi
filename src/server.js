@@ -111,6 +111,7 @@ const adminPage = path.join(__dirname, '..', 'public', 'admin.html');
 
 app.get(['/admin', '/yomi/admin'], (req, res) => {
   res.set('Cache-Control', 'no-store');
+  res.set('Referrer-Policy', 'no-referrer');
   res.sendFile(adminPage);
 });
 
@@ -814,7 +815,8 @@ function providerMatchesAccount(req, res, next, handle) {
 function sendAccountsList(req, res, next) {
   res.set('Cache-Control', 'no-store');
   try {
-    res.json({ data: accounts.list() });
+    const publicBase = configuredPublicBase();
+    res.json({ data: accounts.list(), ...(publicBase ? { publicBase } : {}) });
   } catch (err) {
     return sendAccountsError(res, err, next);
   }
@@ -980,7 +982,7 @@ app.get('/callback', async (req, res) => {
 // X-Forwarded-Proto are client-supplied, so a request can never choose the
 // origin written into a manifest URL. Without configuration the base is the
 // loopback listener this process owns.
-function capabilityBase(req) {
+function configuredPublicBase() {
   const envBase = process.env.YOMI_PUBLIC_URL || '';
   let configured = '';
   try {
@@ -998,9 +1000,15 @@ function capabilityBase(req) {
         return url.origin + url.pathname.replace(/\/+$/, '');
       }
     } catch {
-      // fall through to the loopback base
+      // fall through
     }
   }
+  return '';
+}
+
+function capabilityBase(req) {
+  const configured = configuredPublicBase();
+  if (configured) return configured;
   const port = req.socket && typeof req.socket.localPort === 'number' ? req.socket.localPort : PORT;
   return `http://127.0.0.1:${port}`;
 }
@@ -1025,7 +1033,7 @@ function sendAccountManifestUrl(req, res, next) {
     const token = encodePreferences({
       catalogs: [
         'yomi-popular', 'yomi-rating', 'yomi-top-airing', 'yomi-upcoming', 'yomi-top-movie',
-        ...accountCatalogs().map((catalog) => catalog.id),
+        ...accountCatalogs(null, account.provider).map((catalog) => catalog.id),
       ],
       sfw: false,
       language: 'english',

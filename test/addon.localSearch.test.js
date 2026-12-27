@@ -169,3 +169,26 @@ test('localSearch tolerates junk input without calling the index', () => {
   assert.strictEqual(index.calls[0].options.limit, 25);
   assert.ok(index.calls.every((c) => c.options.limit <= 100));
 });
+
+test('local suggestions support acronyms, spacing and one typo without guessing season numbers', () => {
+  const index = createAliasIndex();
+  index.add({ malId: 16498, titles: ['Attack on Titan', 'Shingeki no Kyojin', '進撃の巨人'] });
+  index.add({ malId: 31240, titles: ['Re:Zero'] });
+  index.add({ malId: 1, titles: ['Cowboy Bebop'] });
+  for (const term of ['AOT', 'snk', 'attcak titan', 'atack on titan', 'attack on titaan', '進撃']) {
+    assert.deepEqual(localSearch(index, { term }).map((m) => m.id), ['mal:16498'], term);
+  }
+  assert.equal(localSearch(index, { term: 'rezero' })[0].id, 'mal:31240');
+  assert.deepEqual(localSearch(index, { term: 'attcak titan 3' }), []);
+  assert.deepEqual(localSearch(index, { term: 'attcak naruto' }), []);
+  assert.deepEqual(localSearch(index, { term: 'AOT', sfw: true }), []);
+  index.add({ malId: 2, titles: ['AOT'] });
+  assert.deepEqual(localSearch(index, { term: 'AOT' }).map((m) => m.id), ['mal:2']);
+});
+
+test('local search groups matching seasons before counting the visible offset', () => {
+  const index = stubIndex(rangeHits(5), rangeEntries(5));
+  const project = (preview) => ['mal:1', 'mal:2', 'mal:4'].includes(preview.id) ? { id: 'tt123' } : preview;
+  const rows = localSearch(index, { term: 'title', skip: 1, limit: 2, project });
+  assert.deepStrictEqual(rows.map((r) => r.id), ['mal:3', 'mal:5']);
+});

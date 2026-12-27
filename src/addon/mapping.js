@@ -19,8 +19,33 @@ function yearOf(entry) {
 
 function posterOf(entry) {
   const jpg = entry && entry.images && entry.images.jpg;
-  if (!jpg) return undefined;
-  return jpg.large_image_url || jpg.image_url || undefined;
+  const webp = entry?.images?.webp;
+  return jpg?.large_image_url || jpg?.image_url || webp?.large_image_url || webp?.image_url || undefined;
+}
+
+// Provider seasons may differ wildly on long runs. Join only unique UTC
+// broadcast dates, never array positions. Keep the existing video IDs.
+function fillByBroadcastDate(videos, source) {
+  if (!source?.size) return;
+  function byDay(rows) {
+    const days = new Map();
+    for (const row of rows) {
+      const date = normalizeAirdate(row?.released);
+      if (!date) continue;
+      const key = new Date(date).toISOString().slice(0, 10);
+      days.set(key, days.has(key) ? null : row);
+    }
+    return days;
+  }
+  const local = byDay(videos);
+  const remote = byDay(source.values());
+  for (const [day, video] of local) {
+    const row = remote.get(day);
+    if (!video || !row) continue;
+    if (!video.overview && row.overview) video.overview = row.overview;
+    if (!video.thumbnail && row.thumbnail) video.thumbnail = row.thumbnail;
+    if (row.title && (!video.title || /^Episode \d+$/i.test(video.title))) video.title = row.title;
+  }
 }
 
 const TITLE_LANGUAGES = ['english', 'japanese', 'romaji'];
@@ -463,13 +488,27 @@ function toMeta(full, characters, opts = {}) {
 
   const cast = castOf(entries);
   if (cast.length) meta.cast = cast;
+  if (Array.isArray(opts.staff)) {
+    for (const [field, roles] of [['director', ['Director', 'Chief Director']], ['writer', ['Series Composition', 'Script']]]) {
+      const names = new Set();
+      for (const row of opts.staff) {
+        const name = row?.person?.name;
+        if (typeof name !== 'string' || !name.trim() || !Array.isArray(row.positions)) continue;
+        if (roles.some(role => row.positions.includes(role))) names.add(naturalName(name.trim()));
+      }
+      if (names.size) meta[field] = [...names].slice(0, 10);
+    }
+  }
 
   const youtubeId = full.trailer && full.trailer.youtube_id;
   if (youtubeId) meta.trailers = [{ source: youtubeId, type: 'Trailer' }];
 
-  if (Array.isArray(full.title_synonyms) && full.title_synonyms.length) {
-    meta.aliases = full.title_synonyms.filter((s) => typeof s === 'string' && s);
-  }
+  const aliases = [full.title, full.title_english, full.title_japanese,
+    ...(Array.isArray(full.title_synonyms) ? full.title_synonyms : []),
+    ...(Array.isArray(full.titles) ? full.titles.map(row => row?.title) : [])];
+  const names = new Set(aliases.filter(s => typeof s === 'string' && s.trim()).map(s => s.trim()));
+  names.delete(meta.name);
+  if (names.size) meta.aliases = [...names];
   if (typeof full.status === 'string' && full.status) meta.status = full.status;
   const runtime = runtimeOf(full);
   if (runtime) meta.runtime = runtime;
@@ -547,6 +586,8 @@ function anilistPreview(media, type, preferences) {
 }
 
 module.exports = {
+  fillByBroadcastDate,
+  normalizeAirdate,
   toPreview,
   toMeta,
   kitsuEpisodeVideos,

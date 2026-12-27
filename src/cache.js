@@ -285,7 +285,20 @@ function fetchNow(key, fetcher, row, stale, ttlMs, skipEmpty) {
     // settled promise in the map forever.
     await Promise.resolve();
     try {
-      const fresh = await fetcher();
+      let fresh;
+      try {
+        fresh = await fetcher();
+      } catch (err) {
+        recordUpstreamError(err);
+        if (row) {
+          // MAL unreachable: serve the last good copy. This fallback lives only
+          // until the row is evicted (see pruneCache), so it is not a permanent
+          // safety net for dead upstreams.
+          counters.stale++;
+          return { data: stale, cache: 'STALE' };
+        }
+        throw err;
+      }
       const stored = !shouldSkip(fresh, skipEmpty) && store(key, fresh, gen, ttlMs);
       // A successful store supersedes any background cooldown for this key.
       if (stored) revalidateCooldowns.delete(key);
@@ -294,18 +307,8 @@ function fetchNow(key, fetcher, row, stale, ttlMs, skipEmpty) {
       if (stored && row) counters.updated++;
       else counters.misses++;
       return { data: fresh, cache: stored && row ? 'UPDATED' : 'MISS' };
-    } catch (err) {
-      recordUpstreamError(err);
-      if (row) {
-        // MAL unreachable: serve the last good copy. This fallback lives only
-        // until the row is evicted (see pruneCache), so it is not a permanent
-        // safety net for dead upstreams.
-        counters.stale++;
-        return { data: stale, cache: 'STALE' };
-      }
-      throw err;
     } finally {
-      inflight.delete(key);
+      if (inflight.get(key) === promise) inflight.delete(key);
     }
   })();
 
@@ -347,7 +350,7 @@ function revalidate(key, fetcher, stale, ttlMs, skipEmpty) {
       recordUpstreamError(err);
       return { data: stale, cache: 'STALE' };
     } finally {
-      inflight.delete(key);
+      if (inflight.get(key) === promise) inflight.delete(key);
     }
   })();
 
@@ -358,6 +361,8 @@ function revalidate(key, fetcher, stale, ttlMs, skipEmpty) {
 
 function clearCache() {
   generation++;
+  // New requests must never join a fetch started before this clear.
+  inflight.clear();
   revalidateCooldowns.clear();
   const info = deleteAllStmt.run();
   return { cleared: info.changes ?? 0 };

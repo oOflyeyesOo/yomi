@@ -159,6 +159,7 @@ function refreshCallbacks() {
       state.kitsuSnapshots = snapshots;
       recomputeSummary();
     },
+    currentAliases: () => state.aliasIndex,
     onAliasIndex: (aliasIndex) => {
       if (aliasIndex) state.aliasIndex = aliasIndex;
     },

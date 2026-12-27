@@ -13,7 +13,7 @@ module.exports = function register(v4) {
       name: 'Yomi',
       version: pkg.version,
       api: 'Jikan v4 compatible',
-      documentation: 'https://github.com/oOflyeyesOo/yomi-api',
+      documentation: pkg.repository.url.replace(/^git\+/, '').replace(/\.git$/, ''),
       health: '/health',
       openapi: '/v4/openapi.json',
     });

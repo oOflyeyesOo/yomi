@@ -487,3 +487,78 @@ test('configure saved catalogs survive account-only selections', () => {
   assert.deepEqual(plainJson(helpers.nextSavedCatalogs(personal, [], true)), []);
   assert.deepEqual(plainJson(helpers.publicCatalogs([...personal, 'yomi-popular', 'yomi-acct-plan'])), ['yomi-popular']);
 });
+
+test('editing an admin link keeps account handles and grouping out of browser storage', () => {
+  const page = loadConfigureCodec();
+  const helpers = loadConfigureHelpers();
+  const accounts = [ACCOUNT, 'second_0123456789abcdef'];
+  const initial = page.decode(tokenFor({ ...VALID, accounts, seasonGrouping: 'grouped' }));
+  assert.ok(initial);
+  const edited = page.forEdit({ ...VALID, pageSize: 10 }, initial);
+  const token = page.encode(edited);
+  assert.equal(token, encodePreferences({ ...VALID, pageSize: 10, accounts, seasonGrouping: 'grouped' }));
+  const storage = memoryStorage();
+  assert.ok(helpers.writeSaved(storage, edited));
+  for (const handle of accounts) assert.ok(!storage.getItem(helpers.STORAGE_KEY).includes(handle));
+  for (const fields of [
+    { account: ACCOUNT, accounts }, { accounts: [] }, { accounts: ['bad'] },
+    { accounts: Array(6).fill(ACCOUNT) }, { seasonGrouping: 'unknown' },
+  ]) {
+    assert.equal(page.decode(tokenFor({ ...VALID, ...fields })), null);
+  }
+});
+
+test('catalog order follows the link, preserves new options, and moves only within bounds', () => {
+  const helpers = loadConfigureHelpers();
+  const rows = ['popular', 'rating', 'watching', 'new'].map((id) => ({ id }));
+  const sorted = helpers.orderedCatalogs(rows, ['watching', 'missing', 'popular']);
+  assert.deepEqual(plainJson(sorted.map((row) => row.id)), ['watching', 'popular', 'rating', 'new']);
+  assert.equal(rows[0].id, 'popular');
+  const ids = ['watching', 'popular', 'rating'];
+  assert.deepEqual(plainJson(helpers.moveCatalog(ids, 'popular', -1)), ['popular', 'watching', 'rating']);
+  assert.deepEqual(plainJson(helpers.moveCatalog(ids, 'watching', -1)), ids);
+  assert.deepEqual(plainJson(helpers.moveCatalog(ids, 'rating', 1)), ids);
+});
+
+test('reordering in the configure page updates the URL, restores selections and resets', async () => {
+  const html = readFileSync(require.resolve('../public/configure.html'), 'utf8');
+  const elements = new Map();
+  const element = () => ({
+    value: '', dataset: {}, children: [], classList: { toggle() {} },
+    set textContent(text) { this.text = text; this.children = []; },
+    get textContent() { return this.text; },
+    append(...children) { this.children.push(...children); },
+    querySelectorAll(selector) {
+      return selector === '.catalog' ? this.children : this.children.map((label) => label.children[0]);
+    },
+    addEventListener(type, fn) { this[type] = fn; },
+    setAttribute() {}, removeAttribute() {}, focus() {},
+  });
+  const get = (id) => {
+    if (!elements.has(id)) elements.set(id, element());
+    return elements.get(id);
+  };
+  const document = {
+    createElement: element, getElementById: get, querySelector: () => null, querySelectorAll: () => [],
+  };
+  const prefs = { ...VALID, accounts: [ACCOUNT], seasonGrouping: 'grouped' };
+  const location = { origin: 'http://localhost', pathname: '/' + encodePreferences(prefs) + '/configure' };
+  const all = ['yomi-rating', ...prefs.catalogs];
+  const fetch = async () => ({ ok: true, json: async () => ({ catalogs: all.map((id) => ({ id })) }) });
+  const window = { localStorage: memoryStorage() };
+  for (const [, code] of html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)) {
+    vm.runInNewContext(code, { window, document, location, fetch, TextEncoder, TextDecoder, atob, btoa });
+  }
+  await new Promise(setImmediate);
+  const current = () => decodePreferences(new URL(get('manifest-url').textContent).pathname.split('/')[1]);
+  assert.deepEqual(current().catalogs, prefs.catalogs);
+  get('reorder').click();
+  get('catalog-list').children[0].children[3].click();
+  assert.deepEqual(current().catalogs, [...prefs.catalogs].reverse());
+  get('reorder').click();
+  assert.deepEqual(current().catalogs, [...prefs.catalogs].reverse());
+  assert.deepEqual(current().accounts, [ACCOUNT]);
+  assert.equal(current().seasonGrouping, 'grouped');
+  get('reset').click();
+  assert.deepEqual(current().catalogs, all);
+});

@@ -62,6 +62,31 @@ async function collectWindow(fetchPage, { skip = 0, pageSize = DEFAULT_PAGE_SIZE
   return items.slice(within, within + wanted);
 }
 
+// Group before applying skip. Keep only public IDs and the raw page to
+// resume on. Replaying that page is safe because its seen IDs are skipped.
+// Bound cold random seeks and duplicate-only pages even if a provider loops.
+async function collectGrouped(fetchPage, { skip = 0, pageSize, windowSize, key, cache }) {
+  const cursor = cache.get(JSON.stringify([key, skip]));
+  const seen = new Set(cursor?.ids);
+  const first = cursor?.page || 1;
+  const metas = [];
+  if (skip >= 12500 || (!cursor && skip >= pageSize * 8)) return metas;
+  for (let page = first; page < first + 8 && page <= 500; page++) {
+    const fetched = normalizePage(await fetchPage(page));
+    for (const meta of fetched.items) {
+      if (!meta?.id || seen.has(meta.id)) continue;
+      seen.add(meta.id);
+      if (seen.size > skip) metas.push(meta);
+      if (metas.length === windowSize) {
+        cache.set(JSON.stringify([key, seen.size]), { page, ids: [...seen] });
+        return metas;
+      }
+    }
+    if (isTerminalPage(fetched, pageSize)) break;
+  }
+  return metas;
+}
+
 /**
  * Slice a Kitsu snapshot (page 1 only) at an offset. Returns null when the
  * offset is past what the snapshot stores so the caller can fall back to the
@@ -109,7 +134,7 @@ async function collectResolved(
  * until restart). Concurrent callers share one in-flight load, and a saved
  * value is kept when a reload fails. `now` is injectable for tests.
  */
-function createExpiringCache(load, { ttlMs = 6 * 60 * 60 * 1000, retryMs = 30 * 1000, now = Date.now } = {}) {
+function createExpiringCache(load, { ttlMs = 6 * 60 * 60 * 1000, retryMs = 30 * 1000, now = () => Date.now() } = {}) {
   let value = null;
   let loaded = false;
   let expiresAt = 0;
@@ -117,12 +142,13 @@ function createExpiringCache(load, { ttlMs = 6 * 60 * 60 * 1000, retryMs = 30 * 
   return async function get() {
     const current = now();
     if (!pending && (!loaded || current >= expiresAt)) {
-      pending = Promise.resolve(load()).then(({ value: loadedValue, ok }) => {
+      pending = Promise.resolve().then(load).then(({ value: loadedValue, ok }) => {
         if (ok || !loaded) value = loadedValue;
         loaded = true;
         expiresAt = now() + (ok ? ttlMs : retryMs);
-        pending = null;
         return value;
+      }).finally(() => {
+        pending = null;
       });
     }
     return pending ? pending : value;
@@ -135,6 +161,7 @@ module.exports = {
   pageWindow,
   isTerminalPage,
   collectWindow,
+  collectGrouped,
   snapshotWindow,
   collectResolved,
   createExpiringCache,

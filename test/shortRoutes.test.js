@@ -62,6 +62,23 @@ const mal = http.createServer((req, res) => {
 
   assert.strictEqual(malHits['/anime/31240'], 1, 'MAL must be hit once for both routes');
 
+  const credits = '/anime/31240/_/characters';
+  overrides[credits] = fs.readFileSync(path.join(__dirname, 'fixtures', 'anime_31240_characters.html'), 'utf8')
+    .replace('</body>', '<div class="border_solid"><h2>Staff</h2></div>' +
+      '<table><tr><td><img data-src="https://cdn.myanimelist.net/r/42x62/images/voiceactors/1/76252.jpg?s=x"></td>' +
+      '<td><a href="/people/62837/Yoshikazu_Beniya">Beniya, Yoshikazu</a><small>Producer, Planning</small></td></tr></table></body>');
+  const staff = await get('/anime/31240/staff');
+  assert.strictEqual(staff.status, 200);
+  assert.deepStrictEqual(staff.body.data, [{
+    person: { mal_id: 62837, name: 'Beniya, Yoshikazu', url: 'https://myanimelist.net/people/62837/Yoshikazu_Beniya',
+      images: { jpg: { image_url: 'https://cdn.myanimelist.net/images/voiceactors/1/76252.jpg' } } },
+    positions: ['Producer', 'Planning'],
+  }]);
+  assert.ok((await get('/anime/31240/characters')).body.data.length);
+  assert.strictEqual(malHits[credits], 1);
+  overrides['/anime/900003/_/characters'] = overrides[credits];
+  assert.strictEqual((await get('/anime/900003/staff')).status, 502);
+
   // ---- invalid or mismatched anime HTML is rejected before caching ----
   const challengeHtml = '<html><head><title>Just a moment...</title></head><body>Checking your browser before accessing myanimelist.net.</body></html>';
   overrides['/anime/900001'] = challengeHtml;

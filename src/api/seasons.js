@@ -76,7 +76,7 @@ module.exports = function register(v4) {
   v4.get('/seasons/:year/:season', async (req, res, next) => {
     try {
       const options = seasonQuery(req);
-      const year = Number.parseInt(req.params.year, 10);
+      const year = /^[0-9]{4}$/.test(req.params.year) ? Number(req.params.year) : NaN;
       const season = String(req.params.season).toLowerCase();
       if (!Number.isInteger(year) || year < 1917 || year > 2100 || !SEASONS.includes(season)) {
         throw new ApiError(400, 'BadRequestException', 'Invalid year or season');

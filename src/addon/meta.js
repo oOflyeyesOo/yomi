@@ -17,6 +17,7 @@
 // router can answer 502.
 
 const mapping = require('./mapping');
+const { franchise, groupedVideos, addonImdbId } = require('./franchise');
 const external = require('./external');
 const resolution = require('./resolution');
 const ids = require('./ids');
@@ -100,6 +101,7 @@ function alternateTitlesOf(full, primaryTitle) {
   push(full.title);
   for (const synonym of Array.isArray(full.title_synonyms) ? full.title_synonyms : []) push(synonym);
   push(full.title_japanese);
+  for (const row of Array.isArray(full.titles) ? full.titles : []) push(row?.title);
   return titles;
 }
 
@@ -145,6 +147,7 @@ function addAliases(aliasIndex, malId, full) {
       titles,
       type: malType === 'movie' ? 'movie' : malType ? 'series' : undefined,
       year: mapping.yearOf(full),
+      poster: mapping.posterOf(full),
     });
   } catch {
     // Search-index upkeep is an optimization; it must never fail the meta.
@@ -176,6 +179,92 @@ function mergeVideos(primary, fallback) {
   return merged.sort((a, b) => (a.season || 0) - (b.season || 0) || (a.episode || 0) - (b.episode || 0));
 }
 
+// An ongoing show has no final count. Kitsu may preallocate hundreds of
+// empty future rows. Bound the list using the first and last local MAL
+// pages, sharing a single deadline, without fetching every intervening page.
+async function ongoingEpisodes(getJson, malId) {
+  const signal = AbortSignal.timeout(4500);
+  const page = (n) => getJson('/anime/' + malId + '/episodes?page=' + n, { signal });
+  try {
+    const first = await page(1);
+    const last = first.pagination?.last_visible_page;
+    if (!Number.isSafeInteger(last) || last < 1 || last > 50) return null;
+    const tail = last === 1 ? first : await page(last);
+    if (tail.pagination?.has_next_page !== false || !tail.data?.length) return null;
+    const offset = (last - 1) * 100;
+    if (!tail.data.every((row, i) => row.mal_id === offset + i + 1) || tail.data.length > 100) return null;
+    if (!Array.isArray(first.data) || first.data.length > 100 ||
+        !first.data.every((row, i) => row?.mal_id === i + 1)) return null;
+    const rows = new Map();
+    for (const row of [...first.data, ...tail.data]) rows.set(row.mal_id, row);
+    return { count: offset + tail.data.length, rows };
+  } catch {
+    return null;
+  }
+}
+
+// Fill gaps only when MAL numbering and the returned video list line up.
+// Never spend one request per episode, or move an existing playable ID.
+async function fillEpisodeGaps(getJson, malId, videos, listing) {
+  if (!videos?.length || !videos.some(v => v.released && !listing?.rows.has(v.episode)) ||
+      !videos.every((v, i) => v.season === 1 && v.episode === i + 1)) return;
+  const pages = new Set();
+  for (const video of videos) {
+    if (!video.released && !listing?.rows.has(video.episode)) pages.add(Math.ceil(video.episode / 100));
+    if (pages.size === 4) break;
+  }
+  if (!pages.size) return;
+  const queue = [...pages];
+  const signal = AbortSignal.timeout(2000);
+  async function worker() {
+    while (queue.length && !signal.aborted) {
+      const page = queue.shift();
+      const start = (page - 1) * 100;
+      try {
+        const { data } = await getJson('/anime/' + malId + '/episodes?page=' + page, { signal });
+        if (signal.aborted || !Array.isArray(data) || data.length > 100 ||
+            !data.every((row, i) => row?.mal_id === start + i + 1)) continue;
+        for (const row of data) {
+          const video = videos[row.mal_id - 1];
+          if (!video || video.released) continue;
+          const date = mapping.normalizeAirdate(row.aired);
+          if (date) video.released = date;
+          if (row.title && /^Episode \d+$/.test(video.title)) video.title = row.title;
+        }
+      } catch { /* optional page, keep available fields */ }
+    }
+  }
+  await Promise.all([worker(), worker()]);
+}
+
+// Some linked providers supply only a show-level IMDb ID. When the local
+// mapping has multiple owners and no safe group, keep the exact show ID
+// and use verified episode IDs instead of guessing a MAL season.
+async function accountSeriesMeta(id, type) {
+  const series = await external.getSeriesRecord(id);
+  if (!series?.name || series.id !== id || !series.videos.get(id + ':1:1')) return null;
+  const videos = [];
+  for (const [key, row] of series.videos) {
+    if (!row) continue;
+    const [, season, episode] = key.split(':');
+    const released = mapping.normalizeAirdate(row.released);
+    videos.push({
+      id: key, season: Number(season), episode: Number(episode),
+      title: row.title || 'Episode ' + episode,
+      ...(released && { released }),
+      ...(row.overview && { overview: row.overview }),
+      ...(row.thumbnail && { thumbnail: row.thumbnail }),
+    });
+  }
+  videos.sort((a, b) => a.season - b.season || a.episode - b.episode);
+  return {
+    id, type: compatibleType(type, 'series'), imdb_id: id, name: series.name, videos,
+    ...(series.poster && { poster: series.poster, posterShape: 'poster' }),
+    ...(series.background && { background: series.background }),
+    ...(series.description && { description: series.description }),
+  };
+}
+
 /**
  * Load one Stremio meta.
  *
@@ -194,12 +283,23 @@ async function loadMeta(state, type, input, preferences, getJson) {
   if (!metaId) return null;
 
   const resolved = await resolution.resolveTitleId(state, canonicalId);
-  if (!resolved || !positiveInt(resolved.malId)) return null;
-  const malId = positiveInt(resolved.malId);
+  const group = !resolved?.malId ? franchise(state, metaId, preferences) : null;
+  const malId = positiveInt(group?.malId || resolved?.malId);
+  if (!malId) {
+    const personal = preferences?.account || preferences?.accounts?.length;
+    if (personal && !preferences.sfw && type !== 'movie' && resolved?.ambiguous && canonicalImdbId(metaId)) {
+      return accountSeriesMeta(metaId, type);
+    }
+    return null;
+  }
 
+  // Start alongside MAL so a cache miss does not add a serial round trip.
+  const canFetchGroup = group && type !== 'movie';
+  const details = canFetchGroup ? external.getSeriesVideos(metaId).catch(() => null) : null;
+  const airings = canFetchGroup ? external.getAirings(metaId).catch(() => null) : null;
   const [fullResult, charactersResult] = await Promise.allSettled([
     getJson(`/anime/${malId}/full`),
-    getJson(`/anime/${malId}/characters`),
+    getJson(`/anime/${malId}/characters`, { includeStaff: true }),
   ]);
 
   if (fullResult.status === 'rejected') {
@@ -209,8 +309,8 @@ async function loadMeta(state, type, input, preferences, getJson) {
     throw fullResult.reason;
   }
 
-  const full = fullResult.value && fullResult.value.data;
-  if (!full || !Number.isInteger(full.mal_id)) return null;
+  let full = fullResult.value && fullResult.value.data;
+  if (!full || full.mal_id !== malId) return null;
   const characters =
     charactersResult.status === 'fulfilled' && Array.isArray(charactersResult.value.data)
       ? charactersResult.value.data
@@ -223,7 +323,7 @@ async function loadMeta(state, type, input, preferences, getJson) {
   // authoritative; the title match only fills the remaining gap (exact
   // normalized title, guarded by year and title type).
   const primaryTitle = full.title_english || full.title;
-  let imdbId = canonicalImdbId(metaId) || canonicalImdbId(record && record.imdbId);
+  let imdbId = canonicalImdbId(metaId) || addonImdbId(malId, canonicalImdbId(record && record.imdbId));
   const imdbPromise = imdbId
     ? Promise.resolve(imdbId)
     : external
@@ -233,7 +333,7 @@ async function loadMeta(state, type, input, preferences, getJson) {
         })
         .then(canonicalImdbId);
 
-  let kitsuId = positiveInt(resolved.kitsuId) || positiveInt(record && record.kitsuId);
+  let kitsuId = positiveInt(resolved?.kitsuId) || positiveInt(record && record.kitsuId);
   const kitsuPromise =
     kitsuId || isMovie
       ? Promise.resolve(kitsuId)
@@ -279,22 +379,63 @@ async function loadMeta(state, type, input, preferences, getJson) {
 
   const imdbLookup = makeEpisodeLookup(state && state.episodeIndex, malId, imdbId);
 
+  const ongoing = !isMovie && full.airing && full.episodes == null;
+  const [listing, source] = await Promise.all([
+    ongoing ? ongoingEpisodes(getJson, malId) : null,
+    kitsuId && !isMovie ? external.getEpisodes(kitsuId) : [],
+  ]);
+  if (listing) full = { ...full, episodes: listing.count };
   const expectedEpisodes = Number.isInteger(full.episodes) && full.episodes > 0 ? full.episodes : null;
   let richVideos = [];
   let partialKitsu = false;
   if (kitsuId && !isMovie) {
-    const episodes = await external.getEpisodes(kitsuId);
+    let episodes = source;
+    if (ongoing) {
+      // Only use a numeric cutoff when valid source rows use absolute episode
+      // numbers. Season resets must not be mistaken for future episodes.
+      const valid = [];
+      const numbers = new Set();
+      let lastKnown = 0;
+      for (const row of source) {
+        const a = row?.attributes || row || {};
+        if (!Number.isInteger(a.number) || a.number <= 0) continue;
+        if (a.airdate || a.canonicalTitle || a.synopsis || Object.values(a.titles || {}).some(Boolean)) {
+          lastKnown = Math.max(lastKnown, a.number);
+        }
+        valid.push(a);
+        numbers.add(a.number);
+      }
+      if (valid.length && numbers.size === valid.length) {
+        const limit = listing?.count || lastKnown;
+        // Kitsu sometimes switches back to season 1 for placeholders
+        // after hundreds of globally numbered episodes. Normalize before
+        // sorting so positional IMDb lookups cannot shift titles and IDs.
+        episodes = valid
+          .filter((a) => a.number <= limit)
+          .map((a) => ({ ...a, seasonNumber: 1 }));
+      }
+    }
     // A partial Kitsu list shifts the positional absolute numbers, so the
-    // IMDb episode lookup would attach the wrong season/episode. Keep the raw
-    // Kitsu numbering and let the synthesized fallback fill the gaps.
-    partialKitsu = expectedEpisodes !== null && episodes.length < expectedEpisodes;
+    // IMDb episode lookup would attach the wrong season/episode. Only map
+    // with imdbLookup once we know the usable row count covers expectedEpisodes.
+    const uniqueNumbers = new Set();
+    for (const row of episodes) {
+      const a = row?.attributes || row || {};
+      if (Number.isInteger(a.number) && a.number > 0) uniqueNumbers.add(`${Number.isInteger(a.seasonNumber) && a.seasonNumber > 0 ? a.seasonNumber : 1}:${a.number}`);
+    }
+    partialKitsu = expectedEpisodes !== null && uniqueNumbers.size < expectedEpisodes;
     richVideos = mapping.kitsuEpisodeVideos(episodes, metaId, partialKitsu ? null : imdbLookup);
+    if (!partialKitsu && expectedEpisodes !== null && richVideos.length < expectedEpisodes) {
+      partialKitsu = true;
+      richVideos = richVideos.length ? mapping.kitsuEpisodeVideos(episodes, metaId, null) : [];
+    }
   }
   const artwork = await artworkPromise;
 
   const anilistId = positiveInt(record && record.anilistId);
   const metaOptions = {
     metaId,
+    staff: charactersResult.status === 'fulfilled' ? charactersResult.value?.staff : null,
     imdbId,
     logo,
     // Landscape AniList banner when available, else the TMDB backdrop; toMeta
@@ -323,6 +464,37 @@ async function loadMeta(state, type, input, preferences, getJson) {
     if (Array.isArray(fallback.videos)) meta.videos = mergeVideos(meta.videos || [], fallback.videos);
   }
 
+  if (listing && meta.videos?.length &&
+      meta.videos.every((v, i) => v.season === 1 && v.episode === i + 1)) {
+    for (const video of meta.videos) {
+      const row = listing.rows.get(video.episode);
+      if (!row) continue;
+      if (row.title && (!video.title || /^Episode \d+$/i.test(video.title))) video.title = row.title;
+      const date = mapping.normalizeAirdate(row.aired);
+      if (date && !video.released) video.released = date;
+    }
+  }
+
+  if (!group && !isMovie && meta.videos?.length) {
+    const supplement = addonImdbId(malId, record?.imdbId) === imdbId && imdbId &&
+      meta.videos.some(v => v.released && (!v.thumbnail || !v.overview));
+    const [source] = await Promise.all([
+      supplement ? external.getSeriesVideos(imdbId).catch(() => null) : null,
+      fillEpisodeGaps(getJson, malId, meta.videos, listing),
+    ]);
+    mapping.fillByBroadcastDate(meta.videos, source);
+  }
+  if (group) {
+    if (isMovie) return null;
+    const [series, schedule] = await Promise.all([details, airings]);
+    meta.videos = groupedVideos(group, metaId, meta.videos || [], series, schedule);
+    if (schedule && series) {
+      meta.links = [...(meta.links || []).slice(0, 19), {
+        name: 'TVmaze (CC BY-SA)', category: 'external', url: schedule.url,
+      }];
+    }
+  }
+
   // The TVDB poster only fills a missing one; ids and videos are untouched.
   if (!meta.poster && artwork.poster) meta.poster = artwork.poster;
 
@@ -331,4 +503,4 @@ async function loadMeta(state, type, input, preferences, getJson) {
   return meta;
 }
 
-module.exports = { loadMeta };
+module.exports = { loadMeta, fillEpisodeGaps };

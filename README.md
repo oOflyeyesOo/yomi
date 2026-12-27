@@ -138,8 +138,9 @@ may impose a smaller limit).
 ### Jikan v4 compatibility
 
 Yomi implements the Jikan v4 routes below on top of MyAnimeList pages.
-`/v4/openapi.json` lists the routes the running server registers. For a
-conditional GET, send the previous `ETag` in `If-None-Match`. A `304`
+`/v4/openapi.json` lists registered routes, search filters, sort options and
+page limits. For a conditional GET, send the previous `ETag` in
+`If-None-Match`. A `304`
 means you can reuse the response body you already have.
 
 Use HTTP status codes when handling errors. Yomi uses Jikan-style
@@ -154,7 +155,10 @@ from server errors.
 | `/v4/mappings/:kind/:value` | Yomi extension | Resolve `mal`, `kitsu`, `anilist`, `anidb`, `imdb` (`tt`), `tvdb`, `tmdb`, `simkl` and `animeplanet` IDs to `{data: {malId, kitsuId, provenance, ambiguous, candidates}}`. Pass `?include=episodes` to attach AniBridge episode ranges when resolved. Invalid IDs or unknown `include` values return 400, unknown mappings 404, ambiguous matches 409. Simkl/Anime-Planet need `local-mappings.json`. |
 | `/v4/anime/:id/mappings` | Yomi extension | Resolve a MAL ID together with its AniBridge episode ranges without changing Jikan `/v4/anime/:id` payloads. Invalid IDs return 400. |
 | `/anime` | Supported | `q` (3-255 chars), `page`, `limit` <= 50, `letter`, `type`, `status`, `rating`, `score`, `min_score`, `max_score`, `genres`, `genres_exclude`, `producer(s)`, `start_date`, `end_date`, `order_by`, `sort`, `sfw`. `order_by` is limited to fields MAL can sort: `mal_id`, `scored_by`, `rank`, `popularity` and `favorites` are rejected with 400. `unapproved` is unsupported. |
-| `/anime/:id` and subresources | Supported | `/full`, `/characters`, `/episodes`, `/episodes/:episode`, `/pictures`, `/news`, `/statistics`, `/videos`, `/videos/episodes`, `/moreinfo`, `/relations`, `/themes`, `/external`, `/streaming`. The short form omits relations/themes/external/streaming, as in Jikan. |
+| `/anime/:id` and subresources | Supported | `/full`, `/characters` (optional `?include=staff`), `/staff`, `/episodes`, `/episodes/:episode`, `/pictures`, `/news`, `/statistics`, `/videos`, `/videos/episodes`, `/moreinfo`, `/relations`, `/themes`, `/external`, `/streaming`. The short form omits relations/themes/external/streaming, as in Jikan. Upstream HTML responses are capped at 16 MiB and 256 nested elements. |
+| `/anime/:id/forum` | Supported with limits | Recent topics. Accepts `filter=all`, `episode` or `other`. |
+| `/anime/:id/reviews` | Supported with limits | Accepts `page`, `preliminary` and `spoilers`. Both flags default to false. |
+| `/anime/:id/userupdates` | Supported with limits | Recent public list updates by page. Relative timestamps are approximate. When MAL shows only a next link, follow `has_next_page` because `last_visible_page` is a lower bound. |
 | `/anime/:id/recommendations` | Supported | Per-title user recommendations from MAL; returns `data` only, with no pagination parameters. |
 | `/characters/:id` and subresources | Supported | `/full`, `/anime`, `/manga`, `/voices`, `/pictures` |
 | `/genres/anime` | Supported | `filter` is one of `genres`, `themes`, `demographics`, `explicit_genres` |
@@ -219,7 +223,7 @@ settings.
 | Looking for… | Yomi offers… |
 | --- | --- |
 | What's airing now | **Top Airing**, based on the current MAL season and including continuing shows |
-| Popular or highly rated picks | **Most Popular** and **Highest Rated** |
+| Popular or highly rated picks | **Most Popular**, **Highest Rated**, **Top Completed TV Series**, and **Top Web Series (ONA)** |
 | Films | **Top Movies** |
 | Something specific | **Anime Search**, plus **Series Search** and **Movie Search** |
 | What's catching on or coming soon | **Yomi Trending**, **Yomi Upcoming**, and **AniList Trending** / **AniList Most Popular** |
@@ -238,9 +242,13 @@ Kitsu) stay consistent across pages.
 Airing Today follows the current UTC weekday through Yomi's schedule route.
 Random walks Top Anime pages with a day-seeded start, so the first page changes
 per day while later pages remain consistent. With SFW enabled it shuffles
-four score-ranked search pages each day (up to 100 titles). When a search cannot
-answer - a very short term or a failed first page - the addon can fall back to
-its local title index, but never when the SFW filter is on.
+four score-ranked search pages each day (up to 100 titles).
+
+Very short queries and empty or failed first pages can use the local title
+index. When strict matches run out, it tries compact spellings, initials
+such as AOT, and single typos in longer Latin titles. Results depend on the
+aliases indexed so far. SFW mode disables this fallback because local
+previews have no age ratings.
 
 ### Configure the addon
 
@@ -250,17 +258,31 @@ The available settings are:
 
 - **Catalogs** - which catalog rows AIOStreams shows for Yomi (each labeled
   with its upstream source: `MAL`, `Kitsu`, `AniList`, `Stremio`, or your
-  custom `MDBList`/`Trakt` lists).
+  custom `MDBList`/`Trakt` lists). In `/configure`, choose **Reorder selected**
+  and move rows up or down. The manifest URL includes the new order.
+  Clients may also apply their own sorting.
 - **Per-account lists** - pick individual lists from each connected tracking
   account (for example, `Trakt · Watching` and `MAL · Plan to Watch`) instead of
-  bundling every list.
+  bundling every list. **Continue Watching** shows unfinished titles with
+  reported progress. **Upcoming Episodes** sorts AniList air dates in UTC.
+  **Because You Watch** uses up to three watching titles from MAL, AniList
+  or Simkl and ranks recommendations by overlap and votes. These rows
+  are read-only and do not control the player.
 - **Hide adult titles (SFW)** - applies the SFW filter to catalogs and search.
+  Custom MDBList and Trakt feeds are hidden in SFW mode because their
+  previews lack reliable age ratings.
 - **Title language** - English, Romaji, or Japanese.
 - **Items per page** - 10, 20, or 25.
 - **ID preference** - MAL, Kitsu, or AniList.
 - **Season grouping** - `Separate (MAL)` keeps each season as its own entry;
   `Grouped (IMDb)` collapses sibling seasons onto the unique show-level IMDb
-  `tt` ID when available.
+  `tt` ID when available. Shared IDs require compatible episode ranges and
+  a unique series premiere. Unresolved seasons retain separate IDs.
+  Grouped shows can display episode titles, synopses, air dates, thumbnails
+  and runtimes across seasons. Unmatched episodes keep numbered labels.
+
+See [release checks](docs/release-checks.md) for the franchise examples,
+grouped pagination limits and reproducible client compatibility checks.
 
 The page builds a manifest URL shaped like `/<token>/manifest.json`, where the
 token is `y1-` followed by base64url-encoded JSON. The same token can be
@@ -316,6 +338,17 @@ For series, Yomi can provide episode entries from Kitsu when it can identify a
 matching Kitsu record, including episode titles, air dates, thumbnails,
 synopses, and runtimes. Otherwise it builds a basic episode list from the
 MyAnimeList episode count. For movies, an episode list is not applicable.
+
+For ongoing series with an unknown episode count, the addon checks the
+first and last episode pages of Yomi's local API. This keeps blank future
+entries from extending the list. Standalone season-zero entries stay visible
+as separate titles in grouped catalogs.
+
+In grouped mode, Yomi sends the public IMDb show ID to Cinemeta and
+TVmaze to fill gaps across seasons. It keeps existing Kitsu details and
+uses the local mapping for playable IDs. A missing provider response leaves
+the mapped list available. Results are cached for six hours. To disable
+both extra lookups, set `CINEMETA_EPISODES=false`.
 
 When mapping data is available, Yomi can also attach an IMDb title ID and map
 an episode to its IMDb season and episode numbers through AniBridge ranges.
@@ -444,12 +477,24 @@ want to change:
 | `ANIME_META_REFRESH_DISABLED` | `false` | Set to `true` to pause automatic addon dataset refreshes |
 | `LAST_VIDEOS_DEADLINE_MS` | `4000` | Time budget for one Last Videos catalog request (50-15000 ms); the page returns the rows resolved so far |
 | `LAST_VIDEOS_MAX_SCAN` | `30` | Maximum library IDs scanned per Last Videos page (1-100); deep pages can be partial |
-| `ACCOUNT_CATALOG_DEADLINE_MS` | `4000` | Total time budget for one linked-account catalog request (50-15000 ms), covering the provider list call and title enrichment; under SFW, rows whose rating cannot be verified are dropped |
+| `ACCOUNT_CATALOG_DEADLINE_MS` | `7000` | Total budget for a linked-account catalog request (50–15000 ms), including list retrieval and enrichment. SFW mode drops rows with unverified ratings. |
 | `INDEXER_ENABLED` | `true` | Set to `false` to stop the background studio crawl |
 | `INDEX_DELAY_MS` | `2000` | Pause between studio requests to MyAnimeList |
 | `INDEX_CYCLE_MS` | `21600000` (6 hours) | How often the studio queue is rebuilt |
 | `INDEX_MIN_TITLES` | `10` | Studios with fewer titles stay out of the catalog |
+| `ANILIST_BANNER_TIMEOUT_MS` | `1000` | Time budget for optional AniList landscape artwork (50–1000 ms) |
+| `KITSU_EPISODE_DEADLINE_MS` | `5000` | Total time budget for fetching one Kitsu episode list |
+| `KITSU_EPISODE_CONCURRENCY` | `4` | Concurrent Kitsu episode page requests per list (1–8) |
+| `KITSU_EPISODE_MAX_PAGES` | `250` | Maximum number of 20-episode pages fetched per Kitsu list |
+| `CINEMETA_EPISODES` | `true` | Enable grouped episode metadata from Cinemeta and the optional TVmaze supplement. Also enables Stremio Metahub poster URLs for IMDb account cards without artwork |
+| `CINEMETA_TIMEOUT_MS` | `2000` | Cinemeta request timeout, bounded to 100–5000 ms |
+| `TVMAZE_EPISODES` | `true` | Add broadcast runtimes and images for matched grouped episodes, with a 2500 ms timeout |
 | `FANART_APIKEY` | *(not set)* | Set to enable logo lookups on FanArt.tv |
+| `TMDB_TOKEN` | *(not set)* | Optional TMDB bearer token for backdrop artwork fallbacks |
+| `TVDB_APIKEY` | *(not set)* | Optional TheTVDB API key for poster artwork fallbacks |
+| `RPDB_APIKEY` | *(not set)* | Optional RatingPosterDB key for poster ratings overlays |
+| `TOPPOSTERS_APIKEY` | *(not set)* | Optional Top Posters key for poster ratings overlays |
+| `POSTER_URL_TEMPLATE` | *(not set)* | Custom poster URL template (e.g. Pictorium, Posters+, RPDB) |
 | `LUMIERE_API_BASE` | *(not set)* | Set to a local LumiereDB base URL to fill missing IMDb IDs |
 
 `YOMI_PUBLIC_URL` must be an `http` or `https` URL without credentials, a query
@@ -480,23 +525,28 @@ persistent volume. For the complete configuration list, see
 - **Addon manifest builder** - pick catalogs (with upstream source badges),
   select individual connected-account lists, toggle **SFW**, **Title
   language**, **Items per page**, **ID preference**, and **Season grouping**,
-  and copy a ready-to-paste `y1-` manifest URL.
+  and copy a ready-to-paste `y1-` manifest URL (uses `yomi:publicUrl` /
+  `YOMI_PUBLIC_URL` when configured, and warns if custom external lists are
+  selected with **SFW** enabled).
 - **Custom external lists** - turn any HTTPS **MDBList** or public **Trakt**
   list URL into a Yomi catalog row (`POST /api/custom-lists/list`,
   `PUT /api/custom-lists`).
 - **Local ID overrides** - manage `local-mappings.json` for manual Simkl or
   Anime-Planet → MAL overrides directly from the browser (applies immediately
   with no restart).
-- **Instance tools** - trigger a manual **Dataset refresh**, inspect/prune/clear
+- **Instance tools** - trigger a manual **Dataset refresh** (with live
+  `/health` status polling while running), inspect/prune/clear
   the **SQLite cache** (without touching settings or linked accounts), test ID
-  resolution via the **ID lookup tester** (`/v4/mappings/:kind/:value?include=episodes`),
-  preview live catalog rows with optional **search**, **decade**, and **SFW**
-  filters, and inspect collapsible `/health` diagnostics.
+  resolution via the **ID lookup tester** (`/v4/mappings/:kind/:value?include=episodes`,
+  labeling `409` as ambiguous), preview live catalog rows dynamically across
+  all catalogs with optional **search**, **decade**, and **SFW** filters, and
+  inspect `/health` diagnostics.
 
 Behind a `/yomi` prefix, open `/yomi/admin`; its API calls keep the prefix, so
-they only reach Yomi through a proxy that strips it. The page asks for
-`ADMIN_TOKEN`, keeps it in the tab's `sessionStorage` only, and sends it as an
-`X-Admin-Token` header - never as a cookie or in the URL.
+they only reach Yomi through a proxy that strips it. The page sets
+`Referrer-Policy: no-referrer`, asks for `ADMIN_TOKEN`, keeps it in the tab's
+`sessionStorage` only, and sends it as an `X-Admin-Token` header - never as a
+cookie or in the URL.
 
 The console's POST, PUT and DELETE calls carry the browser's `Origin` header
 even when they target the same host. To use `/admin` from a non-local address
@@ -551,8 +601,8 @@ On Hold and Dropped catalogs.
   Kitsu needs no credentials (public username/slug only — no password stored).
   Linking answers 503 when Yomi runs on its in-memory fallback.
 - **AniList** uses an authorization code: approve the app, then paste the code
-  from AniList's pin page into the console. Access is read-only, and AniList
-  issues no refresh token.
+  from AniList's pin page into the console. Yomi reads lists and progress
+  without changing watch history. AniList issues no refresh token.
 - **Trakt** uses the device flow (open the verification page, enter the code).
   Its token endpoint requires a redirect URI matching your registered Trakt
   app: set `trakt:redirectUri` (or `TRAKT_REDIRECT_URI`); the default is
@@ -573,10 +623,11 @@ On Hold and Dropped catalogs.
 - **SFW is strict here:** with the SFW filter on, an explicitly Rx-rated title
   is dropped, and so is any row whose rating cannot be verified - non-MAL IDs,
   failed title lookups, or rows past the deadline. `ACCOUNT_CATALOG_DEADLINE_MS`
-  (default 4000, range 50-15000) bounds the whole request, including the
+  (default 7000, range 50-15000) bounds the whole request, including the
   provider list call.
-- **Limits:** a restart forgets an unfinished link, and AniList or Simkl
-  tokens need a re-link when they expire or are revoked. Set
+- **Limits:** a restart forgets an unfinished link, and AniList tokens need a
+  re-link when they expire or are revoked (Trakt, Simkl and MyAnimeList refresh
+  automatically). Set
   `YOMI_PUBLIC_URL` (or the `yomi:publicUrl` setting) when AIOStreams reaches
   Yomi at a non-loopback address - otherwise the copied URL points at
   127.0.0.1 and only works on the same machine.
@@ -683,6 +734,8 @@ MIT. See [LICENSE](LICENSE).
 - **Otaku-Mappings** - gap-fill cross-source links.
   <https://github.com/Goldenfreddy0703/Otaku-Mappings>
 - **AniBridge** - episode mappings. <https://github.com/anibridge/anibridge-mappings>
+- **Cinemeta** - grouped episode details. <https://v3-cinemeta.strem.io/manifest.json>
+- **TVmaze** - broadcast data and images. [TVmaze API and CC BY-SA terms](https://www.tvmaze.com/api#licensing). Yomi matches broadcasts to episodes and formats runtimes. The adapted TVmaze data remains under CC BY-SA.
 - **Kitsu** - selected catalog snapshots (trending, upcoming, OVA, specials).
   <https://kitsu.app>
 - **AniList** - catalog rows and ID lookups. <https://anilist.co>

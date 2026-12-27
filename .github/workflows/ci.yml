@@ -1,6 +1,8 @@
 name: CI
 
 on:
+  push:
+    branches: [main]
   pull_request:
   workflow_call:
   workflow_dispatch:
@@ -20,3 +22,4 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
+      - run: npm run release:check

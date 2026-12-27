@@ -633,3 +633,23 @@ test('trakt pagination fails fast when the caller aborts', async () => {
     (err) => err instanceof ListError && err.code === 'aborted'
   );
 });
+test('Trakt joins separate short progress pages by show ID without importing unrelated shows', async () => {
+  const row = (trakt, genre) => ({
+    show: { title: 'Series ' + trakt, ids: { trakt, imdb: 'tt' + trakt }, genres: [genre], aired_episodes: 2 },
+  });
+  const progress = (trakt, n) => ({
+    show: { ids: { trakt } },
+    seasons: [{ number: 0, episodes: [{ plays: 1 }] },
+      { number: 1, episodes: Array.from({ length: n }, () => ({ plays: 2 })) }],
+  });
+  const fetchImpl = async (url) => {
+    const params = new URL(url).searchParams;
+    const extended = params.get('extended');
+    const data = extended === 'full' ? [row(1, 'anime'), row(2, 'anime'), row(3, 'drama')]
+      : params.get('page') === '1' ? [progress(3, 1), progress(2, 2)] : [progress(1, 1)];
+    return Response.json(data, { headers: { 'x-pagination-page-count': extended === 'full' ? '1' : '2' } });
+  };
+  const read = (status) => fetchAccountList({ provider: 'trakt', accessToken: 'test', clientId: 'test', status, fetchImpl });
+  assert.deepStrictEqual((await read('watching')).map((x) => [x.imdbId, x.progress]), [['tt1', 1]]);
+  assert.deepStrictEqual((await read('completed')).map((x) => [x.imdbId, x.progress]), [['tt2', 2]]);
+});

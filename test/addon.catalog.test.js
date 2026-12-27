@@ -5,6 +5,7 @@ const {
   pageWindow,
   isTerminalPage,
   collectWindow,
+  collectGrouped,
   snapshotWindow,
   collectResolved,
   createExpiringCache,
@@ -185,4 +186,39 @@ test('createExpiringCache shares one in-flight load between callers', async () =
   release();
   assert.deepStrictEqual(await Promise.all([first, second]), ['shared', 'shared']);
   assert.strictEqual(calls, 1);
+});
+
+test('an unexpected loader rejection cannot permanently break genre lookups', async () => {
+  let calls = 0;
+  const cache = createExpiringCache(async () => {
+    if (++calls === 1) throw new Error('offline');
+    return { value: 'recovered', ok: true };
+  });
+  await assert.rejects(cache(), /offline/);
+  assert.strictEqual(await cache(), 'recovered');
+});
+
+test('grouped windows count visible IDs across provider boundaries and resume deep scrolls', async () => {
+  const cache = new Map();
+  const pages = [['a', 'a', null], ['b', 'c', 'a'], ['b', 'd', 'e'], ['f']];
+  const calls = [];
+  const read = (skip, key = 'top') => collectGrouped(async (page) => {
+    calls.push(page);
+    return { items: pages[page - 1].map((id) => id && { id }) };
+  }, { skip, key, cache, pageSize: 3, windowSize: 2 }).then((rows) => rows.map((r) => r.id));
+  assert.deepStrictEqual(await read(0), ['a', 'b']);
+  assert.deepStrictEqual(await read(2), ['c', 'd']);
+  assert.deepStrictEqual(calls, [1, 2, 2, 3]);
+  assert.deepStrictEqual(await read(4), ['e', 'f']);
+  assert.deepStrictEqual(await read(6), []);
+  assert.deepStrictEqual(await read(1, 'other'), ['b', 'c']);
+  calls.length = 0;
+  assert.deepStrictEqual(await read(9999), []);
+  assert.deepStrictEqual(calls, []);
+  for (let skip = 0; skip < 60; skip += 3) {
+    const rows = await collectGrouped(async (page) => ({
+      items: [1, 2, 3].map((n) => ({ id: (page - 1) * 3 + n })),
+    }), { skip, key: 'long', cache, pageSize: 3, windowSize: 3 });
+    assert.deepStrictEqual(rows.map((r) => r.id), [skip + 1, skip + 2, skip + 3]);
+  }
 });

@@ -125,6 +125,10 @@ const mal = http.createServer((req, res) => {
   // type / status / rating enums
   for (const p of ['/anime?type=bogus', '/anime?status=bogus', '/anime?rating=bogus']) await expect400(p);
 
+  for (const name of ['genres', 'genres_exclude', 'producer', 'producers']) {
+    await expect400('/anime?' + name + '=9007199254740993');
+  }
+
   // genres parsing
   for (const p of ['/anime?genres=abc', '/anime?genres=0', '/anime?genres_exclude=-1', '/anime?genres=1&genres_exclude=2']) {
     await expect400(p);

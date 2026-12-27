@@ -44,7 +44,9 @@ Invalid identifiers return 400, unknown mappings 404, and multiple possible
 titles 409 with candidate MAL IDs. Use the specific MAL ID to disambiguate.
 
 Simkl and Anime-Planet are opt-in. Put `local-mappings.json` in
-`ANIME_META_DATA_DIR` (the database directory by default) and restart Yomi.
+`ANIME_META_DATA_DIR` (the database directory by default) and restart Yomi,
+or edit overrides through `PUT /api/local-mappings` in `/admin` (hot-reloaded
+immediately).
 Use your own verified IDs in place of these illustrative values:
 
 ```json
@@ -74,7 +76,10 @@ Use your own verified IDs in place of these illustrative values:
 | `KITSU_EPISODE_MAX_PAGES` | `250` | Maximum number of 20-episode pages per list. |
 | `LAST_VIDEOS_DEADLINE_MS` | `4000` | Time budget for one Last Videos request (50–15000 ms); rows resolved before it are returned, so deep pages may be partial. |
 | `LAST_VIDEOS_MAX_SCAN` | `30` | Library IDs scanned per Last Videos page (1–100). |
-| `ACCOUNT_CATALOG_DEADLINE_MS` | `4000` | Total budget for one linked-account catalog request (50–15000 ms), including the provider list call and enrichment. Under SFW, unverified ratings are excluded. |
+| `ACCOUNT_CATALOG_DEADLINE_MS` | `7000` | Total budget for one linked-account catalog request (50–15000 ms), including the provider list call and enrichment. Under SFW, unverified ratings are excluded. |
+| `CINEMETA_EPISODES` | `true` | Enable grouped episode metadata from Cinemeta, optional TVmaze supplement, and Metahub poster fallback for IMDb account cards without artwork. |
+| `CINEMETA_TIMEOUT_MS` | `2000` | Cinemeta request timeout (100–5000 ms). |
+| `TVMAZE_EPISODES` | `true` | Add broadcast runtimes and images for matched grouped episodes (2500 ms timeout). |
 
 When Kitsu cannot supply a complete list within budget, Yomi falls back to
 episode numbers from the title when available. Increasing the deadline can
@@ -167,8 +172,8 @@ tokens, which then have to be linked again.
 ## Linked tracking accounts
 
 Yomi can link an AniList, Trakt, Simkl, MyAnimeList or Kitsu account from
-`/admin` and serve that account's lists as addon catalogs. Linking is
-read-only: Yomi reads lists and never writes watch progress back.
+`/admin` and serve that account's lists as addon catalogs. Yomi reads progress from these
+lists. Your tracking app manages watch history and synchronization.
 
 ### Setup
 
@@ -208,8 +213,12 @@ read-only: Yomi reads lists and never writes watch progress back.
   access, then paste the code shown on the pin page.
 - **Trakt** - device flow: open the verification page and enter the code;
   Yomi polls until it is approved.
-- **Simkl** - PIN: open the PIN page, enter the code, and let Yomi poll. This is
-  Simkl's legacy V1 API, not V2.
+- **Simkl** - device/PIN flow using Simkl's **AUTH V2** API (`/oauth2/device`
+  and `/oauth2/token`, read-only `media:read` scope). Refresh tokens are stored
+  encrypted and renewed automatically.
+- **MyAnimeList** - OAuth 2.0 with PKCE (`plain`); completes automatically via
+  `GET /callback` or manually by pasting the authorization code.
+- **Kitsu** - public username or profile slug only (no password or token stored).
 
 Pending requests live in process memory only, so a restart forgets an
 unfinished link. A handle expires with the provider's code (HTTP 410 after
@@ -221,13 +230,17 @@ Every route requires `ADMIN_TOKEN` and answers `Cache-Control: no-store`:
 
 | Request | Result |
 | --- | --- |
-| `GET /api/accounts` | `{data: [record]}` - handle, provider, accountId, label, status and timestamps; never tokens |
+| `GET /api/accounts` | `{data: [record], publicBase?}` - handle, provider, accountId, label, status and timestamps; never tokens. `publicBase` is included only when `yomi:publicUrl` / `YOMI_PUBLIC_URL` is configured |
 | `POST /api/accounts/list` | Same response as `GET /api/accounts`; use it when `STRICT_ORIGIN` rejects a GET that carries no `Origin` |
 | `POST /api/accounts/:provider/start` | `{data: {handle, provider, status: "pending", auth}}` - `auth` carries the code URL, device code or PIN |
 | `POST /api/accounts/:provider/poll` with `{"handle": "..."}` | `{data: {handle, provider, status: "pending", intervalSeconds}}`, or the linked result |
-| `POST /api/accounts/anilist/complete` with `{"handle": "...", "code": "..."}` | `{data: {handle, provider, status: "linked", account}}` |
+| `POST /api/accounts/:provider/complete` with `{"handle": "...", "code" or "username": "..."}` | Completes `anilist`, `mal`, or `kitsu` linking |
+| `GET /callback` | Public OAuth redirect callback used by MyAnimeList PKCE apps |
 | `DELETE /api/accounts/:handle` | `{data: {handle, removed}}` - idempotent |
 | `GET` or `POST /api/accounts/:handle/manifest-url` | `{data: {handle, url}}` - the capability URL |
+| `POST /api/accounts/combined-manifest-url` | `{data: {url, count}}` - combined capability URL across linked providers |
+| `POST /api/local-mappings/list` / `PUT /api/local-mappings` | Read or replace hot-reloaded `local-mappings.json` overrides |
+| `POST /api/custom-lists/list` / `PUT /api/custom-lists` | Read or replace MDBList/Trakt custom list catalog rows |
 
 Fixed errors: 400 for an unsupported provider, missing credentials or an
 invalid code; 404 for an unknown handle; 410 for an expired request; 409 for a
@@ -240,11 +253,10 @@ unavailable encryption.
   the provider and handle). If the key is lost or rotated, the account rows
   remain but list reads fail and catalogs come back empty. Restore the
   original key, or disconnect and link again.
-- Trakt access tokens are renewed on demand from the stored refresh token
-  (single-flight per account; the same Trakt client credentials are needed).
-  A definitively rejected grant marks the account expired. AniList issues no
-  refresh token and Simkl tokens are not refreshed, so both need a re-link
-  when they expire or are revoked - until then their catalogs stay empty.
+- Trakt, Simkl and MyAnimeList access tokens are renewed on demand from their
+  stored refresh tokens (single-flight per account). A definitively rejected
+  grant marks the account expired. AniList issues no refresh token, so it
+  needs a re-link when expired or revoked - until then its catalogs stay empty.
 - Trakt has no per-status anime lists: `hold` and `dropped` return nothing,
   `plan` reads the watchlist, and `watching`/`completed` are derived from
   watched episode progress.

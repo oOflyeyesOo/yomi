@@ -518,7 +518,15 @@
                 else if (kitsuField === null || Array.isArray(kitsuField)) setDataset(health.kitsu, 'pending', 'not loaded');
                 else setDataset(health.kitsu, 'unknown', 'unknown');
 
-                health.detail.textContent = detail || 'Reading /health for this instance.';
+                if (detail) {
+                    health.detail.textContent = detail;
+                } else {
+                    health.detail.textContent = 'Reading ';
+                    const link = document.createElement('a');
+                    link.href = '/health';
+                    link.textContent = '/health';
+                    health.detail.append(link, ' for this instance.');
+                }
             };
 
             const HEALTH_TIMEOUT_MS = 5000;

@@ -111,6 +111,8 @@ const caches = {
   relations: createTtlCache({ maxSize: 2000, defaultTtlMs: DAY_MS, negativeTtlMs: 5 * MINUTE_MS }),
   anilistMalId: createTtlCache({ maxSize: 2000, defaultTtlMs: DAY_MS, negativeTtlMs: 5 * MINUTE_MS }),
   kitsuLookup: createTtlCache({ maxSize: 1000, defaultTtlMs: DAY_MS, negativeTtlMs: 5 * MINUTE_MS }),
+  airings: createTtlCache({ maxSize: 64, defaultTtlMs: 6 * HOUR_MS, negativeTtlMs: MINUTE_MS }),
+  seriesVideos: createTtlCache({ maxSize: 64, defaultTtlMs: 6 * HOUR_MS, negativeTtlMs: MINUTE_MS }),
   episodes: createTtlCache({ maxSize: 500, defaultTtlMs: 6 * HOUR_MS, negativeTtlMs: 5 * MINUTE_MS }),
   anilistCatalog: createTtlCache({ maxSize: 200, defaultTtlMs: 15 * MINUTE_MS, negativeTtlMs: 2 * MINUTE_MS }),
   anilistBanner: createTtlCache({ maxSize: 5000, defaultTtlMs: 7 * DAY_MS, negativeTtlMs: HOUR_MS }),
@@ -139,6 +141,114 @@ async function fetchJson(url, options = {}) {
     throw err;
   }
   return res.json();
+}
+
+// One public request per show, independent of the number of MAL entries.
+// Only accept the exact show and episode IDs. Cache public metadata only.
+async function getSeriesRecord(imdbId) {
+  if (!/^tt\d+$/.test(imdbId) || process.env.CINEMETA_EPISODES === 'false') return null;
+  return caches.seriesVideos.getOrLoad(imdbId, async () => {
+    try {
+      const { meta } = await fetchJson('https://v3-cinemeta.strem.io/meta/series/' + imdbId + '.json', {
+        signal: AbortSignal.timeout(intEnv('CINEMETA_TIMEOUT_MS', 2000, 100, 5000)),
+      });
+      if (meta?.id !== imdbId || meta.type !== 'series' || !Array.isArray(meta.videos)) return null;
+      const videos = new Map();
+      const text = (value, limit) => typeof value === 'string' ? value.trim().slice(0, limit) : '';
+      const safeUrl = (value) => (typeof value === 'string' && value.trim().length <= 2048 ? safeHttpsUrl(value.trim()) : null);
+      for (const row of meta.videos.slice(0, 4096)) {
+        const season = row?.season;
+        const episode = row?.episode ?? row?.number;
+        // Specials have no consistent numbering across providers.
+        if (!Number.isSafeInteger(season) || season < 1 || !Number.isSafeInteger(episode) || episode < 1) continue;
+        const id = imdbId + ':' + season + ':' + episode;
+        if (row.id !== id || (row.number != null && row.number !== episode)) continue;
+        if (videos.has(id)) {
+          videos.set(id, null);
+          continue;
+        }
+        videos.set(id, {
+          title: text(row.name, 500) || text(row.title, 500),
+          overview: text(row.overview, 4000) || text(row.description, 4000),
+          released: text(row.released, 64) || text(row.firstAired, 64),
+          thumbnail: safeUrl(row.thumbnail),
+        });
+      }
+      if (!videos.size) return null;
+      return {
+        id: imdbId, videos,
+        name: text(meta.name, 400),
+        description: text(meta.description, 5000),
+        poster: safeUrl(meta.poster),
+        background: safeUrl(meta.background),
+      };
+    } catch (err) {
+      warnProvider('cinemeta episodes', err);
+      return null;
+    }
+  });
+}
+
+async function getSeriesVideos(imdbId) {
+  const record = await getSeriesRecord(imdbId);
+  return record?.videos || null;
+}
+
+// Reserve pairs of requests under TVmaze's public rate limit. Inspect the
+// lookup redirect before following it, then verify the returned IMDb ID.
+let lookups = [];
+const inFlightAirings = new Set();
+async function getAirings(imdbId) {
+  if (!/^tt\d+$/.test(imdbId) || process.env.TVMAZE_EPISODES === 'false' ||
+      process.env.CINEMETA_EPISODES === 'false') return null;
+  const cached = caches.airings.get(imdbId);
+  if (cached !== undefined) return cached;
+  if (!inFlightAirings.has(imdbId)) {
+    const now = Date.now();
+    lookups = lookups.filter((at) => now - at < 12000);
+    if (lookups.length >= 8) return null;
+    lookups.push(now);
+    inFlightAirings.add(imdbId);
+  }
+  return caches.airings.getOrLoad(imdbId, async () => {
+    try {
+      const signal = AbortSignal.timeout(2500);
+      const headers = { 'user-agent': 'Yomi (https://github.com/oOflyeyesOo/yomi)' };
+      const res = await fetch('https://api.tvmaze.com/lookup/shows?imdb=' + imdbId,
+        { redirect: 'manual', signal, headers });
+      await res.body?.cancel();
+      const location = res.headers.get('location');
+      if (![301, 302, 307, 308].includes(res.status) ||
+          !/^https:\/\/api\.tvmaze\.com\/shows\/\d+$/.test(location)) return null;
+      const show = await fetchJson(location + '?embed=episodeswithspecials', { signal, headers });
+      const rows = show?._embedded?.episodeswithspecials;
+      if (show?.externals?.imdb !== imdbId || !Array.isArray(rows)) return null;
+      const dates = new Map();
+      const coordinates = new Map();
+      for (const row of rows.slice(0, 4096)) {
+        const time = Date.parse(row?.airstamp);
+        if (!Number.isFinite(time)) continue;
+        const day = new Date(time).toISOString().slice(0, 10);
+        const url = safeHttpsUrl(row.image?.medium);
+        const airing = {
+          day,
+          thumbnail: url?.startsWith('https://static.tvmaze.com/uploads/images/') ? url : null,
+          runtime: Number.isSafeInteger(row.runtime) && row.runtime > 0 ? row.runtime + ' min' : null,
+        };
+        dates.set(day, dates.has(day) ? null : airing);
+        if (row.type === 'regular' && Number.isSafeInteger(row.season) && Number.isSafeInteger(row.number)) {
+          const key = row.season + ':' + row.number;
+          coordinates.set(key, coordinates.has(key) ? null : airing);
+        }
+      }
+      return { dates, coordinates, url: location.replace('api.tvmaze.com', 'www.tvmaze.com') };
+    } catch (err) {
+      warnProvider('tvmaze episodes', err);
+      return null;
+    } finally {
+      inFlightAirings.delete(imdbId);
+    }
+  });
 }
 
 function intOrNull(value) {
@@ -932,6 +1042,8 @@ async function getAnilistBanner(malId) {
 const __test = {
   caches,
   resetCaches() {
+    lookups = [];
+    inFlightAirings.clear();
     for (const cache of Object.values(caches)) cache.clear();
   },
   resetProviderAuth() {
@@ -945,6 +1057,9 @@ module.exports = {
   getAnilistMalId,
   findKitsuIdByMalId,
   getEpisodes,
+  getSeriesVideos,
+  getSeriesRecord,
+  getAirings,
   getRelations,
   getByAnidbId,
   getAnilistCatalog,

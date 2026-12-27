@@ -80,6 +80,7 @@ const ANILIST_QUERY = `query ($status: MediaListStatus, $userId: Int!) {
           title { english romaji native }
           coverImage { large medium }
           episodes
+          nextAiringEpisode { airingAt episode }
           seasonYear
           startDate { year }
         }
@@ -142,7 +143,7 @@ function requestSignal(signal) {
 // token or the response body. Only a 401 means the linked account is no longer
 // authorized; a 403 (scope or VIP limits) is an ordinary provider error.
 async function readJson(fetchImpl, provider, url, options = {}) {
-  const { signal, ...rest } = options;
+  const { signal, onHeaders, ...rest } = options;
   let response;
   try {
     response = await fetchImpl(url, { redirect: 'error', signal: requestSignal(signal), ...rest });
@@ -160,6 +161,7 @@ async function readJson(fetchImpl, provider, url, options = {}) {
   if (!response.ok) {
     throw new ListError('provider_error', `${provider} list request failed`);
   }
+  if (onHeaders) onHeaders(response.headers);
   return body;
 }
 
@@ -176,6 +178,8 @@ function anilistEntry(item, status) {
     poster: text(cover.large) || text(cover.medium),
     progress: count(item.progress),
     total: positiveInt(media.episodes),
+    nextEpisode: positiveInt(media.nextAiringEpisode?.episode),
+    airingAt: positiveInt(media.nextAiringEpisode?.airingAt),
     status,
   });
 }
@@ -315,15 +319,21 @@ function isAnime(media) {
 // Reads a Trakt list endpoint page by page until a short page ends it.
 // readJson enforces the caller's abort signal on every page, so an abort
 // rejects the whole read instead of returning a partial list as complete.
-async function fetchTraktPages(fetchImpl, path, headers, signal) {
+async function fetchTraktPages(fetchImpl, path, headers, signal, { allowShortPage = false } = {}) {
   const rows = [];
   for (let page = 1; page <= TRAKT_MAX_PAGES; page += 1) {
     const separator = path.includes('?') ? '&' : '?';
     const url = `${TRAKT_API}${path}${separator}page=${page}&limit=${TRAKT_PAGE_LIMIT}`;
-    const body = await readJson(fetchImpl, 'trakt', url, { headers, signal });
+    // Progress pages can be smaller than requested. Respect the provider's
+    // page count even on a short page, with the same hard cap as before.
+    let last;
+    const body = await readJson(fetchImpl, 'trakt', url, {
+      headers, signal,
+      onHeaders: (h) => { last = positiveInt(h?.get?.('x-pagination-page-count')); },
+    });
     const items = Array.isArray(body) ? body : [];
     rows.push(...items);
-    if (items.length < TRAKT_PAGE_LIMIT) break;
+    if (!items.length || (last ? page >= last : (!allowShortPage && items.length < TRAKT_PAGE_LIMIT))) break;
   }
   return rows;
 }
@@ -332,6 +342,7 @@ function watchedEpisodes(item) {
   let watched = 0;
   const seasons = Array.isArray(item.seasons) ? item.seasons : [];
   for (const season of seasons) {
+    if (season?.number === 0) continue; // aired_episodes excludes specials
     const episodes = season && Array.isArray(season.episodes) ? season.episodes : [];
     for (const episode of episodes) {
       if (Number(episode && episode.plays) > 0) watched += 1;
@@ -357,11 +368,29 @@ async function fetchTrakt({ accessToken, status, fetchImpl, clientId, signal }) 
 
   if (status === 'watching' || status === 'completed') {
     const items = await fetchTraktPages(fetchImpl, '/sync/watched/shows?extended=full', headers, signal);
+    // Trakt's full response has genres but no seasons. The progress
+    // response has seasons but no genres. Match only by stable show ID,
+    // never by index, title, or total plays (which includes rewatches).
+    const anime = items.filter((item) => item?.show && isAnime(item.show));
+    const missing = new Set(anime.filter((row) => !Array.isArray(row.seasons))
+      .map((row) => positiveInt(row.show.ids?.trakt)).filter(Boolean));
+    const progressRows = new Map();
+    if (missing.size) {
+      try {
+        const progress = await fetchTraktPages(fetchImpl, '/sync/watched/shows?extended=progress', headers, signal, { allowShortPage: true });
+        for (const row of progress) {
+          const key = positiveInt(row?.show?.ids?.trakt);
+          if (missing.has(key) && Array.isArray(row.seasons)) progressRows.set(key, row);
+        }
+      } catch (err) {
+        // Secondary progress enrichment is best-effort unless the caller's deadline aborted.
+        if (signal?.aborted) throw err;
+      }
+    }
     const entries = [];
-    for (const item of items) {
-      const show = item && item.show;
-      if (!show || !isAnime(show)) continue;
-      const progress = watchedEpisodes(item);
+    for (const item of anime) {
+      const show = item.show;
+      const progress = watchedEpisodes(progressRows.get(positiveInt(show.ids?.trakt)) || item);
       const total = positiveInt(show.aired_episodes);
       // A finished show needs a known total; an unknown total stays "watching"
       // rather than being silently reported as complete.
@@ -382,7 +411,7 @@ async function fetchMal({ accessToken, status, fetchImpl, signal }) {
   const limit = 100;
   for (let page = 0; page < MAL_MAX_PAGES; page += 1) {
     const offset = page * limit;
-    const url = `${MAL_API}/users/@me/animelist?fields=list_status&limit=${limit}&offset=${offset}&nsfw=true&status=${encodeURIComponent(malStatus)}`;
+    const url = `${MAL_API}/users/@me/animelist?fields=list_status,num_episodes&limit=${limit}&offset=${offset}&nsfw=true&status=${encodeURIComponent(malStatus)}`;
     const body = await readJson(fetchImpl, 'mal', url, {
       headers: {
         authorization: `Bearer ${accessToken}`,
@@ -404,6 +433,7 @@ async function fetchMal({ accessToken, status, fetchImpl, signal }) {
         : undefined;
       entries.push({
         provider: 'mal',
+        ...(positiveInt(node.num_episodes) ? { total: positiveInt(node.num_episodes) } : {}),
         status,
         malId,
         ...(title ? { title } : {}),

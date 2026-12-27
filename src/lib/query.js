@@ -24,6 +24,9 @@ function intParam(req, name, { fallback, min, max } = {}) {
     throw new ApiError(400, 'BadRequestException', `Invalid ${name}: ${raw}`);
   }
   const value = Number.parseInt(text, 10);
+  if (!Number.isSafeInteger(value)) {
+    throw new ApiError(400, 'BadRequestException', `Invalid ${name}: ${raw}`);
+  }
   const upper = max === undefined && name === 'page' ? MAX_PAGE : max;
   if ((min !== undefined && value < min) || (upper !== undefined && value > upper)) {
     throw new ApiError(400, 'BadRequestException', `Invalid ${name}: ${raw}`);

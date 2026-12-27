@@ -85,6 +85,10 @@ test('documented paths cover the core routes and stay valid', async () => {
     '/v4/anime/{id}',
     '/v4/anime/{id}/full',
     '/v4/anime/{id}/characters',
+    '/v4/anime/{id}/staff',
+    '/v4/anime/{id}/forum',
+    '/v4/anime/{id}/userupdates',
+    '/v4/anime/{id}/reviews',
     '/v4/characters/{id}',
     '/v4/characters/{id}/pictures',
     '/v4/genres/anime',
@@ -125,6 +129,23 @@ test('documented paths cover the core routes and stay valid', async () => {
   assert.ok(!paths.some((p) => p.startsWith('/api')), 'admin/app routes are not under /v4');
   assert.ok(!('/v4/manga' in spec.paths), 'unregistered list route must not be documented');
   assert.ok(!('/v4/manga/{id}' in spec.paths), 'unregistered detail route must not be documented');
+});
+
+test('catalog query schemas describe real limits and compact pagination', async () => {
+  const spec = JSON.parse((await get('/v4/openapi.json')).text);
+  const query = (path) => Object.fromEntries(spec.paths['/v4' + path].get.parameters
+    .filter((param) => param.in === 'query').map((param) => [param.name, param.schema]));
+  const search = query('/anime');
+  assert.equal(search.q.minLength, 3);
+  assert.equal(search.limit.maximum, 50);
+  assert.equal(search.page.maximum, 500);
+  assert.ok(search.order_by.enum.includes('members'));
+  assert.ok(!search.order_by.enum.includes('popularity'));
+  assert.equal(query('/seasons/now').continuing.type, 'boolean');
+  assert.equal(query('/top/anime').limit.maximum, 25);
+  assert.equal(query('/producers/{id}/anime').limit.maximum, 100);
+  assert.deepEqual(Object.keys(query('/anime/{id}/episodes')), ['page']);
+  assert.deepEqual(spec.components.schemas.Pagination.required, ['last_visible_page', 'has_next_page']);
 });
 
 test('/v4/mappings is documented although it is registered outside the v4 router', async () => {

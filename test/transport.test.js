@@ -66,6 +66,14 @@ malServer = http.createServer((req, res) => {
     res.writeHead(500);
     return res.end('oops');
   }
+  if (pathname === '/deep') {
+    res.writeHead(200, { 'Content-Type': 'text/html' });
+    return res.end('<div>'.repeat(300) + 'x' + '</div>'.repeat(300));
+  }
+  if (pathname === '/huge') {
+    res.writeHead(200, { 'Content-Type': 'text/html', 'Content-Length': String(17 * 1024 * 1024) });
+    return res.end('x');
+  }
   res.writeHead(404);
   res.end('not found');
 });
@@ -167,5 +175,19 @@ test('500 -> ApiError 503', async () => {
   assert.ok(err, 'expected /error to reject');
   assert.strictEqual(err.status, 503);
   assert.strictEqual(err.type, 'BadResponseException');
+});
+
+test('deeply nested HTML (>256) rejects with 502 before Cheerio parsing', async () => {
+  const err = await captureError(fetchPage('/deep'));
+  assert.ok(err, 'expected /deep to reject');
+  assert.strictEqual(err.status, 502);
+  assert.match(err.message, /nesting limit/);
+});
+
+test('oversized Content-Length (>16 MiB) rejects with 502', async () => {
+  const err = await captureError(fetchPage('/huge'));
+  assert.ok(err, 'expected /huge to reject');
+  assert.strictEqual(err.status, 502);
+  assert.match(err.message, /size limit/);
 });
 

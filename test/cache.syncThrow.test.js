@@ -10,11 +10,23 @@ process.env.CACHE_TTL_MS = '1000';
 process.env.CACHE_STALE_GRACE_MS = '5000';
 
 const db = require('../src/db');
-const { cached } = require('../src/cache');
+const { cached, clearCache, cacheStatsLight } = require('../src/cache');
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 (async () => {
+  const old = cached('race', () => 'old');
+  clearCache();
+  const gate = Promise.withResolvers();
+  const current = cached('race', () => gate.promise);
+  await old;
+  assert.strictEqual(cacheStatsLight().pending, 1, 'old completion must leave the new fetch registered');
+  const joined = cached('race', () => 'duplicate');
+  gate.resolve('fresh');
+  assert.strictEqual((await current).data, 'fresh');
+  assert.strictEqual((await joined).data, 'fresh');
+  assert.strictEqual((await cached('race', () => 'duplicate')).cache, 'HIT');
+
   // ---- foreground fetch ----
   let syncCalls = 0;
   await assert.rejects(

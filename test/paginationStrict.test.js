@@ -364,6 +364,12 @@ const mal = http.createServer((req, res) => {
   assert.strictEqual(r.body.pagination.current_page, 1);
   assert.strictEqual(r.body.pagination.last_visible_page, 3);
 
+  for (const year of ['2026abc', '2026.5', '2026e2', '02026']) {
+    await expect400('/seasons/' + year + '/summer');
+    await expect400('/producers?founded_from=' + year);
+    await expect400('/producers?founded_to=' + year);
+  }
+
   // Pages have a global cap: every distinct page value would otherwise mint
   // its own permanent cache row (and upstream fetch). 501 is a 400, 500 works.
   for (const p of [

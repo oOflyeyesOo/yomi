@@ -43,7 +43,7 @@ function linkedAccountCatalogs(preferences, accounts) {
   if (typeof handle !== 'string' || !handle) return [];
   try {
     const account = accounts.get(handle);
-    return account && account.status === 'linked' ? accountCatalogs() : [];
+    return account && account.status === 'linked' ? accountCatalogs(null, account.provider) : [];
   } catch {
     return [];
   }
@@ -140,7 +140,7 @@ function addonRoutes({ manifest, state, handler, settings = null, accountStore =
     const base = { ...manifest, idPrefixes: prefixesFor(state.crosswalk, state.localMappings, state.idIndex) };
     const extra = [
       ...linkedAccountCatalogs(req.preferences, accounts),
-      ...customListCatalogs(state.customLists),
+      ...customListCatalogs(req.preferences?.sfw ? [] : state.customLists),
     ];
     res
       .set('Cache-Control', 'no-store')

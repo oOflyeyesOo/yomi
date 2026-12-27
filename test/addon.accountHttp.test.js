@@ -156,6 +156,16 @@ const upstream = http.createServer((req, res) => {
     res.writeHead(status, { 'content-type': 'application/json' });
     res.end(JSON.stringify(body));
   };
+  const recommendations = /^\/v4\/anime\/(\d+)\/recommendations$/.exec(url.pathname);
+  if (recommendations) {
+    const seed = Number(recommendations[1]);
+    if (seed === 3) return send(503, {});
+    return send(200, { data: [
+      { entry: { mal_id: 1, title: 'Watching' }, votes: 100 },
+      { entry: { mal_id: 500 + seed, title: 'Single' }, votes: 50 },
+      { entry: { mal_id: 800, title: 'Common' }, votes: 3 },
+    ] });
+  }
   const full = /^\/v4\/anime\/(\d+)\/full$/.exec(url.pathname);
   if (full) {
     const malId = Number(full[1]);
@@ -452,6 +462,32 @@ test('the configured manifest advertises account catalogs from the opaque handle
   assert.equal((await request(`/${tokens.invalidAccount}/catalog/series/yomi-acct-watching.json`)).status, 400);
 });
 
+test('smart lists are private, ranked, progress-aware and resilient to one failed seed', async (t) => {
+  const original = anilistLists.watching;
+  t.after(() => { anilistLists.watching = original; });
+  const soon = Math.floor(Date.now() / 1000) + 3600;
+  anilistLists.watching = [
+    anilistItem({ idMal: 1, episodes: 12, nextAiringEpisode: { episode: 6, airingAt: soon + 90 } }, 3),
+    anilistItem({ idMal: 2, episodes: 12, nextAiringEpisode: { episode: 4, airingAt: soon } }, 3),
+    anilistItem({ idMal: 3, episodes: 12 }, 12),
+  ];
+  const catalogs = ['resume', 'airing', 'picks'].map((s) => 'yomi-acct-anilist-' + s);
+  const token = encodePreferences({ ...decodePreferences(tokens.anilist), accounts: [handles.anilist], account: null, catalogs });
+  assert.deepEqual((await request('/' + token + '/manifest.json')).body.catalogs.map((c) => c.id), catalogs);
+  const read = async (id) => {
+    const res = await request('/' + token + '/catalog/anime/' + id + '.json');
+    assert.equal(res.headers['cache-control'], 'private, no-store');
+    return res.body.metas;
+  };
+  const resume = await read(catalogs[0]);
+  assert.deepEqual(resume.map((m) => m.id), ['mal:1']);
+  assert.match(resume[0].description, /Watched 3 of 12/);
+  const upcoming = await read(catalogs[1]);
+  assert.deepEqual(upcoming.map((m) => m.id), ['mal:2', 'mal:1']);
+  assert.match(upcoming[0].description, /Episode 4 .* UTC/);
+  assert.deepEqual((await read(catalogs[2])).map((m) => m.id), ['mal:800', 'mal:501', 'mal:502']);
+});
+
 test('account catalogs normalize AniList lists and enrich entries through Yomi', async () => {
   providerMode = 'ok';
   providerCalls.length = 0;
@@ -551,6 +587,38 @@ test('trakt normalization derives watching/completed from progress and reads the
   assert.deepEqual(idsOf(completed), ['tt100']);
   assert.equal(providerCalls.length, 2);
   assert.ok(providerCalls.every((call) => call.url.includes('/sync/watched/shows')));
+});
+
+test('parallel personal views share only an in-flight watching read', async (t) => {
+  const session = require('../src/linking/session');
+  const original = session.fetchLinkedList;
+  let reads = 0;
+  t.mock.method(session, 'fetchLinkedList', async (options) => {
+    reads++;
+    await new Promise((resolve) => setTimeout(resolve, 75));
+    return original(options);
+  });
+  const catalogs = ['watching', 'resume', 'airing', 'picks'].map((s) => 'yomi-acct-anilist-' + s);
+  const token = encodePreferences({ ...decodePreferences(tokens.anilist), accounts: [handles.anilist], account: null, catalogs });
+  const read = (id) => request('/' + token + '/catalog/anime/' + id + '.json');
+  const rows = await Promise.all(catalogs.map(read));
+  assert.ok(rows.every((r) => r.status === 200));
+  assert.equal(reads, 1);
+  await read(catalogs[0]);
+  assert.equal(reads, 2);
+});
+
+test('Trakt cards can render artwork without loading the episode guide', async (t) => {
+  const saved = process.env.CINEMETA_EPISODES;
+  t.after(() => {
+    if (saved === undefined) delete process.env.CINEMETA_EPISODES;
+    else process.env.CINEMETA_EPISODES = saved;
+  });
+  const read = async () => (await request(`/${tokens.trakt}/catalog/series/yomi-acct-watching.json`)).body.metas[0];
+  process.env.CINEMETA_EPISODES = 'true';
+  assert.equal((await read()).poster, 'https://images.metahub.space/poster/medium/tt200/img');
+  process.env.CINEMETA_EPISODES = 'false';
+  assert.equal((await read()).poster, undefined);
 });
 
 test('account catalog pagination is an item offset over a bounded scan', async () => {

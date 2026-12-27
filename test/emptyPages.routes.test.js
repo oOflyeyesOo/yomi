@@ -82,6 +82,7 @@ const mal = http.createServer((req, res) => {
   await expectNoCacheGrowth('seasons now', '/seasons/now', emptyData);
   await expectNoCacheGrowth('seasons upcoming', '/seasons/upcoming', emptyData);
   await expectNoCacheGrowth('season page', '/seasons/2020/winter', emptyData);
+  await expectNoCacheGrowth('genres', '/genres/anime', emptyData);
   await expectNoCacheGrowth('schedules', '/schedules', emptyData);
   await expectNoCacheGrowth('anime search', '/anime?q=empty', emptyData);
   await expectNoCacheGrowth('producer titles', '/producers/1/anime', emptyData);

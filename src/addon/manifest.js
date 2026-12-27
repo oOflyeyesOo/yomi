@@ -184,6 +184,8 @@ function publicOrigin(publicUrl, req) {
   return publicOriginFromValue(publicUrl) || requestOrigin(req);
 }
 
+const { smartViews } = require('./smartLists');
+
 const PROVIDER_DISPLAY = Object.freeze({
   anilist: 'AniList',
   trakt: 'Trakt',
@@ -200,9 +202,10 @@ const ACCOUNT_STATUSES = Object.freeze([
   ['dropped', 'Dropped'],
 ]);
 
-function accountCatalogs(providers = null) {
+function accountCatalogs(providers = null, singleProvider = null) {
   if (!Array.isArray(providers) || providers.length === 0) {
-    return ACCOUNT_STATUSES.map(([status, label]) => ({
+    const statuses = singleProvider ? [...ACCOUNT_STATUSES, ...smartViews(singleProvider)] : ACCOUNT_STATUSES;
+    return statuses.filter(([status]) => singleProvider !== 'trakt' || !['hold', 'dropped'].includes(status)).map(([status, label]) => ({
       id: `yomi-acct-${status}`,
       name: label,
       type: 'anime',
@@ -216,7 +219,8 @@ function accountCatalogs(providers = null) {
     if (!id || !Object.prototype.hasOwnProperty.call(PROVIDER_DISPLAY, id) || seen.has(id)) continue;
     seen.add(id);
     const prefix = PROVIDER_DISPLAY[id];
-    for (const [status, label] of ACCOUNT_STATUSES) {
+    for (const [status, label] of [...ACCOUNT_STATUSES, ...smartViews(id)]) {
+      if (id === 'trakt' && ['hold', 'dropped'].includes(status)) continue;
       out.push({
         id: `yomi-acct-${id}-${status}`,
         name: `${prefix} · ${label}`,
@@ -247,6 +251,12 @@ function buildManifest(base, req, preferences = null, publicUrl = null, options 
   const catalogs = [...baseCatalogs, ...extra]
     .map(normalizeCatalog)
     .filter((catalog) => catalog && (allowed === null || allowed.has(catalog.id)));
+
+  // Configured links carry the user's row order, including personal lists.
+  if (allowed && Array.isArray(preferences.catalogs)) {
+    const rank = new Map([...allowed].map((id, index) => [id, index]));
+    catalogs.sort((a, b) => rank.get(a.id) - rank.get(b.id));
+  }
 
   const behaviorHints = {
     ...(isPlainObject(base.behaviorHints) ? base.behaviorHints : {}),

@@ -2,7 +2,7 @@ const { cached } = require('../cache');
 const { fetchPage } = require('../mal/client');
 const { parseProducersList, parseProducerFull } = require('../parsers/producers');
 const { ApiError } = require('../errors');
-const { intParam } = require('../lib/query');
+const { intParam, boolParam } = require('../lib/query');
 const { getProducerSnapshot } = require('../lib/producerSnapshot');
 const { buildSummary, baseTitles, genreVector, cosine } = require('../lib/producerStats');
 const { listTitles } = require('../lib/producerTitles');
@@ -60,20 +60,26 @@ function parseCatalogQuery(query) {
   };
   const year = (value, name) => {
     if (value === undefined || value === '') return undefined;
-    const n = Number.parseInt(value, 10);
+    const n = typeof value === 'string' && /^[0-9]{4}$/.test(value) ? Number(value) : NaN;
     if (!Number.isInteger(n) || n < 1800 || n > 2100) throw badRequest(`Invalid ${name}`);
     return n;
   };
+
+  const from = year(query.founded_from, 'founded_from');
+  const to = year(query.founded_to, 'founded_to');
+  if (from !== undefined && to !== undefined && from > to) {
+    throw badRequest('founded_from must be less than or equal to founded_to');
+  }
 
   return {
     q: query.q ? String(query.q) : undefined,
     order_by: oneOf(query.order_by, ORDER_KEYS, 'order_by'),
     sort: oneOf(query.sort, ['asc', 'desc'], 'sort'),
-    founded_from: year(query.founded_from, 'founded_from'),
-    founded_to: year(query.founded_to, 'founded_to'),
+    founded_from: from,
+    founded_to: to,
     adult: oneOf(query.adult, ['only', 'exclude'], 'adult'),
     role: oneOf(query.role, ['studio', 'all'], 'role'),
-    sfw: isTruthy(query.sfw),
+    sfw: boolParam({ query }, 'sfw', { fallback: false }),
   };
 }
 

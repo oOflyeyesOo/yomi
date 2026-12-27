@@ -237,7 +237,9 @@ test('trakt device flow: start, pending poll, linked poll, safe list', async () 
   const decoded = decodePreferences(manifestUrl.slice(loopback.length, -'/manifest.json'.length));
   assert.ok(decoded, 'the token decodes');
   assert.strictEqual(decoded.account, handle);
-  const knownCatalogs = new Set([...CATALOGS.map((catalog) => catalog.id), ...accountCatalogs().map((catalog) => catalog.id)]);
+  const knownCatalogs = new Set([...CATALOGS.map((catalog) => catalog.id), ...accountCatalogs(null, 'trakt').map((catalog) => catalog.id)]);
+  assert.ok(decoded.catalogs.includes('yomi-acct-resume'));
+  assert.ok(!decoded.catalogs.includes('yomi-acct-dropped'));
   for (const id of decoded.catalogs) assert.ok(knownCatalogs.has(id), id + ' is a real catalog');
   for (const secret of [TRAKT_ACCESS, TRAKT_REFRESH]) {
     assert.ok(!manifest.body.includes(secret), 'no token in the manifest response');

@@ -128,6 +128,20 @@
             font-size: .6875rem;
         }
 
+        .catalog-list.ordering { grid-template-columns: minmax(0, 1fr); }
+        .order-row {
+            display: flex; align-items: center; gap: 8px; padding: 5px 8px;
+            border: 1px solid var(--line); border-radius: 10px; background: #0f131b;
+        }
+        .order-row .catalog-name { flex: 1; }
+        .order-rank { min-width: 2ch; color: var(--faint); font-variant-numeric: tabular-nums; }
+        .move-row {
+            flex: none; width: 36px; height: 36px; border-radius: 8px;
+            color: var(--blue); border: 1px solid var(--line); background: transparent;
+            cursor: pointer; font-size: 1.1rem;
+        }
+        .move-row:hover:enabled { background: rgba(95, 190, 243, .12); }
+        .move-row:disabled { opacity: .25; cursor: default; }
         .catalog-filter {
             width: 100%;
             min-height: 40px;
@@ -334,7 +348,7 @@
             <form id="settings" class="panel" novalidate>
                 <fieldset>
                     <legend>Catalogs</legend>
-                    <p class="hint">The rows AIOStreams shows for Yomi. <button id="select-all" class="link-button" type="button">Select all</button> · <button id="clear-all" class="link-button" type="button">Clear</button></p>
+                    <p class="hint"><span id="selection-actions">Choose the rows to show. <button id="select-all" class="link-button" type="button">Select all</button> · <button id="clear-all" class="link-button" type="button">Clear</button> · </span><button id="reorder" class="link-button" type="button" aria-pressed="false" disabled>Reorder selected</button></p>
                     <input id="catalog-filter" class="catalog-filter" type="search" placeholder="Filter catalogs by name" aria-label="Filter catalogs by name" autocomplete="off">
                     <p id="filter-note" class="hint" role="status" hidden></p>
                     <p id="catalog-note" class="hint" role="status" hidden></p>
@@ -350,7 +364,7 @@
                         <span class="toggle-track" aria-hidden="true"></span>
                         <span class="toggle-copy">
                             <strong>Hide adult titles</strong>
-                            <small>Apply the SFW filter to catalogs and search.</small>
+                            <small>Filter catalogs and search. Custom MDBList and Trakt feeds are hidden because ratings are unavailable.</small>
                         </span>
                     </label>
 
@@ -424,7 +438,7 @@
             const PAGE_SIZES = [10, 20, 25];
             const ID_PREFERENCES = ['mal', 'kitsu', 'anilist'];
             const KEYS = ['catalogs', 'sfw', 'language', 'pageSize', 'idPreference'];
-            const ACCOUNT_KEY = 'account';
+            const OPTIONAL_KEYS = ['account', 'accounts', 'seasonGrouping'];
             const BASE64URL = /^[A-Za-z0-9_-]+$/;
 
             const bytesToBase64url = (bytes) => {
@@ -445,8 +459,8 @@
             const validatePreferences = (value) => {
                 if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
                 const keys = Object.keys(value);
-                if (keys.length > KEYS.length + 1) return null;
-                if (!keys.every((key) => key === ACCOUNT_KEY || KEYS.includes(key))) return null;
+                if (keys.includes('account') && keys.includes('accounts')) return null;
+                if (!keys.every((key) => OPTIONAL_KEYS.includes(key) || KEYS.includes(key))) return null;
                 if (!KEYS.every((key) => keys.includes(key))) return null;
 
                 const { catalogs, sfw, language, pageSize, idPreference } = value;
@@ -465,10 +479,21 @@
                 if (!PAGE_SIZES.includes(pageSize)) return null;
                 if (!ID_PREFERENCES.includes(idPreference)) return null;
 
-                const account = keys.includes(ACCOUNT_KEY) ? value.account : undefined;
+                const account = keys.includes('account') ? value.account : undefined;
                 if (account !== undefined && (typeof account !== 'string' || !ACCOUNT_HANDLE.test(account))) return null;
 
-                return { catalogs: ids, sfw, language, pageSize, idPreference, account: account === undefined ? null : account };
+                const result = { catalogs: ids, sfw, language, pageSize, idPreference, account: account ?? null };
+                if (keys.includes('accounts')) {
+                    const handles = value.accounts;
+                    if (!Array.isArray(handles) || !handles.length || handles.length > 5) return null;
+                    if (!handles.every((id) => typeof id === 'string' && ACCOUNT_HANDLE.test(id))) return null;
+                    result.accounts = [...new Set(handles)];
+                }
+                if (keys.includes('seasonGrouping')) {
+                    if (!['separate', 'grouped'].includes(value.seasonGrouping)) return null;
+                    result.seasonGrouping = value.seasonGrouping;
+                }
+                return result;
             };
 
             const decode = (token) => {
@@ -488,18 +513,29 @@
 
             const encode = (preferences) => {
                 let candidate = preferences;
-                if (candidate && typeof candidate === 'object' && !Array.isArray(candidate) && candidate.account === null) {
+                if (candidate && typeof candidate === 'object' && !Array.isArray(candidate) && (candidate.account === null || candidate.accounts === null)) {
                     candidate = { ...candidate };
-                    delete candidate.account;
+                    if (candidate.account === null) delete candidate.account;
+                    if (candidate.accounts === null) delete candidate.accounts;
                 }
                 const value = validatePreferences(candidate);
                 if (!value) throw new TypeError('Invalid Yomi preferences');
                 const { account, ...base } = value;
                 const payload = account === null ? base : value;
+                if (payload.seasonGrouping === 'separate') delete payload.seasonGrouping;
                 return TOKEN_PREFIX + bytesToBase64url(new TextEncoder().encode(JSON.stringify(payload)));
             };
 
-            window.YomiPreferences = { encode, decode };
+            // Preserve options managed by the admin builder across display edits.
+            const forEdit = (choices, initial) => {
+                const result = { ...choices };
+                for (const key of OPTIONAL_KEYS) {
+                    if (initial?.[key] != null) result[key] = initial[key];
+                }
+                return result;
+            };
+
+            window.YomiPreferences = { encode, decode, forEdit };
         })();
     </script>
 
@@ -624,7 +660,22 @@
                 return publicBoxed;
             };
 
-            window.YomiConfigureHelpers = { STORAGE_KEY, sanitizeSaved, readSaved, writeSaved, matchesFilter, describeManifestResponse, unlistedCatalogs, configureDataPath, isPersonalCatalog, publicCatalogs, nextSavedCatalogs };
+            const orderedCatalogs = (rows, selected) => {
+                const rank = new Map(selected.map((id, index) => [id, index]));
+                const position = (row) => rank.get(row.id) ?? selected.length;
+                return [...rows].sort((a, b) => position(a) - position(b));
+            };
+
+            const moveCatalog = (ids, id, direction) => {
+                const from = ids.indexOf(id);
+                const to = from + direction;
+                if (from < 0 || to < 0 || to >= ids.length) return ids;
+                const result = [...ids];
+                [result[from], result[to]] = [result[to], result[from]];
+                return result;
+            };
+
+            window.YomiConfigureHelpers = { orderedCatalogs, moveCatalog, STORAGE_KEY, sanitizeSaved, readSaved, writeSaved, matchesFilter, describeManifestResponse, unlistedCatalogs, configureDataPath, isPersonalCatalog, publicCatalogs, nextSavedCatalogs };
         })();
     </script>
 
@@ -676,7 +727,6 @@
             const tokenMatch = /^\/(y1-[A-Za-z0-9_-]+)\/configure\/?$/.exec(pathRemainder);
             const initialToken = tokenMatch ? tokenMatch[1] : null;
             const initial = initialToken ? codec.decode(initialToken) : null;
-            const initialAccount = initial && initial.account ? initial.account : null;
             // Read the catalog list from the same token scope as this page: the
             // plain manifest cannot show linked-account rows.
             const catalogsPath = helpers.configureDataPath(basePath, initial ? initialToken : null);
@@ -708,9 +758,13 @@
             let catalogSelectionReady = false;
             let catalogTouched = false;
 
+            const reorder = document.getElementById('reorder');
+            const selectionActions = document.getElementById('selection-actions');
+            let ordering = false;
+            let orderedIds = [];
             const catalogBoxes = () => [...catalogList.querySelectorAll('input[name="catalog"]')];
 
-            const boxedCatalogs = () => catalogBoxes().filter((box) => box.checked).map((box) => box.value);
+            const boxedCatalogs = () => ordering ? [...orderedIds] : catalogBoxes().filter((box) => box.checked).map((box) => box.value);
 
             const chosenCatalogs = () => {
                 if (!catalogSelectionReady) {
@@ -736,9 +790,7 @@
                     pageSize: Number(pageSize.value),
                     idPreference: idPreference.value,
                 };
-                // Capability handle is carried by the token, never stored locally.
-                if (initialAccount) value.account = initialAccount;
-                return value;
+                return codec.forEdit(value, initial);
             };
 
             const persist = () => {
@@ -758,7 +810,13 @@
                 helpers.writeSaved(storage, value);
             };
 
+            let resetTimer = 0;
             const update = () => {
+                reorder.disabled = !ordering && boxedCatalogs().length < 2;
+                copyButton.disabled = true;
+                testStatus.textContent = '';
+                if (resetTimer && typeof clearTimeout === 'function') { clearTimeout(resetTimer); resetTimer = 0; }
+                copyButton.textContent = 'Copy manifest URL';
                 let token;
                 try {
                     token = codec.encode(preferences());
@@ -767,9 +825,12 @@
                     manifestUrl.textContent = '';
                     tokenField.textContent = '';
                     openManifest.removeAttribute('href');
-                    copyStatus.textContent = 'This selection cannot be encoded into a manifest URL.';
+                    copyStatus.textContent = chosenCatalogs().length > 64
+                        ? 'Select at most 64 catalogs to build a manifest URL.'
+                        : 'This selection cannot be encoded into a manifest URL.';
                     return;
                 }
+                copyButton.disabled = false;
                 copyStatus.textContent = '';
                 const url = location.origin + basePath + '/' + token + '/manifest.json';
                 manifestUrl.textContent = url;
@@ -796,12 +857,50 @@
                 }
             };
 
-            const renderCatalogs = () => {
+            const renderOrder = (focusId, direction) => {
+                catalogList.textContent = '';
+                const names = new Map(manifestCatalogs.map((c) => [c.id, c.name]));
+                orderedIds.forEach((id, index) => {
+                    const row = document.createElement('div');
+                    row.className = 'order-row';
+                    const rank = document.createElement('span');
+                    rank.className = 'order-rank';
+                    rank.textContent = index + 1;
+                    const name = document.createElement('span');
+                    name.className = 'catalog-name';
+                    name.textContent = names.get(id) ?? id;
+                    name.title = name.textContent;
+                    row.append(rank, name);
+                    catalogList.append(row);
+                    for (const step of [-1, 1]) {
+                        const button = document.createElement('button');
+                        button.type = 'button';
+                        button.className = 'move-row';
+                        button.textContent = step < 0 ? '\u2191' : '\u2193';
+                        button.setAttribute('aria-label', 'Move ' + name.textContent + (step < 0 ? ' up' : ' down'));
+                        button.disabled = index + step < 0 || index + step >= orderedIds.length;
+                        button.addEventListener('click', () => {
+                            const nextPos = index + step + 1;
+                            orderedIds = helpers.moveCatalog(orderedIds, id, step);
+                            catalogTouched = true;
+                            renderOrder(id, step);
+                            update();
+                            persist();
+                            copyStatus.textContent = `Moved ${name.textContent} to position ${nextPos} of ${orderedIds.length}.`;
+                        });
+                        row.append(button);
+                        if (id === focusId && !button.disabled &&
+                            (step === direction || index === 0 || index === orderedIds.length - 1)) button.focus();
+                    }
+                });
+            };
+
+            const renderCatalogs = (selection = null) => {
                 catalogList.textContent = '';
                 const availableIds = manifestCatalogs.map((catalog) => catalog.id);
-                const selected = new Set(initial ? initial.catalogs : saved ? saved.catalogs : availableIds);
-                preservedCatalogs = initial ? helpers.unlistedCatalogs(initial.catalogs, availableIds) : [];
-                for (const catalog of manifestCatalogs) {
+                const selected = new Set(selection ?? applied?.catalogs ?? availableIds);
+                if (selection === null && initial) preservedCatalogs = helpers.unlistedCatalogs(initial.catalogs, availableIds);
+                for (const catalog of helpers.orderedCatalogs(manifestCatalogs, [...selected])) {
                     const label = document.createElement('label');
                     label.className = 'catalog';
                     label.dataset.name = catalog.name;
@@ -869,10 +968,26 @@
                 }
             };
 
+            const setOrdering = (active) => {
+                ordering = active;
+                catalogList.classList.toggle('ordering', active);
+                reorder.textContent = active ? 'Done reordering' : 'Reorder selected';
+                reorder.setAttribute('aria-pressed', String(active));
+                selectionActions.hidden = active;
+                catalogFilter.hidden = active;
+                filterNote.hidden = true;
+            };
+            reorder.addEventListener('click', () => {
+                orderedIds = boxedCatalogs();
+                setOrdering(!ordering);
+                if (ordering) renderOrder();
+                else renderCatalogs(orderedIds);
+            });
+
             const checkAll = (checked) => {
                 for (const box of catalogBoxes()) box.checked = checked;
                 catalogTouched = true;
-                if (!checked) preservedCatalogs = [];
+                if (!checked) { preservedCatalogs = []; catalogNote.hidden = true; }
                 update();
                 persist();
             };
@@ -886,7 +1001,8 @@
                 update();
                 persist();
             });
-            form.addEventListener('change', () => {
+            form.addEventListener('change', (event) => {
+                if (event.target === catalogFilter) return;
                 update();
                 persist();
             });
@@ -898,11 +1014,11 @@
                 language.value = DEFAULTS.language;
                 pageSize.value = String(DEFAULTS.pageSize);
                 idPreference.value = DEFAULTS.idPreference;
-                for (const box of catalogBoxes()) box.checked = true;
+                setOrdering(false);
                 catalogTouched = true;
                 preservedCatalogs = [];
                 catalogFilter.value = '';
-                applyFilter();
+                if (catalogSelectionReady) renderCatalogs(manifestCatalogs.map((c) => c.id));
                 update();
                 persist();
             });
@@ -916,7 +1032,6 @@
                 manifestUrl.focus();
             };
 
-            let resetTimer = 0;
             const markCopied = () => {
                 copyStatus.textContent = 'Manifest URL copied. Paste it into AIOStreams under Addons → Add by URL.';
                 copyButton.textContent = 'Copied';
@@ -955,10 +1070,12 @@
                             catalogCount = null;
                         }
                     }
+                    if (manifestUrl.textContent !== url) return;
                     const result = helpers.describeManifestResponse(response.status, response.statusText, catalogCount);
                     testStatus.textContent = result.message;
                     testStatus.dataset.state = result.ok ? 'ok' : 'error';
                 } catch {
+                    if (manifestUrl.textContent !== url) return;
                     testStatus.textContent = 'Could not reach the manifest URL. Check that Yomi is running and the URL is complete.';
                     testStatus.dataset.state = 'error';
                 } finally {
@@ -966,8 +1083,9 @@
                 }
             });
 
-            update();
-            loadCatalogs();
+            copyButton.disabled = true;
+            openManifest.removeAttribute('href');
+            loadCatalogs().then(update);
         })();
     </script>
 </body>

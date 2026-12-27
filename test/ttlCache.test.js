@@ -116,3 +116,15 @@ test('prune removes expired entries and size reflects live entries', () => {
   cache.prune();
   assert.strictEqual(cache.size(), 0);
 });
+
+test('clear, delete and explicit writes supersede older loads', async () => {
+  for (const action of ['clear', 'delete', 'set']) {
+    const cache = createTtlCache();
+    const old = cache.getOrLoad('k', () => 'old');
+    cache[action]('k', 'new');
+    const current = cache.getOrLoad('k', () => 'fresh');
+    assert.strictEqual(await old, 'old');
+    assert.strictEqual(await current, action === 'set' ? 'new' : 'fresh');
+    assert.strictEqual(cache.get('k'), await current);
+  }
+});

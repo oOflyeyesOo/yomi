@@ -26,7 +26,8 @@ function isTimeout(err) {
  * @param {{signal?: AbortSignal}} [options] Optional caller signal (e.g. a
  *   request deadline), combined with the fixed upstream timeout.
  */
-async function getJson(pathname, { signal } = {}) {
+async function getJson(pathname, { signal, includeStaff } = {}) {
+  if (includeStaff && IS_INTERNAL && /^\/anime\/\d+\/characters$/.test(pathname)) pathname += '?include=staff';
   // A caller deadline that already fired means no request can still be useful:
   // fail like a timeout instead of opening a connection only to abort it.
   if (signal && signal.aborted) throw new Error('Yomi request timed out');

@@ -40,6 +40,7 @@ function createTtlCache(options = {}) {
   }
 
   function set(key, value, ttlMs) {
+    inflight.delete(key);
     const ttl = Number.isFinite(ttlMs) ? ttlMs : value == null ? negativeTtlMs : defaultTtlMs;
     entries.delete(key);
     if (ttl <= 0) return value; // caching disabled for this entry
@@ -71,7 +72,8 @@ function createTtlCache(options = {}) {
     const promise = Promise.resolve()
       .then(() => loader())
       .then((value) => {
-        set(key, value, ttlFor(value, opts.ttlMs));
+        // A clear, delete or explicit write may have superseded this load.
+        if (inflight.get(key) === promise) set(key, value, ttlFor(value, opts.ttlMs));
         return value;
       })
       .finally(() => {
@@ -82,10 +84,12 @@ function createTtlCache(options = {}) {
   }
 
   function remove(key) {
+    inflight.delete(key);
     entries.delete(key);
   }
 
   function clear() {
+    inflight.clear();
     entries.clear();
   }
 

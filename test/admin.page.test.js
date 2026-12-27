@@ -41,3 +41,50 @@ test('the admin token stays in sessionStorage only', () => {
   assert.ok(!/localStorage/.test(html));
   assert.ok(!/document\.cookie/.test(html));
 });
+
+test('the manifest builder reports oversized selections without silently dropping lists', () => {
+  assert.match(html, /if \(catalogs.length > 64\)/);
+  assert.doesNotMatch(html, /catalogs\.slice\(0, 64\)/);
+});
+
+test('locking clears manual URLs and ignores a late account response', async () => {
+  const vm = require('node:vm');
+  const elements = new Map();
+  const element = () => ({
+    dataset: {}, value: '', handlers: {}, classList: { toggle() {} },
+    append() {}, setAttribute() {},
+    addEventListener(type, fn) { (this.handlers[type] ??= []).push(fn); },
+    click() { return this.handlers.click[0](); },
+  });
+  const get = (id) => {
+    if (!elements.has(id)) elements.set(id, element());
+    return elements.get(id);
+  };
+  const tab = element();
+  const document = {
+    createElement: element, getElementById: get, querySelector: () => null,
+    querySelectorAll: (query) => query === '.tab-btn' ? [tab] : [],
+    addEventListener() {},
+  };
+  const accounts = Promise.withResolvers();
+  const fetch = async (url) => ({
+    ok: true,
+    json: async () => url === '/api/accounts/list' ? accounts.promise : { pruned: 7, data: [] },
+  });
+  vm.runInNewContext(html.match(/<script>([\s\S]*?)<\/script>/)[1], {
+    window: {}, location: { pathname: '/admin' }, document, fetch,
+  });
+  get('token').value = 'test-token';
+  get('token-save').click();
+  await get('cache-prune').click();
+  assert.match(get('status').textContent, /Pruned 7/);
+  get('combined-copy-host').textContent = get('b-manual-host').textContent = 'private link';
+  get('token-lock').click();
+  accounts.resolve({ data: [{ handle: 'test', provider: 'mal', status: 'linked' }] });
+  await new Promise(setImmediate);
+  assert.equal(get('combined-copy-host').textContent, '');
+  assert.equal(get('b-manual-host').textContent, '');
+  assert.equal(get('b-acct-picker-wrap').hidden, true);
+  assert.equal(get('combined-manifest-btn').hidden, true);
+  assert.equal(tab.handlers.click.length, 1);
+});

@@ -512,6 +512,8 @@ test('buildManifest exposes account rows only when the selection allows them', (
   const ids = (preferences) =>
     buildManifest(BASE, makeReq(), preferences, null, { accountCatalogs: accountRows }).catalogs.map((c) => c.id);
 
+  const ordered = ['yomi-acct-watching', 'anilist-trending', 'yomi-popular'];
+  assert.deepStrictEqual(ids({ catalogs: ordered }), ordered);
   assert.ok(ids(null).includes('yomi-acct-watching'), 'no selection means every row');
   assert.deepStrictEqual(ids({ catalogs: ['yomi-popular'] }), ['yomi-popular'], 'an unselected account row is filtered out');
   assert.deepStrictEqual(ids({ catalogs: ['yomi-acct-watching'] }), ['yomi-acct-watching']);

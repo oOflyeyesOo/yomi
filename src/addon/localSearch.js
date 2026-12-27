@@ -3,12 +3,12 @@
 // Local alias-index search fallback for the addon's search catalog.
 //
 // The alias index (aliasIndex.js) is a cheap, offline title index: titles
-// and the original spelling (displayTitle), but no posters, ratings or
+// and the original spelling (displayTitle), optional posters, but no ratings or
 // adult flags. So this
 // module is deliberately a *fallback*, meant to be tried by the router only
 // when the upstream search cannot answer:
-//   - the first upstream page failed (network/5xx), or
-//   - the term is 2 characters long (MAL rejects very short queries).
+//   - the first upstream page was empty or failed, or
+//   - the term is shorter than 3 characters (MAL rejects very short queries).
 // It must never replace a working upstream page, and it must never run when
 // `sfw` is on: without ratings there is no way to keep adult titles out.
 //
@@ -67,15 +67,19 @@ function displayTitleOf(entry, hit) {
   return typeof first === 'string' && first ? first : undefined;
 }
 
-function compatiblePreviews(index, hits, type, requestedType) {
+function compatiblePreviews(index, hits, type, requestedType, project) {
   const previews = [];
   const seen = new Set();
+  const ids = new Set();
   for (const hit of hits) {
     if (!hit || !Number.isSafeInteger(hit.malId) || seen.has(hit.malId)) continue;
     const entry = index.get(hit.malId);
     if (!entry || !typeCompatible(type, entry.type)) continue;
     seen.add(hit.malId);
-    previews.push(previewOf(entry, hit, requestedType));
+    const preview = project(previewOf(entry, hit, requestedType));
+    if (!preview?.id || ids.has(preview.id)) continue;
+    ids.add(preview.id);
+    previews.push(preview);
   }
   return previews;
 }
@@ -88,6 +92,7 @@ function previewOf(entry, hit, requestedType) {
     posterShape: 'poster',
   };
   if (Number.isInteger(entry.year) && entry.year > 0) preview.releaseInfo = String(entry.year);
+  if (entry.poster) preview.poster = entry.poster;
   return preview;
 }
 
@@ -100,12 +105,13 @@ function previewOf(entry, hit, requestedType) {
  * @param {string} [options.type] Requested Stremio type (echoed on previews).
  * @param {number|string} [options.skip] Item offset into the local results.
  * @param {number|string} [options.limit] Page size (default 25, capped at 50).
+ * @param {Function} [options.project] Map IDs before counting unique results.
  * @param {boolean|string} [options.sfw] When on, no fallback happens: the
  *   index carries no ratings, so a safe-only result cannot be guaranteed.
  * @returns {object[]} Stremio meta previews (possibly empty).
  */
 function localSearch(index, options = {}) {
-  const { term, type, skip, limit, sfw } = options || {};
+  const { term, type, skip, limit, sfw, project = (preview) => preview } = options || {};
   if (isTruthy(sfw)) return [];
   if (!index || typeof index.search !== 'function' || typeof index.get !== 'function') return [];
 
@@ -125,11 +131,15 @@ function localSearch(index, options = {}) {
   // step sees strictly more ranked hits.
   let scan = target;
   let hits = index.search(query, { limit: scan });
-  let previews = compatiblePreviews(index, hits, type, requestedType);
+  if (!hits.length && typeof index.suggest === 'function') {
+    const suggestions = index.suggest(query, { limit: MAX_SCAN_HITS });
+    return compatiblePreviews(index, suggestions, type, requestedType, project).slice(offset, wanted);
+  }
+  let previews = compatiblePreviews(index, hits, type, requestedType, project);
   while (previews.length < target && scan < MAX_SCAN_HITS) {
     scan = Math.min(scan * 2, MAX_SCAN_HITS);
     hits = index.search(query, { limit: scan });
-    previews = compatiblePreviews(index, hits, type, requestedType);
+    previews = compatiblePreviews(index, hits, type, requestedType, project);
   }
   return previews.slice(offset, wanted);
 }

@@ -78,7 +78,7 @@ module.exports = {
   ADMIN_TOKEN: (process.env.ADMIN_TOKEN || '').trim() || null,
 
   // Fixed-window request budget per client IP per minute, reported through
-  // X-RateLimit-* headers. Default mirrors api.jikan.moe (~3 req/s).
+  // X-RateLimit-* headers. Default is approximately 3 requests per second.
   // 0 disables the headers.
   RATE_LIMIT_PER_MIN:
     process.env.RATE_LIMIT_PER_MIN === '0'

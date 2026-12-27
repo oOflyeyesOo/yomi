@@ -25,6 +25,7 @@
 // reads the base "<prefix>:<value>" (or bare tt) pair from its output, so it
 // works whether titleIdOf returns the base id or a validated ":video" suffix.
 
+const { franchise, addonImdbId } = require('./franchise');
 const { titleIdOf, isAnimePlanetSlug } = require('./ids');
 const {
   getMappings,
@@ -405,8 +406,12 @@ function preferredPreview(state, preview, preferences) {
       if (/^tt\d+$/.test(tt)) imdbIds.add(tt);
     }
     if (imdbIds.size === 1) {
-      const [tt] = imdbIds;
-      return { ...preview, id: tt };
+      const tt = addonImdbId(malId, [...imdbIds][0]);
+      const owners = malIdsOf(crosswalkResolve(crosswalk, 'imdb', tt).candidates);
+      if ((owners.length === 1 && owners[0] === malId) ||
+          franchise(state, tt, preferences)?.members.has(malId)) {
+        return { ...preview, id: tt };
+      }
     }
   }
 

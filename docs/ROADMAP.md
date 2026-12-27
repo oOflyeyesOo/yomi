@@ -132,12 +132,12 @@ Prioritize endpoints that real clients and AIOStreams users actually hit.
   Limit: the prune floor is TTL + stale grace, and `/api/cache/prune` remains available. (`src/cache.js`, `src/server.js`)
 - [x] **Fix rate-limit bucket eviction.**
   Accept: expired buckets are removed first, then least-recently-used ones down to a low-water mark.
-  Limit: enforcement is still opt-in. (`src/server.js`, `test/ops.rateLimit.test.js`)
+  Limit: enforcement is enabled by default (`RATE_LIMIT_ENFORCE=true`); set `false` for report-only mode. (`src/server.js`, `test/ops.rateLimit.test.js`)
 - [x] **Improve health/status detail.**
   Accept: `/health` reports dataset timestamp/age, last upstream error and cheap cache stats.
   Limit: the probe does no file or network reads. (`src/server.js`, `src/addon/state.js`)
 - [x] **Add CI test workflow.**
-  Accept: GitHub Actions runs `npm ci` and `npm test` on push/PR.
+  Accept: GitHub Actions runs `npm ci`, `npm test` and `npm run release:check` on pushes to `main`, PRs, manual and reusable workflow triggers.
   Limit: Linux/Node 24 only. (`.github/workflows/ci.yml`)
 - [x] **Harden SQLite startup/ops.**
   Accept: WAL, `synchronous=NORMAL`, a configurable `busy_timeout`, and malformed legacy producer rows no longer abort boot.
@@ -150,7 +150,7 @@ Prioritize endpoints that real clients and AIOStreams users actually hit.
 
 - [x] **Manifest config / configure page.**
   Accept: `/configure`, `y1-` URL preferences (catalogs, SFW, language, page size, ID preference), manifest filtering, and per-token catalog behavior are implemented and tested.
-  Limit: the token is readable and editable, never a secret. (`src/addon/preferences.js`, `public/configure.html`, `src/addon/routes.js`, `test/addon.configured.test.js`)
+  Limit: public-only tokens are readable and editable; tokens carrying a linked-account handle are capability secrets. (`src/addon/preferences.js`, `public/configure.html`, `src/addon/routes.js`, `test/addon.configured.test.js`)
 - [x] **Broader ID support.**
   Accept: TVDB/TMDB/Simkl/Anime-Planet are understood by `ids.js`/`resolution.js`. `/v4/mappings/:kind/:value` returns `{data: {malId, kitsuId, provenance, ambiguous, candidates}}` for matches (200) and ambiguous results (409), or 400/404 for invalid or unknown IDs.
   Limit: ambiguous mappings return 409 with candidate MAL ids, and Simkl/Anime-Planet resolve only from the opt-in `local-mappings.json`. (`src/addon/routes.js`, `docs/operations.md`, `test/addon.lookup.test.js`)
@@ -158,8 +158,8 @@ Prioritize endpoints that real clients and AIOStreams users actually hit.
   Accept: Seasonal (year/season), Airing Today (UTC weekday), Studio, Hidden Gems and Random builders are implemented and tested.
   Limit: schedule data has no broadcast times. (`src/addon/manifest.js`, `test/addon.manifest.test.js`)
 - [x] **Episode metadata depth.**
-  Accept: Kitsu episodes contribute titles, air dates, thumbnails, synopsis and runtime; a partial list is merged with synthesized episodes.
-  Limit: it requires an identified Kitsu entry. (`src/addon/mapping.js`, `src/addon/meta.js`)
+  Accept: Kitsu episodes contribute titles, air dates, thumbnails, synopsis and runtime; a partial list is merged with synthesized episodes, and grouped mode supplements gaps from Cinemeta and TVmaze.
+  Limit: full per-episode coverage depends on upstream provider mappings. (`src/addon/mapping.js`, `src/addon/meta.js`, `src/addon/external.js`)
 - [x] **Local search index.**
   Accept: `aliasIndex.js` persists a title/alias index and `localSearch.js` can serve it as a search fallback.
   Limit: the fallback never runs when SFW is on, since the index carries no ratings. (`src/addon/aliasIndex.js`, `src/addon/localSearch.js`)
@@ -175,7 +175,7 @@ Prioritize endpoints that real clients and AIOStreams users actually hit.
 
 Research inputs for the direction above (inspiration, not copying):
 
-- **Jikan** - OpenAPI contract, ETag/304, rate-limit and error semantics: <https://github.com/jikan-me/jikan-rest> and <https://docs.api.jikan.moe/>
+- **Local API** - [release contract checks](release-checks.md), ETag/304, rate limits and error handling.
 - **Fribb anime-lists** - broad MAL/AniDB/AniList/Kitsu/TVDB/TMDB/IMDb mappings: <https://github.com/Fribb/anime-lists>
 - **anime-offline-database** - aggregate metadata and versioned exports: <https://github.com/manami-project/anime-offline-database>
 - **ARM / Hato / shinkrodb** - community ID-mapping and correction patterns (no stable public link recorded here)

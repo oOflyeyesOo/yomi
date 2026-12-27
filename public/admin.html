@@ -5,6 +5,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="robots" content="noindex">
+    <meta name="referrer" content="no-referrer">
     <meta name="description" content="Yomi admin console: connect tracking accounts, manage encrypted keys, refresh datasets, and test ID mappings.">
     <title>Yomi admin console</title>
     <link rel="icon" href="/yomi-logo.svg" type="image/svg+xml">
@@ -18,7 +19,7 @@
             --line-strong: rgba(217, 225, 238, .2);
             --text: #edf0f5;
             --muted: #98a2b3;
-            --faint: #6f7887;
+            --faint: #79818f;
             --blue: #5fbef3;
             --green: #8fe0ae;
             --amber: #f2c97d;
@@ -301,31 +302,6 @@
         }
         .manual-copy-row input { flex: 1 1 auto; font-family: var(--mono); font-size: .8rem; }
 
-        /* Collapsible panels (Metadata, Diagnostics) */
-        .collapse-panel {
-            border: 1px solid var(--line);
-            border-radius: 12px;
-            background: var(--surface);
-            overflow: hidden;
-            margin-top: 10px;
-        }
-        .collapse-panel summary {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            gap: 12px;
-            padding: 13px 16px;
-            cursor: pointer;
-            list-style: none;
-            font-weight: 600;
-            user-select: none;
-        }
-        .collapse-panel summary::-webkit-details-marker { display: none; }
-        .collapse-title { display: flex; align-items: center; gap: 8px; }
-        .collapse-title::before { content: '▸'; color: var(--faint); font-size: .85em; }
-        .collapse-panel[open] .collapse-title::before { content: '▾'; }
-        .collapse-body { padding: 0 16px 14px; display: grid; gap: 10px; }
-
         /* Navigation tabs */
         .tab-bar {
             display: flex;
@@ -432,6 +408,7 @@
         .mapping-form input { flex: 1 1 120px; min-height: 32px; font-size: .82rem; }
         .mapping-row {
             display: flex;
+            flex-wrap: wrap;
             align-items: center;
             justify-content: space-between;
             gap: 8px;
@@ -440,10 +417,11 @@
             border-radius: 8px;
             background: var(--surface-2);
             font: 12.5px/1.4 var(--mono);
+            overflow-wrap: anywhere;
         }
         .builder-grid {
             display: grid;
-            grid-template-columns: repeat(3, minmax(0, 1fr));
+            grid-template-columns: repeat(4, minmax(0, 1fr));
             gap: 8px;
         }
         .builder-field { display: flex; flex-direction: column; gap: 4px; font-size: .78rem; color: var(--muted); }
@@ -507,11 +485,12 @@
         .empty-hint { margin: 0; font-size: .84rem; color: var(--faint); }
 
         @media (max-width: 820px) {
-            .settings-grid, .split-grid, .tools-grid { grid-template-columns: 1fr; }
+            .settings-grid, .split-grid, .tools-grid, .builder-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
         }
         @media (max-width: 680px) {
             body { padding: 20px 14px 32px; }
             .summary-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+            .builder-grid { grid-template-columns: 1fr; }
             .provider-head { flex-direction: column; align-items: flex-start; }
             .token-bar { flex-wrap: wrap; }
         }
@@ -565,14 +544,14 @@
         </div>
 
         <nav class="tab-bar" role="tablist" aria-label="Admin sections">
-            <button class="tab-btn active" type="button" role="tab" data-tab="accounts" aria-selected="true">Accounts</button>
-            <button class="tab-btn" type="button" role="tab" data-tab="manifest" aria-selected="false">Manifest Builder</button>
-            <button class="tab-btn" type="button" role="tab" data-tab="lists" aria-selected="false">Lists &amp; Overrides</button>
-            <button class="tab-btn" type="button" role="tab" data-tab="settings" aria-selected="false">Settings</button>
-            <button class="tab-btn" type="button" role="tab" data-tab="tools" aria-selected="false">Tools &amp; Health</button>
+            <button id="tab-accounts" class="tab-btn active" type="button" role="tab" data-tab="accounts" aria-controls="panel-accounts" aria-selected="true" tabindex="0">Accounts</button>
+            <button id="tab-manifest" class="tab-btn" type="button" role="tab" data-tab="manifest" aria-controls="panel-manifest" aria-selected="false" tabindex="-1">Manifest Builder</button>
+            <button id="tab-lists" class="tab-btn" type="button" role="tab" data-tab="lists" aria-controls="panel-lists" aria-selected="false" tabindex="-1">Lists &amp; Overrides</button>
+            <button id="tab-settings" class="tab-btn" type="button" role="tab" data-tab="settings" aria-controls="panel-settings" aria-selected="false" tabindex="-1">Settings</button>
+            <button id="tab-tools" class="tab-btn" type="button" role="tab" data-tab="tools" aria-controls="panel-tools" aria-selected="false" tabindex="-1">Tools &amp; Health</button>
         </nav>
 
-        <section class="tab-panel" data-panel="accounts" role="tabpanel">
+        <section id="panel-accounts" class="tab-panel" data-panel="accounts" role="tabpanel" aria-labelledby="tab-accounts">
             <div class="section-head" style="margin: 0;">
                 <h2 id="providers-title">Connected providers</h2>
                 <div class="section-actions">
@@ -585,13 +564,13 @@
             <div id="providers-grid" class="provider-grid"></div>
         </section>
 
-        <section class="tab-panel" data-panel="manifest" role="tabpanel" hidden>
+        <section id="panel-manifest" class="tab-panel" data-panel="manifest" role="tabpanel" aria-labelledby="tab-manifest" hidden>
             <div class="panel-card">
                 <div class="section-head" style="margin: 0;">
                     <h2 id="builder-title">Addon manifest builder</h2>
                     <span id="builder-badge" class="badge">—</span>
                 </div>
-                <div class="builder-grid" style="grid-template-columns: repeat(4, minmax(0, 1fr));">
+                <div class="builder-grid">
                     <label class="builder-field">Title language
                         <select id="b-lang">
                             <option value="english">English</option>
@@ -627,7 +606,7 @@
                         <button id="b-none" class="link-button" type="button">Clear</button>
                     </div>
                 </div>
-                <div id="b-catalogs" class="catalog-checks" style="max-height: 280px;" aria-label="Catalog selection"></div>
+                <div id="b-catalogs" class="catalog-checks" role="group" style="max-height: 280px;" aria-label="Catalog selection"></div>
                 <div id="b-acct-picker-wrap" hidden>
                     <div class="builder-bar" style="margin-top: 4px;">
                         <span class="empty-hint">Connected account lists</span>
@@ -637,7 +616,7 @@
                             <button id="b-acct-none" class="link-button" type="button">None</button>
                         </div>
                     </div>
-                    <div id="b-acct-checks" class="catalog-checks" style="margin-top: 6px; max-height: 180px;" aria-label="Connected account list selection"></div>
+                    <div id="b-acct-checks" class="catalog-checks" role="group" style="margin-top: 6px; max-height: 180px;" aria-label="Connected account list selection"></div>
                 </div>
                 <div class="builder-bar">
                     <span class="empty-hint">Generates a <code>y1-</code> manifest URL for AIOStreams, Stremio, or Nuvio.</span>
@@ -647,7 +626,7 @@
             </div>
         </section>
 
-        <section class="tab-panel" data-panel="lists" role="tabpanel" hidden>
+        <section id="panel-lists" class="tab-panel" data-panel="lists" role="tabpanel" aria-labelledby="tab-lists" hidden>
             <div class="split-grid">
                 <div class="panel-card">
                     <div class="section-head" style="margin: 0;">
@@ -681,7 +660,7 @@
             </div>
         </section>
 
-        <section class="tab-panel" data-panel="settings" role="tabpanel" hidden>
+        <section id="panel-settings" class="tab-panel" data-panel="settings" role="tabpanel" aria-labelledby="tab-settings" hidden>
             <div class="panel-card">
                 <div class="section-head" style="margin: 0;">
                     <h2 id="core-title">Metadata &amp; instance settings</h2>
@@ -694,7 +673,7 @@
             </div>
         </section>
 
-        <section class="tab-panel" data-panel="tools" role="tabpanel" hidden>
+        <section id="panel-tools" class="tab-panel" data-panel="tools" role="tabpanel" aria-labelledby="tab-tools" hidden>
             <div class="tools-grid">
                 <div class="tool-card">
                     <div class="tool-head">
@@ -852,6 +831,8 @@
             };
 
             let token = tokenStore.read();
+            // Ignore responses from a session that has since been locked.
+            let sessionVersion = 0;
             let settingsEntries = [];
             let accountEntries = [];
             let pendingAccountHandles = [];
@@ -954,11 +935,11 @@
                 if (Number.isNaN(date.getTime())) return 'not reported';
                 return date.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
             };
-            const failure = (prefix, response) => {
+            const failure = (prefix, response, message) => {
                 if (response.status === 401) return prefix + ': admin token rejected.';
                 if (response.status === 403) return prefix + ': forbidden (check ADMIN_TOKEN and ALLOWED_ORIGINS).';
                 if (response.status === 503) return prefix + ': persistent storage or encryption key unavailable.';
-                if (response.status === 400) return prefix + ': invalid input or missing credentials.';
+                if (response.status === 400) return prefix + ': ' + (message || 'invalid input or missing credentials.');
                 if (response.status === 404) return prefix + ': not found or expired.';
                 if (response.status === 409) return prefix + ': conflict with existing link state.';
                 if (response.status === 410) return prefix + ': code expired — start again.';
@@ -1019,25 +1000,43 @@
             };
 
             const setSetting = async (name, input) => {
+                const version = sessionVersion;
                 const label = settingLabel(name);
                 const value = input.value.trim();
                 if (!value) { showStatus('Enter a value for ' + label + ' first.', 'error'); return; }
-                const response = await api('/api/settings/' + encodeURIComponent(name), {
-                    method: 'PUT',
-                    body: JSON.stringify({ value }),
-                });
-                if (!response.ok) { showStatus(failure('Could not save ' + label, response), 'error'); return; }
-                input.value = '';
-                showStatus(label + ' saved.', 'ok');
-                await loadSettings();
+                try {
+                    const response = await api('/api/settings/' + encodeURIComponent(name), {
+                        method: 'PUT',
+                        body: JSON.stringify({ value }),
+                    });
+                    if (version !== sessionVersion) return;
+                    if (!response.ok) {
+                        const body = await readJson(response);
+                        showStatus(failure('Could not save ' + label, response, body && body.message), 'error');
+                        return;
+                    }
+                    input.value = '';
+                    showStatus(label + ' saved.', 'ok');
+                    await loadSettings();
+                    if (name === 'yomi:publicUrl') await loadAccounts();
+                } catch {
+                    if (version === sessionVersion) showStatus('Could not reach the settings API.', 'error');
+                }
             };
 
             const deleteSetting = async (name) => {
+                const version = sessionVersion;
                 const label = settingLabel(name);
-                const response = await api('/api/settings/' + encodeURIComponent(name), { method: 'DELETE' });
-                if (!response.ok) { showStatus(failure('Could not delete ' + label, response), 'error'); return; }
-                showStatus(label + ' deleted; it now falls back to the environment.', 'ok');
-                await loadSettings();
+                try {
+                    const response = await api('/api/settings/' + encodeURIComponent(name), { method: 'DELETE' });
+                    if (version !== sessionVersion) return;
+                    if (!response.ok) { showStatus(failure('Could not delete ' + label, response), 'error'); return; }
+                    showStatus(label + ' deleted; it now falls back to the environment.', 'ok');
+                    await loadSettings();
+                    if (name === 'yomi:publicUrl') await loadAccounts();
+                } catch {
+                    if (version === sessionVersion) showStatus('Could not reach the settings API.', 'error');
+                }
             };
 
             const renderSettingRow = (entry) => {
@@ -1121,6 +1120,7 @@
                     return;
                 }
                 if (trigger) trigger.disabled = true;
+                const version = sessionVersion;
                 try {
                     const payload = isKitsu
                         ? { handle: state.handle, username: value }
@@ -1129,6 +1129,7 @@
                         method: 'POST',
                         body: JSON.stringify(payload),
                     });
+                    if (version !== sessionVersion || flows.get(state.provider) !== state) return;
                     if (!response.ok) {
                         state.note = failure('Could not finish linking', response);
                         renderProviders();
@@ -1138,20 +1139,29 @@
                     showStatus(state.provider + ' connected.', 'ok');
                     await loadAccounts();
                 } catch {
-                    state.note = 'Could not reach the accounts API.';
-                    renderProviders();
+                    if (version === sessionVersion && flows.get(state.provider) === state) {
+                        state.note = 'Could not reach the accounts API.';
+                        renderProviders();
+                    }
+                } finally {
+                    if (trigger) trigger.disabled = false;
                 }
             };
 
-            const pollFlow = async (state) => {
-                if (!flows.has(state.provider)) return;
+            const pollFlow = async (state, { resume = false } = {}) => {
+                const version = sessionVersion;
+                if (flows.get(state.provider) !== state) return;
+                if (resume && !state.timer && (state.mode === 'poll' || state.mode === 'callback') && !document.hidden) {
+                    state.timer = window.setInterval(() => { pollFlow(state); }, POLL_MS);
+                }
                 if (state.mode === 'callback') {
                     // MAL auto-completes via GET /callback; refresh the account list to detect it.
                     await loadAccounts();
+                    if (version !== sessionVersion || flows.get(state.provider) !== state) return;
                     const linked = accountEntries.find((e) => e && e.handle === state.handle && e.status === 'linked');
                     if (linked) {
                         stopFlow(state.provider);
-                        showStatus('MyAnimeList connected.', 'ok');
+                        showStatus(state.provider + ' connected.', 'ok');
                         renderProviders();
                         return;
                     }
@@ -1164,6 +1174,7 @@
                         method: 'POST',
                         body: JSON.stringify({ handle: state.handle }),
                     });
+                    if (version !== sessionVersion || flows.get(state.provider) !== state) return;
                     if (!response.ok) {
                         stopFlow(state.provider);
                         state.note = failure('Link stopped', response);
@@ -1171,6 +1182,7 @@
                         return;
                     }
                     const data = unwrap(await readJson(response));
+                    if (version !== sessionVersion || flows.get(state.provider) !== state) return;
                     const status = data && typeof data.status === 'string' ? data.status : '';
                     if (status === 'linked') {
                         stopFlow(state.provider);
@@ -1181,23 +1193,28 @@
                     state.note = 'Waiting for approval — last checked ' + new Date().toLocaleTimeString();
                     renderProviders();
                 } catch {
+                    if (version !== sessionVersion || flows.get(state.provider) !== state) return;
                     state.note = 'Could not reach the accounts API.';
                     renderProviders();
                 }
             };
 
             const startLink = async (provider, trigger) => {
+                const version = sessionVersion;
                 if (!token) { showStatus('Enter your ADMIN_TOKEN to connect an account.', 'error'); return; }
                 trigger.disabled = true;
                 try {
                     const response = await api('/api/accounts/' + provider + '/start', { method: 'POST' });
+                    if (version !== sessionVersion) return;
                     if (!response.ok) {
-                        showStatus(failure('Could not start ' + provider, response), 'error');
+                        const body = await readJson(response);
+                        showStatus(failure('Could not start ' + provider, response, body && body.message), 'error');
                         if (response.status === 400 && provider !== 'kitsu') openKeyDrawers.add(provider);
                         renderProviders();
                         return;
                     }
                     const data = unwrap(await readJson(response));
+                    if (version !== sessionVersion) return;
                     const handle = data && typeof data.handle === 'string' ? data.handle : '';
                     if (!handle) { showStatus('Could not start link flow.', 'error'); return; }
                     stopFlow(provider);
@@ -1222,21 +1239,23 @@
                     }
                     await loadAccounts();
                 } catch {
-                    showStatus('Could not reach the accounts API.', 'error');
+                    if (version === sessionVersion) showStatus('Could not reach the accounts API.', 'error');
                 } finally {
                     trigger.disabled = false;
                 }
             };
 
             const disconnectAccount = async (handle, trigger) => {
+                const version = sessionVersion;
                 if (trigger) trigger.disabled = true;
                 try {
                     const response = await api('/api/accounts/' + encodeURIComponent(handle), { method: 'DELETE' });
+                    if (version !== sessionVersion) return;
                     if (!response.ok) { showStatus(failure('Could not disconnect', response), 'error'); return; }
                     showStatus('Disconnected and manifest URL revoked.', 'ok');
                     await loadAccounts();
                 } catch {
-                    showStatus('Could not reach the accounts API.', 'error');
+                    if (version === sessionVersion) showStatus('Could not reach the accounts API.', 'error');
                 } finally {
                     if (trigger) trigger.disabled = false;
                 }
@@ -1290,12 +1309,14 @@
                     input.type = 'text';
                     input.autocomplete = 'off';
                     input.spellcheck = false;
-                    input.placeholder = isKitsu ? 'Public Kitsu username or slug' : 'Paste authorization code from ' + def.name;
+                    const labelText = isKitsu ? 'Public Kitsu username or slug' : 'Paste authorization code from ' + def.name;
+                    input.placeholder = labelText;
+                    input.setAttribute('aria-label', labelText);
                     const complete = button(isKitsu ? 'Connect' : 'Complete link', 'action small', () => completeManual(state, input, complete));
                     input.addEventListener('keydown', (event) => { if (event.key === 'Enter') complete.click(); });
                     row.append(input, complete);
                 } else {
-                    row.append(button('Check status', 'action small secondary', () => pollFlow(state)));
+                    row.append(button('Check status', 'action small secondary', () => pollFlow(state, { resume: true })));
                 }
                 box.append(row);
 
@@ -1369,21 +1390,26 @@
                     actions.className = 'provider-actions';
                     if (statusText === 'linked') {
                         const copy = button('Copy manifest URL', 'action small secondary', async () => {
+                            const version = sessionVersion;
                             copy.disabled = true;
                             try {
                                 const response = await api('/api/accounts/' + encodeURIComponent(account.handle) + '/manifest-url', { method: 'POST' });
                                 const body = await response.json().catch(() => ({}));
-                                if (!response.ok) { showStatus(failure('Could not create manifest URL', response), 'error'); return; }
+                                if (version !== sessionVersion) return;
+                                if (!response.ok) { showStatus(failure('Could not create manifest URL', response, body && body.message), 'error'); return; }
                                 const url = body && body.data && body.data.url;
                                 if (typeof url !== 'string' || !url) { showStatus('Manifest URL unavailable.', 'error'); return; }
-                                if (await copyText(url)) {
+                                const copied = await copyText(url);
+                                if (version !== sessionVersion) return;
+                                if (copied) {
                                     showStatus('Manifest URL copied. Treat it like a password (capability URL).', 'ok');
                                 } else {
                                     showManualCopy(card, url);
                                     showStatus('Clipboard unavailable - copy the manifest URL shown below. Treat it like a password.', 'error');
                                 }
-                            } catch { showStatus('Could not create manifest URL.', 'error'); }
-                            finally { copy.disabled = false; }
+                            } catch {
+                                if (version === sessionVersion) showStatus('Could not create manifest URL.', 'error');
+                            } finally { copy.disabled = false; }
                         });
                         const disconnect = button('Disconnect', 'action small ghost danger', () => disconnectAccount(account.handle, disconnect));
                         actions.append(copy, disconnect);
@@ -1398,11 +1424,16 @@
 
                     if (keys.length > 0) {
                         const isOpen = openKeyDrawers.has(def.id);
+                        const drawerId = 'keys-drawer-' + def.id;
                         const keysBtn = button(isOpen ? 'Keys ▴' : 'Keys ▾', 'action small ghost', () => {
                             if (openKeyDrawers.has(def.id)) openKeyDrawers.delete(def.id);
                             else openKeyDrawers.add(def.id);
                             renderProviders();
+                            const nextBtn = providersGrid.querySelector('[aria-controls="' + drawerId + '"]');
+                            if (nextBtn) nextBtn.focus();
                         });
+                        keysBtn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+                        keysBtn.setAttribute('aria-controls', drawerId);
                         actions.append(keysBtn);
                     }
 
@@ -1413,6 +1444,7 @@
 
                     if (keys.length > 0 && openKeyDrawers.has(def.id)) {
                         const drawer = document.createElement('div');
+                        drawer.id = 'keys-drawer-' + def.id;
                         drawer.className = 'keys-drawer';
                         for (const entry of keys) drawer.append(renderSettingRow(entry));
                         card.append(drawer);
@@ -1442,6 +1474,7 @@
             };
 
             const loadSettings = async () => {
+                const version = sessionVersion;
                 if (!token) {
                     settingsEntries = [];
                     renderProviders();
@@ -1449,28 +1482,41 @@
                 }
                 try {
                     const response = await api('/api/settings/list', { method: 'POST' });
+                    if (version !== sessionVersion) return;
                     if (!response.ok) { showStatus(failure('Could not load settings', response), 'error'); return; }
                     const payload = await response.json();
+                    if (version !== sessionVersion) return;
                     settingsEntries = Array.isArray(payload.data) ? payload.data : [];
                     renderProviders();
                 } catch {
-                    showStatus('Could not reach the settings API.', 'error');
+                    if (version === sessionVersion) showStatus('Could not reach the settings API.', 'error');
                 }
             };
 
+            let publicBaseUrl = '';
+            let refreshPollTimer = 0;
+
             const loadAccounts = async () => {
+                const version = sessionVersion;
                 if (!token) {
                     accountEntries = [];
+                    publicBaseUrl = '';
                     pendingAccountHandles = [];
                     accountsClearPending.hidden = true;
+                    combinedManifestBtn.hidden = true;
+                    updateBuilderBadge();
                     summaryAccounts.textContent = '—';
                     renderProviders();
                     return;
                 }
                 try {
                     const response = await api('/api/accounts/list', { method: 'POST' });
+                    if (version !== sessionVersion) return;
                     if (!response.ok) { showStatus(failure('Could not load linked accounts', response), 'error'); return; }
-                    const data = unwrap(await readJson(response));
+                    const payload = await readJson(response);
+                    if (version !== sessionVersion) return;
+                    publicBaseUrl = payload && typeof payload.publicBase === 'string' ? payload.publicBase : '';
+                    const data = unwrap(payload);
                     const entries = Array.isArray(data) ? data : (data && Array.isArray(data.accounts) ? data.accounts : []);
                     accountEntries = entries;
                     pendingAccountHandles = [];
@@ -1491,22 +1537,25 @@
                     updateBuilderBadge();
                     renderProviders();
                 } catch {
-                    showStatus('Could not reach the accounts API.', 'error');
+                    if (version === sessionVersion) showStatus('Could not reach the accounts API.', 'error');
                 }
             };
 
             const clearPendingAccounts = async () => {
                 if (!token || !pendingAccountHandles.length) return;
+                const version = sessionVersion;
                 accountsClearPending.disabled = true;
                 try {
                     for (const handle of pendingAccountHandles.slice()) {
+                        if (version !== sessionVersion) return;
                         await api('/api/accounts/' + encodeURIComponent(handle), { method: 'DELETE' });
                     }
+                    if (version !== sessionVersion) return;
                     for (const provider of [...flows.keys()]) stopFlow(provider);
                     showStatus('Cleared pending link requests.', 'ok');
                     await loadAccounts();
                 } catch {
-                    showStatus('Could not clear pending accounts.', 'error');
+                    if (version === sessionVersion) showStatus('Could not clear pending accounts.', 'error');
                 } finally {
                     accountsClearPending.disabled = false;
                 }
@@ -1523,6 +1572,17 @@
                     summaryDatasets.textContent = Number.isFinite(crosswalk) && crosswalk > 0
                         ? crosswalk.toLocaleString() + ' titles'
                         : 'Empty';
+                    const refresh = payload && payload.refresh;
+                    if (refreshPollTimer) { window.clearTimeout(refreshPollTimer); refreshPollTimer = 0; }
+                    if (refresh && typeof refresh === 'object') {
+                        if (refresh.running) {
+                            refreshStatus.textContent = 'Dataset refresh running in the background…';
+                            refreshPollTimer = window.setTimeout(loadHealth, 3000);
+                        } else if (refresh.lastFinishedAt) {
+                            refreshStatus.textContent = 'Last refresh: ' + formatTimestamp(refresh.lastFinishedAt) +
+                                (refresh.ok === false ? ' (completed with warnings)' : ' (ok)');
+                        }
+                    }
                 } catch {
                     healthJson.textContent = 'Could not reach /health.';
                     summaryDb.textContent = 'Offline';
@@ -1540,17 +1600,24 @@
             };
 
             const loadCacheStats = async () => {
+                const version = sessionVersion;
                 if (!token) { cacheStatsEl.textContent = 'Unlock to inspect cache usage.'; return; }
                 try {
                     const response = await api('/api/stats', { method: 'POST' });
+                    if (version !== sessionVersion) return;
                     if (!response.ok) { cacheStatsEl.textContent = failure('Could not load cache stats', response); return; }
                     const data = await response.json();
+                    if (version !== sessionVersion) return;
                     const count = Number.isFinite(data.entries) ? data.entries.toLocaleString() : '—';
                     const size = formatBytes(data.bytes);
-                    const age = Number.isFinite(data.oldest_age_seconds) ? Math.round(data.oldest_age_seconds / 3600) + 'h oldest' : '';
+                    let age = '';
+                    if (Number.isFinite(data.oldest_age_seconds)) {
+                        const mins = Math.max(0, Math.round(data.oldest_age_seconds / 60));
+                        age = mins < 60 ? mins + 'm oldest' : Math.round(mins / 60) + 'h oldest';
+                    }
                     cacheStatsEl.textContent = count + ' entries · ' + size + (age ? ' · ' + age : '');
                 } catch {
-                    cacheStatsEl.textContent = 'Could not reach /api/stats.';
+                    if (version === sessionVersion) cacheStatsEl.textContent = 'Could not reach /api/stats.';
                 }
             };
 
@@ -1583,91 +1650,72 @@
             };
 
             const loadLocalMappings = async () => {
+                const version = sessionVersion;
                 if (!token) { localMappingsRows = []; renderLocalMappings(); return; }
                 try {
                     const response = await api('/api/local-mappings/list', { method: 'POST' });
                     if (!response.ok) return;
                     const data = unwrap(await readJson(response));
+                    if (version !== sessionVersion) return;
                     localMappingsRows = Array.isArray(data) ? data : [];
                     renderLocalMappings();
                 } catch { /* ignore */ }
             };
 
             const saveLocalMappings = async (rows) => {
-                const response = await api('/api/local-mappings', {
-                    method: 'PUT',
-                    body: JSON.stringify({ rows }),
-                });
-                if (!response.ok) { showStatus(failure('Could not save local mappings', response), 'error'); return false; }
-                const data = unwrap(await readJson(response));
-                localMappingsRows = Array.isArray(data) ? data : [];
-                renderLocalMappings();
-                showStatus('Local overrides saved and applied.', 'ok');
-                return true;
+                const version = sessionVersion;
+                try {
+                    const response = await api('/api/local-mappings', {
+                        method: 'PUT',
+                        body: JSON.stringify({ rows }),
+                    });
+                    if (version !== sessionVersion) return false;
+                    if (!response.ok) {
+                        const body = await readJson(response);
+                        showStatus(failure('Could not save local mappings', response, body && body.message), 'error');
+                        return false;
+                    }
+                    const data = unwrap(await readJson(response));
+                    if (version !== sessionVersion) return false;
+                    localMappingsRows = Array.isArray(data) ? data : [];
+                    renderLocalMappings();
+                    showStatus('Local overrides saved and applied.', 'ok');
+                    return true;
+                } catch {
+                    if (version === sessionVersion) showStatus('Could not reach the local mappings API.', 'error');
+                    return false;
+                }
             };
 
             const unlock = () => {
+                if (!tokenInput.value.trim()) return;
+                sessionVersion += 1;
                 token = tokenInput.value.trim();
                 tokenStore.write(token);
-                const TAB_KEY = 'yomi-admin-tab';
-            const tabButtons = [...document.querySelectorAll('.tab-btn')];
-            const tabPanels = [...document.querySelectorAll('.tab-panel')];
-            const activateTab = (tabId) => {
-                const chosen = tabPanels.some((p) => p.dataset.panel === tabId) ? tabId : 'accounts';
-                for (const btn of tabButtons) {
-                    const active = btn.dataset.tab === chosen;
-                    btn.classList.toggle('active', active);
-                    btn.setAttribute('aria-selected', active ? 'true' : 'false');
-                }
-                for (const panel of tabPanels) {
-                    panel.hidden = panel.dataset.panel !== chosen;
-                }
-                try { window.sessionStorage.setItem(TAB_KEY, chosen); } catch { /* ignore */ }
-            };
-            for (const btn of tabButtons) {
-                btn.addEventListener('click', () => activateTab(btn.dataset.tab));
-            }
-            let initialTab = 'accounts';
-            try { initialTab = window.sessionStorage.getItem(TAB_KEY) || 'accounts'; } catch { /* ignore */ }
-            activateTab(initialTab);
-
-            syncTokenUi();
-                if (token) {
-                    showStatus('', '');
-                    loadSettings();
-                    loadAccounts();
-                    loadCacheStats();
-                    loadLocalMappings();
-                    loadCustomLists();
-                }
+                openKeyDrawers.clear();
+                syncTokenUi();
+                if (tokenLock && typeof tokenLock.focus === 'function') tokenLock.focus();
+                showStatus('', '');
+                loadSettings();
+                loadAccounts();
+                loadCacheStats();
+                loadLocalMappings();
+                loadCustomLists();
             };
             const lock = () => {
                 for (const provider of [...flows.keys()]) stopFlow(provider);
                 token = '';
                 tokenStore.write('');
-                const TAB_KEY = 'yomi-admin-tab';
-            const tabButtons = [...document.querySelectorAll('.tab-btn')];
-            const tabPanels = [...document.querySelectorAll('.tab-panel')];
-            const activateTab = (tabId) => {
-                const chosen = tabPanels.some((p) => p.dataset.panel === tabId) ? tabId : 'accounts';
-                for (const btn of tabButtons) {
-                    const active = btn.dataset.tab === chosen;
-                    btn.classList.toggle('active', active);
-                    btn.setAttribute('aria-selected', active ? 'true' : 'false');
-                }
-                for (const panel of tabPanels) {
-                    panel.hidden = panel.dataset.panel !== chosen;
-                }
-                try { window.sessionStorage.setItem(TAB_KEY, chosen); } catch { /* ignore */ }
-            };
-            for (const btn of tabButtons) {
-                btn.addEventListener('click', () => activateTab(btn.dataset.tab));
-            }
-            let initialTab = 'accounts';
-            try { initialTab = window.sessionStorage.getItem(TAB_KEY) || 'accounts'; } catch { /* ignore */ }
-            activateTab(initialTab);
-
-            syncTokenUi();
+                sessionVersion += 1;
+                combinedCopyHost.textContent = '';
+                bManualHost.textContent = '';
+                builderAcctSelected.clear();
+                builderAcctSeeded = false;
+                publicBaseUrl = '';
+                if (refreshPollTimer) { window.clearTimeout(refreshPollTimer); refreshPollTimer = 0; }
+                openKeyDrawers.clear();
+                syncTokenUi();
+                if (tokenInput && typeof tokenInput.focus === 'function') tokenInput.focus();
                 showStatus('Token cleared from this tab.', '');
                 loadSettings();
                 loadAccounts();
@@ -1690,7 +1738,7 @@
                     const response = await api('/api/cache/prune', { method: 'POST' });
                     if (!response.ok) { showStatus(failure('Cache prune failed', response), 'error'); return; }
                     const body = await response.json().catch(() => ({}));
-                    showStatus('Pruned ' + (body.removed ?? 0) + ' expired cache rows.', 'ok');
+                    showStatus('Pruned ' + (body.pruned ?? 0) + ' expired cache rows.', 'ok');
                     await loadCacheStats();
                 } finally { cachePrune.disabled = false; }
             });
@@ -1706,14 +1754,18 @@
                 } finally { cacheClear.disabled = false; }
             });
             combinedManifestBtn.addEventListener('click', async () => {
+                const version = sessionVersion;
                 combinedManifestBtn.disabled = true;
                 try {
                     const response = await api('/api/accounts/combined-manifest-url', { method: 'POST' });
                     const body = await response.json().catch(() => ({}));
+                    if (version !== sessionVersion) return;
                     if (!response.ok) { showStatus(failure('Could not build combined manifest URL', response), 'error'); return; }
                     const url = body && body.data && body.data.url;
                     if (typeof url !== 'string' || !url) { showStatus('Combined manifest URL unavailable.', 'error'); return; }
-                    if (await copyText(url)) {
+                    const copied = await copyText(url);
+                    if (version !== sessionVersion) return;
+                    if (copied) {
                         showStatus('Combined manifest URL copied (' + (body.data.count || 0) + ' providers). Treat it like a password.', 'ok');
                     } else {
                         showManualCopy(combinedCopyHost, url);
@@ -1724,20 +1776,22 @@
             previewForm.addEventListener('submit', async (event) => {
                 event.preventDefault();
                 const id = previewCatalog.value;
+                const matchedCat = builderCatalogList.find((c) => c && c.id === id);
+                const catType = (matchedCat && typeof matchedCat.type === 'string' && matchedCat.type) || 'anime';
                 const q = previewQuery.value.trim();
                 const decade = previewDecade.value;
                 const extras = [];
                 if (q) extras.push('search=' + encodeURIComponent(q));
                 if (decade) extras.push('decade=' + encodeURIComponent(decade));
                 if (previewSfw.checked) extras.push('sfw=true');
-                const path = '/catalog/anime/' + encodeURIComponent(id) + (extras.length ? '/' + extras.join('&') : '') + '.json';
+                const path = '/catalog/' + encodeURIComponent(catType) + '/' + encodeURIComponent(id) + (extras.length ? '/' + extras.join('&') : '') + '.json';
                 previewResult.hidden = false;
                 previewResult.textContent = 'Loading…';
                 try {
                     const response = await fetch(basePath + path, { cache: 'no-store' });
                     const payload = await response.json().catch(() => ({}));
                     const metas = Array.isArray(payload.metas) ? payload.metas : [];
-                    const lines = ['HTTP ' + response.status + ' · ' + metas.length + ' items'];
+                    const lines = [(response.ok ? '' : 'Error · ') + 'HTTP ' + response.status + ' · ' + metas.length + ' items'];
                     for (const meta of metas.slice(0, 5)) {
                         lines.push('• ' + (meta.name || meta.id) + ' (' + meta.id + ')');
                     }
@@ -1749,8 +1803,20 @@
             localMappingForm.addEventListener('submit', async (event) => {
                 event.preventDefault();
                 if (!token) { showStatus('Enter your ADMIN_TOKEN to edit local mappings.', 'error'); return; }
-                const row = { malId: Number.parseInt(lmMal.value.trim(), 10) };
-                if (lmSimkl.value.trim()) row.simklId = Number.parseInt(lmSimkl.value.trim(), 10);
+                const rawMal = lmMal.value.trim();
+                if (!/^\d+$/.test(rawMal) || Number(rawMal) <= 0) {
+                    showStatus('Enter a positive integer MAL ID.', 'error');
+                    return;
+                }
+                const row = { malId: Number.parseInt(rawMal, 10) };
+                const rawSimkl = lmSimkl.value.trim();
+                if (rawSimkl) {
+                    if (!/^\d+$/.test(rawSimkl) || Number(rawSimkl) <= 0) {
+                        showStatus('Simkl ID must be a positive integer.', 'error');
+                        return;
+                    }
+                    row.simklId = Number.parseInt(rawSimkl, 10);
+                }
                 if (lmAp.value.trim()) row.animePlanetSlug = lmAp.value.trim().toLowerCase();
                 if (await saveLocalMappings([...localMappingsRows, row])) {
                     lmMal.value = '';
@@ -1774,7 +1840,8 @@
                     const started = body && body.started;
                     refreshStatus.textContent = started ? 'Refresh started in the background…' : 'A refresh is already running.';
                     showStatus(started ? 'Dataset refresh started.' : 'Dataset refresh already running.', 'ok');
-                    window.setTimeout(loadHealth, 3000);
+                    if (refreshPollTimer) { window.clearTimeout(refreshPollTimer); refreshPollTimer = 0; }
+                    refreshPollTimer = window.setTimeout(loadHealth, 3000);
                 } catch {
                     showStatus('Could not reach the refresh API.', 'error');
                 } finally {
@@ -1785,7 +1852,7 @@
             lookupForm.addEventListener('submit', async (event) => {
                 event.preventDefault();
                 const raw = lookupInput.value.trim();
-                const match = /^([a-z-]+):([A-Za-z0-9-]+)$/.exec(raw);
+                const match = /^([A-Za-z-]+):([A-Za-z0-9-]+)$/.exec(raw);
                 if (!match) {
                     lookupResult.hidden = false;
                     lookupResult.textContent = 'Use kind:value (e.g. mal:5114, imdb:tt1355642, tvdb:85249)';
@@ -1800,21 +1867,28 @@
                         { cache: 'no-store' }
                     );
                     const payload = await response.json().catch(() => ({ error: 'Invalid response' }));
-                    lookupResult.textContent = 'HTTP ' + response.status + '\n' + JSON.stringify(payload, null, 2);
+                    const labelNote = response.status === 409 ? ' (ambiguous)' : response.ok ? '' : ' (error)';
+                    lookupResult.textContent = 'HTTP ' + response.status + labelNote + '\n' + JSON.stringify(payload, null, 2);
                 } catch {
                     lookupResult.textContent = 'Could not reach /v4/mappings.';
                 }
             });
 
             document.addEventListener('visibilitychange', () => {
-                if (!document.hidden) return;
-                for (const state of flows.values()) {
-                    if (!state.timer) continue;
-                    window.clearInterval(state.timer);
-                    state.timer = null;
-                    state.note = 'Polling paused while this tab is hidden. Use Check status to resume.';
+                if (document.hidden) {
+                    for (const state of flows.values()) {
+                        if (!state.timer) continue;
+                        window.clearInterval(state.timer);
+                        state.timer = null;
+                        state.note = 'Polling paused while this tab is hidden.';
+                    }
+                    renderProviders();
+                    return;
                 }
-                renderProviders();
+                for (const state of flows.values()) {
+                    if (state.timer || (state.mode !== 'poll' && state.mode !== 'callback')) continue;
+                    pollFlow(state, { resume: true });
+                }
             });
 
             let builderCatalogList = [];
@@ -1851,6 +1925,8 @@
                 'yomi-popular': 'MAL',
                 'yomi-rating': 'MAL',
                 'yomi-top-movie': 'MAL',
+                'yomi-completed-tv': 'MAL',
+                'yomi-rated-ona': 'MAL',
                 'yomi-search': 'MAL',
                 'yomi-search-series': 'MAL',
                 'yomi-search-movie': 'MAL',
@@ -1898,11 +1974,13 @@
             };
 
             const loadCustomLists = async () => {
+                const version = sessionVersion;
                 if (!token) { customListsRows = []; renderCustomLists(); return; }
                 try {
                     const response = await api('/api/custom-lists/list', { method: 'POST' });
                     if (!response.ok) return;
                     const data = unwrap(await readJson(response));
+                    if (version !== sessionVersion) return;
                     customListsRows = Array.isArray(data) ? data : [];
                     renderCustomLists();
                     loadBuilderCatalogs();
@@ -1910,17 +1988,33 @@
             };
 
             const saveCustomLists = async (rows) => {
-                const response = await api('/api/custom-lists', {
-                    method: 'PUT',
-                    body: JSON.stringify({ rows }),
-                });
-                if (!response.ok) { showStatus(failure('Could not save custom lists', response), 'error'); return false; }
-                const data = unwrap(await readJson(response));
-                customListsRows = Array.isArray(data) ? data : [];
-                renderCustomLists();
-                await loadBuilderCatalogs();
-                showStatus('Custom lists saved and added to the manifest builder.', 'ok');
-                return true;
+                const version = sessionVersion;
+                try {
+                    const response = await api('/api/custom-lists', {
+                        method: 'PUT',
+                        body: JSON.stringify({ rows }),
+                    });
+                    if (version !== sessionVersion) return false;
+                    if (!response.ok) {
+                        const body = await readJson(response);
+                        showStatus(failure('Could not save custom lists', response, body && body.message), 'error');
+                        return false;
+                    }
+                    const data = unwrap(await readJson(response));
+                    if (version !== sessionVersion) return false;
+                    customListsRows = Array.isArray(data) ? data : [];
+                    const validSlugs = new Set(customListsRows.map((r) => 'yomi-list-' + r.slug));
+                    for (const id of [...builderSelected]) {
+                        if (id.startsWith('yomi-list-') && !validSlugs.has(id)) builderSelected.delete(id);
+                    }
+                    renderCustomLists();
+                    await loadBuilderCatalogs();
+                    showStatus('Custom lists saved and updated in the manifest builder.', 'ok');
+                    return true;
+                } catch {
+                    if (version === sessionVersion) showStatus('Could not reach the custom lists API.', 'error');
+                    return false;
+                }
             };
 
             customListForm.addEventListener('submit', async (event) => {
@@ -1929,6 +2023,8 @@
                 const name = clName.value.trim();
                 const slug = (clSlug.value.trim() || name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')).slice(0, 48);
                 const url = clUrl.value.trim();
+                if (!name) { showStatus('Enter a display name for the custom list.', 'error'); return; }
+                if (!slug) { showStatus('Enter an ASCII short ID (slug) for this list.', 'error'); return; }
                 if (await saveCustomLists([...customListsRows, { name, slug, url }])) {
                     clName.value = '';
                     clSlug.value = '';
@@ -1943,7 +2039,10 @@
                     const statuses = entry.provider === 'trakt'
                         ? ACCT_STATUS_LABELS.filter(([s]) => s === 'watching' || s === 'plan' || s === 'completed')
                         : ACCT_STATUS_LABELS;
-                    for (const [status, label] of statuses) {
+                    const views = [['resume', 'Continue Watching']];
+                    if (entry.provider === 'anilist') views.push(['airing', 'Upcoming Episodes']);
+                    if (['anilist', 'mal', 'simkl'].includes(entry.provider)) views.push(['picks', 'Because You Watch']);
+                    for (const [status, label] of [...statuses, ...views]) {
                         out.push({
                             id: 'yomi-acct-' + entry.provider + '-' + status,
                             provider: entry.provider,
@@ -1975,7 +2074,7 @@
                     cb.addEventListener('change', () => {
                         if (cb.checked) builderAcctSelected.add(opt.id);
                         else builderAcctSelected.delete(opt.id);
-                        updateBuilderBadge();
+                        updateBuilderBadge(true);
                     });
                     const span = document.createElement('span');
                     span.textContent = opt.name;
@@ -1987,8 +2086,8 @@
                 }
             };
 
-            const updateBuilderBadge = () => {
-                renderAccountPicker();
+            const updateBuilderBadge = (skipRender = false) => {
+                if (!skipRender) renderAccountPicker();
                 const options = availableAccountListOptions();
                 const acctCount = options.filter((o) => builderAcctSelected.has(o.id)).length;
                 const total = builderSelected.size + acctCount;
@@ -2017,6 +2116,18 @@
                     src.textContent = customMatch ? customMatch.source.toUpperCase() : (CATALOG_SOURCES[cat.id] || 'Yomi');
                     label.append(cb, span, src);
                     bCatalogs.append(label);
+                }
+                if (previewCatalog && builderCatalogList.length) {
+                    const prev = previewCatalog.value;
+                    previewCatalog.textContent = '';
+                    for (const cat of builderCatalogList) {
+                        if (typeof cat.id === 'string' && cat.id.startsWith('yomi-acct-')) continue;
+                        const opt = document.createElement('option');
+                        opt.value = cat.id;
+                        opt.textContent = cat.name || cat.id;
+                        previewCatalog.append(opt);
+                    }
+                    if ([...previewCatalog.options].some((o) => o.value === prev)) previewCatalog.value = prev;
                 }
                 updateBuilderBadge();
             };
@@ -2058,6 +2169,8 @@
                 renderBuilderCatalogs();
             });
             bCopy.addEventListener('click', async () => {
+                const version = sessionVersion;
+                bManualHost.textContent = '';
                 const chosenAccountIds = availableAccountListOptions()
                     .filter((opt) => builderAcctSelected.has(opt.id))
                     .map((opt) => opt.id);
@@ -2068,8 +2181,12 @@
                 );
                 const linked = linkedHandlesUniqueByProvider().filter((e) => chosenProviders.has(e.provider));
                 const catalogs = [...builderSelected, ...chosenAccountIds];
+                if (catalogs.length > 64) {
+                    showStatus('Select at most 64 catalogs including account lists. Currently selected ' + catalogs.length + '.', 'error');
+                    return;
+                }
                 const payload = {
-                    catalogs: catalogs.slice(0, 64),
+                    catalogs,
                     sfw: bSfw.checked,
                     language: bLang.value,
                     pageSize: Number.parseInt(bSize.value, 10),
@@ -2077,38 +2194,55 @@
                 };
                 if (bGrouping.value === 'grouped') payload.seasonGrouping = 'grouped';
                 if (linked.length) payload.accounts = linked.map((e) => e.handle);
-                const url = location.origin + basePath + '/' + encodePrefToken(payload) + '/manifest.json';
-                if (await copyText(url)) {
+                const hasCustom = [...builderSelected].some((id) => id.startsWith('yomi-list-'));
+                const originBase = publicBaseUrl || (location.origin + basePath);
+                const url = originBase + '/' + encodePrefToken(payload) + '/manifest.json';
+                const copied = await copyText(url);
+                if (version !== sessionVersion) return;
+                const sfwNote = bSfw.checked && hasCustom ? ' Note: custom external lists are hidden when SFW only is enabled.' : '';
+                if (copied) {
                     showStatus(
-                        linked.length
+                        (linked.length
                             ? 'Manifest URL copied (' + chosenAccountIds.length + ' account lists from ' + linked.length + ' providers). Treat it like a password.'
-                            : 'Manifest URL copied.',
+                            : 'Manifest URL copied.') + sfwNote,
                         'ok'
                     );
                 } else {
                     showManualCopy(bManualHost, url);
-                    showStatus('Clipboard unavailable - copy the manifest URL below.', 'error');
+                    showStatus('Clipboard unavailable - copy the manifest URL below.' + sfwNote, 'error');
                 }
             });
 
             const TAB_KEY = 'yomi-admin-tab';
             const tabButtons = [...document.querySelectorAll('.tab-btn')];
             const tabPanels = [...document.querySelectorAll('.tab-panel')];
-            const activateTab = (tabId) => {
+            const activateTab = (tabId, focus = false) => {
                 const chosen = tabPanels.some((p) => p.dataset.panel === tabId) ? tabId : 'accounts';
                 for (const btn of tabButtons) {
                     const active = btn.dataset.tab === chosen;
                     btn.classList.toggle('active', active);
                     btn.setAttribute('aria-selected', active ? 'true' : 'false');
+                    btn.setAttribute('tabindex', active ? '0' : '-1');
+                    if (active && focus) btn.focus();
                 }
                 for (const panel of tabPanels) {
                     panel.hidden = panel.dataset.panel !== chosen;
                 }
                 try { window.sessionStorage.setItem(TAB_KEY, chosen); } catch { /* ignore */ }
             };
-            for (const btn of tabButtons) {
+            tabButtons.forEach((btn, idx) => {
                 btn.addEventListener('click', () => activateTab(btn.dataset.tab));
-            }
+                btn.addEventListener('keydown', (event) => {
+                    let target = -1;
+                    if (event.key === 'ArrowRight') target = (idx + 1) % tabButtons.length;
+                    else if (event.key === 'ArrowLeft') target = (idx - 1 + tabButtons.length) % tabButtons.length;
+                    else if (event.key === 'Home') target = 0;
+                    else if (event.key === 'End') target = tabButtons.length - 1;
+                    if (target < 0) return;
+                    event.preventDefault();
+                    activateTab(tabButtons[target].dataset.tab, true);
+                });
+            });
             let initialTab = 'accounts';
             try { initialTab = window.sessionStorage.getItem(TAB_KEY) || 'accounts'; } catch { /* ignore */ }
             activateTab(initialTab);

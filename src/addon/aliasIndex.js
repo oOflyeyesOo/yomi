@@ -40,6 +40,20 @@ function tokenize(normalized) {
   return normalized ? normalized.split(' ').filter(Boolean) : [];
 }
 
+// One Latin spelling error, including a swapped pair. Short words,
+// episode numbers and non-Latin text must still match exactly or by prefix.
+function nearWord(a, b) {
+  if (a.length < 5 || b.length < 5 || Math.abs(a.length - b.length) > 1 ||
+      !/^[a-z]+$/.test(a) || !/^[a-z]+$/.test(b)) return false;
+  let i = 0;
+  while (i < a.length && a[i] === b[i]) i++;
+  if (a.length !== b.length) {
+    return a.length > b.length ? a.slice(i + 1) === b.slice(i) : a.slice(i) === b.slice(i + 1);
+  }
+  return a.slice(i + 1) === b.slice(i + 1) ||
+    (a[i] === b[i + 1] && a[i + 1] === b[i] && a.slice(i + 2) === b.slice(i + 2));
+}
+
 function malIdOf(value) {
   let n = NaN;
   if (typeof value === 'number') n = value;
@@ -63,11 +77,15 @@ function createAliasIndex(input) {
     Number.isInteger(options.maxEntries) && options.maxEntries > 0 ? options.maxEntries : DEFAULT_MAX_ENTRIES;
   const byMal = new Map(); // malId -> { malId, titles: Set, displayTitle, type, year } in insertion order
   const postings = new Map(); // token -> Set<malId>
+  let vocabulary;
 
   function indexTitle(malId, title) {
     for (const token of tokenize(title)) {
       let owners = postings.get(token);
-      if (!owners) postings.set(token, (owners = new Set()));
+      if (!owners) {
+        postings.set(token, (owners = new Set()));
+        vocabulary = null;
+      }
       owners.add(malId);
     }
   }
@@ -83,7 +101,10 @@ function createAliasIndex(input) {
         const owners = postings.get(token);
         if (!owners) continue;
         owners.delete(malId);
-        if (!owners.size) postings.delete(token);
+        if (!owners.size) {
+          postings.delete(token);
+          vocabulary = null;
+        }
       }
     }
   }
@@ -113,6 +134,15 @@ function createAliasIndex(input) {
         byMal.set(malId, entry);
       }
       let added = false;
+      if (!entry.poster && typeof record.poster === 'string' && record.poster.length <= 2048) {
+        try {
+          const parsed = new URL(record.poster);
+          if (parsed.protocol === 'https:' && !parsed.username && !parsed.password) {
+            entry.poster = parsed.href;
+            added = true;
+          }
+        } catch { /* ignore invalid poster URL */ }
+      }
       for (const title of titles) {
         if (entry.titles.has(title)) continue;
         entry.titles.add(title);
@@ -133,6 +163,7 @@ function createAliasIndex(input) {
             displayTitle: entry.displayTitle || null,
             type: entry.type,
             year: entry.year,
+            ...(entry.poster && { poster: entry.poster }),
           }
         : null;
     },
@@ -149,12 +180,19 @@ function createAliasIndex(input) {
       if (!query) return [];
       const queryTokens = tokenize(query).slice(0, MAX_QUERY_TOKENS);
       if (!queryTokens.length) return [];
-      const knownTokens = [...postings.keys()];
+      const knownTokens = vocabulary ||= [...postings.keys()].sort();
       let candidates = null;
       for (const queryToken of queryTokens) {
         const matched = new Set();
-        for (const token of knownTokens) {
-          if (!token.startsWith(queryToken)) continue;
+        let lo = 0, hi = knownTokens.length;
+        while (lo < hi) {
+          const mid = (lo + hi) >>> 1;
+          if (knownTokens[mid] < queryToken) lo = mid + 1;
+          else hi = mid;
+        }
+        for (let i = lo; i < knownTokens.length; i++) {
+          const token = knownTokens[i];
+          if (!token.startsWith(queryToken)) break;
           for (const malId of postings.get(token)) matched.add(malId);
         }
         if (!matched.size) return [];
@@ -182,6 +220,32 @@ function createAliasIndex(input) {
       return results.slice(0, limit);
     },
 
+    // Opt-in, only after strict matching misses. The first 100 matches
+    // bound sorting work and the index itself is capped at maxEntries.
+    suggest(term, { limit = 25 } = {}) {
+      const query = normalizeTitle(term);
+      if (query.length < 3 || query.length > 128) return [];
+      const words = tokenize(query);
+      if (words.length > MAX_QUERY_TOKENS) return [];
+      const hits = [];
+      for (const entry of byMal.values()) {
+        let best = null;
+        for (const title of entry.titles) {
+          const tokens = tokenize(title);
+          let score = 0;
+          if (title.replaceAll(' ', '') === query.replaceAll(' ', '')) score = 90;
+          else if (tokens.length >= 3 && tokens.map((t) => t[0]).join('') === query) score = 80;
+          else {
+            const missing = words.filter((word) => !tokens.some((t) => t.startsWith(word)));
+            if (missing.length === 1 && tokens.some((t) => nearWord(missing[0], t))) score = 60;
+          }
+          if (score && (!best || score > best.score)) best = { malId: entry.malId, title, score };
+        }
+        if (best) hits.push(best);
+      }
+      return hits.sort((a, b) => b.score - a.score || a.malId - b.malId).slice(0, limit);
+    },
+
     toJSON() {
       return {
         version: INDEX_VERSION,
@@ -191,6 +255,7 @@ function createAliasIndex(input) {
           displayTitle: entry.displayTitle,
           ...(entry.type ? { type: entry.type } : {}),
           ...(entry.year ? { year: entry.year } : {}),
+          ...(entry.poster && { poster: entry.poster }),
         })),
       };
     },
@@ -207,6 +272,7 @@ function createAliasIndex(input) {
         displayTitle: typeof entry.displayTitle === 'string' ? entry.displayTitle : null,
         type: entry.type,
         year: entry.year,
+        poster: entry.poster,
       });
     }
   }
@@ -223,6 +289,7 @@ function buildAliasIndex(records, options) {
 }
 
 module.exports = {
+  nearWord,
   normalizeTitle,
   createAliasIndex,
   buildAliasIndex,

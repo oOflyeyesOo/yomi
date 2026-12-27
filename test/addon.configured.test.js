@@ -334,3 +334,40 @@ test('preferences do not leak between tokens', async (t) => {
   assert.deepEqual(first, ['yomi-popular']);
   assert.deepEqual(second, ['yomi-rating']);
 });
+
+test('custom feeds with no reliable rating stay out of SFW manifests and results', async (t) => {
+  const { state } = require('../src/addon/state');
+  const previous = state.customLists;
+  t.after(() => { state.customLists = previous; });
+  state.customLists = [{ slug: 'mixed', name: 'Mixed', source: 'mdblist', url: 'https://mdblist.com/lists/u/mixed/json' }];
+  const feed = t.mock.method(globalThis, 'fetch', async () => upstreamJson(200, [{ title: 'Unknown', mal_id: 1 }]));
+  const id = 'yomi-list-mixed';
+  const token = tokenFor({ ...PREFERENCES, catalogs: [id] });
+  const path = '/catalog/anime/' + id + '.json';
+  assert.deepEqual((await request('/' + token + path + '?sfw=false')).body.metas, []);
+  assert.equal(feed.mock.callCount(), 0);
+  assert.deepEqual((await request('/' + token + '/manifest.json')).body.catalogs, []);
+  assert.equal((await request(path)).body.metas[0].id, 'mal:1');
+  assert.deepEqual((await request(path + '?sfw=true')).body.metas, []);
+  assert.equal(feed.mock.callCount(), 1);
+});
+
+test('a missing theme group retries without refetching healthy genre groups', async (t) => {
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  const filters = [];
+  t.mock.method(globalThis, 'fetch', async (input) => {
+    const url = new URL(input);
+    if (url.pathname === '/v4/anime') return upstream(input);
+    const filter = url.searchParams.get('filter');
+    filters.push(filter);
+    if (filter !== 'themes') return upstream(input);
+    if (filters.filter((f) => f === 'themes').length === 1) return upstreamJson(503, {});
+    return upstreamJson(200, { data: [{ name: 'School', mal_id: 23 }] });
+  });
+  const path = '/catalog/anime/yomi-popular/genre=School.json';
+  assert.deepEqual((await request(path)).body.metas, []);
+  now += 31_000;
+  assert.ok((await request(path)).body.metas.length > 0);
+  assert.deepEqual(filters, ['genres', 'themes', 'demographics', 'themes']);
+});

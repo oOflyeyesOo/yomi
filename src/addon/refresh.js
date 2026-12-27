@@ -17,6 +17,7 @@
 // Baked-in files remain the fallback; every step soft-fails and keeps the
 // last good dataset. Disabled with ANIME_META_REFRESH_DISABLED=true.
 const fs = require('node:fs');
+const { imdbRanges, addonImdbId } = require('./franchise');
 const path = require('node:path');
 const { loadCrosswalk } = require('./crosswalk');
 const { getKitsuCatalog } = require('./external');
@@ -315,12 +316,13 @@ function resolveBroaderId(idIndex, kind, id) {
 }
 
 function makeEpisodeLookup(index, malId, imdbId) {
-  const entry = index && malId ? index[String(malId)] : null;
-  if (!entry || !Array.isArray(entry.ranges)) return () => null;
+  imdbId = addonImdbId(malId, imdbId);
+  const ranges = imdbRanges(index, malId, imdbId);
+  if (!Array.isArray(ranges)) return () => null;
   return (absoluteEpisode) => {
     if (!Number.isInteger(absoluteEpisode)) return null;
     let match = null;
-    for (const r of entry.ranges) {
+    for (const r of ranges) {
       if (absoluteEpisode < r.a || absoluteEpisode > r.b) continue;
       const candidate = { imdbId: imdbId || null, imdbSeason: r.s, imdbEpisode: absoluteEpisode + r.o };
       if (!match) {
@@ -775,11 +777,17 @@ async function runRefresh(callbacks = {}) {
         previous && Array.isArray(previous.entries) ? previous : {}
       );
       let added = 0;
+      // Preserve synonyms and Japanese titles learned by /meta since the
+      // last refresh before swapping in a new snapshot.
+      const learned = callbacks.currentAliases?.()?.toJSON().entries || [];
+      for (const record of learned) {
+        if (aliasIndex.add(record)) added++;
+      }
       for (const previews of Object.values(snapshots)) {
         for (const preview of Array.isArray(previews) ? previews : []) {
           const malMatch = /^mal:(\d+)$/.exec(String((preview && preview.id) || ''));
           if (!malMatch || !preview.name) continue;
-          if (aliasIndex.add({ malId: Number(malMatch[1]), titles: [preview.name], type: preview.type })) added++;
+          if (aliasIndex.add({ malId: Number(malMatch[1]), titles: [preview.name], type: preview.type, poster: preview.poster })) added++;
         }
       }
       if (added || !previous) {
