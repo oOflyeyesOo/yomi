@@ -70,6 +70,78 @@ test('different season layouts join on unique dates only, preserving IDs and ric
   assert.ok(videos.slice(1).every(v => !v.thumbnail && !v.overview));
 });
 
+test('double broadcasts require a unique normalized title in both sources', () => {
+  const make = title => ({ title, released: '2001-03-21' });
+  const videos = [make('A Promise Between Men!'), make('The First Line of Defense'), make('Episode 64')];
+  const source = new Map([
+    ['tt1:1:62', { ...make('The first line of defense!'), thumbnail: 'first' }],
+    ['tt1:1:63', { ...make('A Promise Between Men'), thumbnail: 'second' }],
+    ['tt1:1:64', { ...make('Episode 64'), thumbnail: 'placeholder' }],
+  ]);
+  fillByBroadcastDate(videos, source);
+  assert.deepEqual(videos.map(v => v.thumbnail), ['second', 'first', undefined]);
+  source.set('tt1:1:65', { ...make('A Promise Between Men'), thumbnail: 'conflict' });
+  const duplicate = [make('A Promise Between Men'), make('Unrelated')];
+  fillByBroadcastDate(duplicate, source);
+  assert.equal(duplicate[0].thumbnail, undefined);
+});
+
+test('a one-day shift needs a title match and no conflicting date', () => {
+  const video = { title: 'Broadcast title', released: '2020-02-01' };
+  const source = new Map([['tt1:1:1', { ...video, released: '2020-02-02', overview: 'details' }]]);
+  fillByBroadcastDate([video, { title: 'Other episode', released: '2020-02-02' }], source);
+  assert.equal(video.overview, undefined);
+  fillByBroadcastDate([video], source, { dates: new Map([['2020-02-01', { regular: true, runtime: '22 min' }]]) });
+  assert.equal(video.overview, 'details');
+  assert.equal(video.runtime, '22 min');
+});
+
+test('a long series recovers interior pages across requests without repeating completed pages', async () => {
+  const cache = new Map();
+  const listing = { rows: new Map([[1, {}], [601, {}]]) };
+  const make = () => Array.from({ length: 601 }, (_, i) => ({
+    season: 1, episode: i + 1, released: i < 100 || i === 600 ? '2020-01-01' : null,
+  }));
+  const calls = [];
+  const get = async path => {
+    const page = +path.split('=')[1];
+    calls.push(page);
+    return { data: Array.from({ length: 100 }, (_, i) => ({ mal_id: (page - 1) * 100 + i + 1, aired: '2020-01-02' })) };
+  };
+  await fillEpisodeGaps(get, 235, make(), listing, cache);
+  assert.deepEqual(calls, [2, 3, 4, 5]);
+  const next = make();
+  await fillEpisodeGaps(get, 235, next, listing, cache);
+  assert.deepEqual(calls, [2, 3, 4, 5, 6]);
+  assert.ok(next.every(v => v.released));
+});
+
+test('split-season gaps require exact MAL ordinals and two consistent date anchors', async () => {
+  const videos = Array.from({ length: 10 }, (_, i) => ({
+    id: 'mal:38524:' + (i + 1), season: 3, episode: 13 + i, absoluteEpisode: i + 1,
+  }));
+  const data = videos.map((_, i) => ({ mal_id: i + 1, aired: new Date(Date.UTC(2019, 3, 29 + 7 * i)).toISOString() }));
+  const repair = () => fillEpisodeGaps(async path => {
+    assert.equal(path, '/anime/38524/episodes?page=1');
+    return { data };
+  }, 38524, videos);
+  videos[0].released = data[0].aired;
+  await repair();
+  assert.equal(videos[9].released, undefined);
+  videos[1].released = data[2].aired;
+  await repair();
+  assert.equal(videos[9].released, undefined);
+  videos[1].released = data[1].aired;
+  videos[9].id = 'mal:38524:11';
+  await repair();
+  assert.equal(videos[9].released, undefined);
+  videos[9].id = 'mal:38524:10';
+  await repair();
+  assert.equal(videos[9].released, '2019-07-01T00:00:00.000Z');
+  assert.equal(videos[9].episode, 22);
+  assert.equal(videos[9].id, 'mal:38524:10');
+});
+
 test('gap repair caps requests, ignores shifted pages and tolerates a failing page', async () => {
   const videos = Array.from({ length: 600 }, (_, i) => ({ season: 1, episode: i + 1, title: 'Episode ' + (i + 1) }));
   videos[0].released = '2000-01-01';

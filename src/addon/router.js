@@ -735,16 +735,25 @@ const ACCOUNT_RESOLVE_WORKERS = 4;
 // Stremio opens several views of the same list simultaneously. Share only
 // the pending read, never the finished response or a user's rendered cards.
 const pendingLists = new Map();
-function readAccountList(handle, status, deadline) {
+function readAccountList(handle, status, deadline, allWatched) {
   const remaining = deadline - Date.now();
   if (remaining <= 0) return Promise.resolve(null);
-  const key = handle + ':' + status;
+  const key = handle + ':' + (allWatched ? 'watched' : status);
   let entry = pendingLists.get(key);
   if (!entry) {
     const controller = new AbortController();
     const created = { controller, waiters: 0, promise: null, settled: false };
     created.promise = Promise.resolve()
-      .then(() => session.fetchLinkedList({ handle, status, signal: controller.signal }))
+      .then(async () => {
+        const options = { handle, status, allWatched, signal: controller.signal };
+        try {
+          return await session.fetchLinkedList(options);
+        } catch (err) {
+          // One retry within the original deadline, never on auth or rate limits.
+          if (err.code !== 'network_error' || controller.signal.aborted) throw err;
+          return session.fetchLinkedList(options);
+        }
+      })
       .finally(() => {
         created.settled = true;
         if (pendingLists.get(key) === created) pendingLists.delete(key);
@@ -911,11 +920,18 @@ async function handleAccountCatalog(res, catalog, ctx, extras, preferences) {
   const deadline = Date.now() + ACCOUNT_CATALOG_DEADLINE_MS;
   let items;
   try {
-    items = await readAccountList(handle, isView ? 'watching' : status, deadline);
-  } catch {
+    const requested = isView ? 'watching' : status;
+    const allWatched = provider === 'trakt' && ['watching', 'completed'].includes(requested);
+    items = await readAccountList(handle, requested, deadline, allWatched);
+    if (allWatched && Array.isArray(items)) items = items.filter(item => item.status === requested);
+  } catch (err) {
+    res.set('X-Yomi-List', err.code === 'rate_limited' ? 'rate-limited' : 'unavailable');
     return sendPrivate({ metas: [] });
   }
-  if (!Array.isArray(items)) return sendPrivate({ metas: [] });
+  if (!Array.isArray(items)) {
+    res.set('X-Yomi-List', 'timeout');
+    return sendPrivate({ metas: [] });
+  }
   // The account may have been revoked while the provider call was in flight.
   if (!stillLinked()) return sendPrivate({ metas: [] });
 

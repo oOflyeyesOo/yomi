@@ -319,7 +319,7 @@ function isAnime(media) {
 // Reads a Trakt list endpoint page by page until a short page ends it.
 // readJson enforces the caller's abort signal on every page, so an abort
 // rejects the whole read instead of returning a partial list as complete.
-async function fetchTraktPages(fetchImpl, path, headers, signal, { allowShortPage = false } = {}) {
+async function fetchTraktPages(fetchImpl, path, headers, signal, { needed } = {}) {
   const rows = [];
   for (let page = 1; page <= TRAKT_MAX_PAGES; page += 1) {
     const separator = path.includes('?') ? '&' : '?';
@@ -331,9 +331,18 @@ async function fetchTraktPages(fetchImpl, path, headers, signal, { allowShortPag
       headers, signal,
       onHeaders: (h) => { last = positiveInt(h?.get?.('x-pagination-page-count')); },
     });
-    const items = Array.isArray(body) ? body : [];
-    rows.push(...items);
-    if (!items.length || (last ? page >= last : (!allowShortPage && items.length < TRAKT_PAGE_LIMIT))) break;
+    if (!Array.isArray(body)) throw new ListError('provider_error', 'invalid Trakt page');
+    if (needed) {
+      // Progress pages can include hundreds of unrelated shows. Stop as
+      // soon as every anime from the full listing has been accounted for.
+      for (const row of body) {
+        if (Array.isArray(row?.seasons) && needed.delete(positiveInt(row?.show?.ids?.trakt))) {
+          rows.push(row);
+        }
+      }
+      if (!needed.size) break;
+    } else rows.push(...body);
+    if (!body.length || (last ? page >= last : (!needed && body.length < TRAKT_PAGE_LIMIT))) break;
   }
   return rows;
 }
@@ -351,7 +360,7 @@ function watchedEpisodes(item) {
   return watched;
 }
 
-async function fetchTrakt({ accessToken, status, fetchImpl, clientId, signal }) {
+async function fetchTrakt({ accessToken, status, fetchImpl, clientId, signal, allWatched }) {
   if (!clientId) throw new ListError('missing_client_id', 'trakt requires a client id');
   const headers = traktHeaders(accessToken, clientId);
 
@@ -377,26 +386,30 @@ async function fetchTrakt({ accessToken, status, fetchImpl, clientId, signal }) 
     const progressRows = new Map();
     if (missing.size) {
       try {
-        const progress = await fetchTraktPages(fetchImpl, '/sync/watched/shows?extended=progress', headers, signal, { allowShortPage: true });
+        const progress = await fetchTraktPages(fetchImpl, '/sync/watched/shows?extended=progress', headers, signal, { needed: missing });
         for (const row of progress) {
           const key = positiveInt(row?.show?.ids?.trakt);
-          if (missing.has(key) && Array.isArray(row.seasons)) progressRows.set(key, row);
+          progressRows.set(key, row);
         }
       } catch (err) {
-        // Secondary progress enrichment is best-effort unless the caller's deadline aborted.
-        if (signal?.aborted) throw err;
+        // A shared snapshot must not silently classify completed shows as
+        // watching on a failed progress request. Let the caller retry it.
+        if (signal?.aborted || err.code === 'unauthorized' || allWatched) throw err;
       }
     }
     const entries = [];
     for (const item of anime) {
       const show = item.show;
-      const progress = watchedEpisodes(progressRows.get(positiveInt(show.ids?.trakt)) || item);
+      const key = positiveInt(show.ids?.trakt);
+      if (allWatched && missing.has(key)) continue;
+      const progress = watchedEpisodes(progressRows.get(key) || item);
       const total = positiveInt(show.aired_episodes);
       // A finished show needs a known total; an unknown total stays "watching"
       // rather than being silently reported as complete.
       const finished = total !== undefined && progress >= total;
-      if (status === 'completed' ? !finished : finished) continue;
-      const entry = traktEntry(show, status, { progress, total });
+      const actual = finished ? 'completed' : 'watching';
+      if (!allWatched && status !== actual) continue;
+      const entry = traktEntry(show, actual, { progress, total });
       if (entry) entries.push(entry);
     }
     return entries;
@@ -492,7 +505,7 @@ async function fetchKitsu({ accountId, status, fetchImpl, signal }) {
   return entries;
 }
 
-async function fetchAccountList({ provider, accessToken, status, fetchImpl = fetch, clientId, signal, accountId } = {}) {
+async function fetchAccountList({ provider, accessToken, status, fetchImpl = fetch, clientId, signal, accountId, allWatched } = {}) {
   if (!PROVIDER_IDS.has(provider)) {
     throw new ListError('unsupported_provider', 'unsupported provider');
   }
@@ -505,7 +518,7 @@ async function fetchAccountList({ provider, accessToken, status, fetchImpl = fet
   if (provider === 'simkl') return fetchSimkl(options);
   if (provider === 'mal') return fetchMal(options);
   if (provider === 'kitsu') return fetchKitsu(options);
-  return fetchTrakt(options);
+  return fetchTrakt({ ...options, allWatched });
 }
 
 module.exports = { fetchAccountList, ListError };

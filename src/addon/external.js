@@ -232,6 +232,7 @@ async function getAirings(imdbId) {
         const url = safeHttpsUrl(row.image?.medium);
         const airing = {
           day,
+          regular: row.type === 'regular',
           thumbnail: url?.startsWith('https://static.tvmaze.com/uploads/images/') ? url : null,
           runtime: Number.isSafeInteger(row.runtime) && row.runtime > 0 ? row.runtime + ' min' : null,
         };

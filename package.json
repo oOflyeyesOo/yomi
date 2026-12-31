@@ -1,13 +1,14 @@
 {
   "name": "yomi",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Yomi — a self-hosted anime API (Jikan v4 compatible) and Stremio-format addon for AIOStreams, Stremio and Nuvio, with a SQLite cache.",
   "main": "src/server.js",
   "scripts": {
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
     "test": "node --test",
-    "release:check": "node scripts/release-check.js"
+    "release:check": "node scripts/release-check.js",
+    "release:api": "node scripts/check-local-api.js"
   },
   "repository": {
     "type": "git",
@@ -27,6 +28,9 @@
   },
   "dependencies": {
     "cheerio": "^1.0.0",
+    "domhandler": "5.0.3",
+    "domutils": "file:compat/domutils",
+    "domutils-modern": "npm:domutils@4.1.2",
     "express": "^4.19.2",
     "htmlparser2": "^10.1.0"
   },

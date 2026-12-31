@@ -11,13 +11,13 @@ npm run release:check
 Before tagging, also run `npm audit --omit=dev` with registry access.
 The parse5 override in package.json pins the patched parser used by Cheerio.
 Recheck the parser fixtures and live pages when changing that override.
-As of `cheerio@1.2.0` / `cheerio-select@2.1.0`, `npm audit --omit=dev`
-reports 5 high advisories from `domutils <= 4.0.2` (deeply nested DOM DoS and
-`getFeed()`, which Yomi never calls). An override cannot be applied cleanly
-until `cheerio-select` supports `css-select@7` / `domutils@4` (`css-select@7`
-removed `_compileToken`, and `domutils@4` removed `isTag`). In the meantime,
-`src/mal/client.js` caps upstream HTML responses at **16 MiB** and rejects
-markup nested deeper than **256** open elements before handing pages to Cheerio.
+Cheerio's selector stack expects the domutils 3 interface. The private
+`compat/domutils` adapter delegates traversal to upstream `domutils@4.1.2`
+under the npm alias `domutils-modern` and restores the legacy node predicates
+from domhandler. Run `npm ls domutils domutils-modern` after a clean install
+and check that every consumer uses the adapter. Remove it when all consumers
+accept the patched API directly. The HTML size and nesting limits remain in
+place independently.
 
 CI runs both commands offline. Yomi serves its own /v4 API. No release check or runtime feature requires a hosted Jikan instance. The release script starts a loopback HTTP
 server with in-memory SQLite, a small crosswalk and fixture pages. It checks
@@ -25,6 +25,28 @@ the plain and configured manifests with the [Stremio linter](https://github.com/
 opens grouped Re:Zero metadata, checks unique video IDs, and requires 32
 simultaneous cold requests for the same resource to share one upstream fetch.
 An injected 503 must serve the expired cached title with `X-Cache: STALE`.
+
+## Running instance
+
+Run from the source checkout against a local Yomi with the addon enabled.
+Use the port published on the host. The check accepts a loopback HTTP origin
+and refuses redirects. Cache misses can contact MAL and enrichment providers.
+
+```bash
+npm run release:api -- http://127.0.0.1:3000 --catalogs
+```
+
+The script compares its test cases with every GET in `/v4/openapi.json`.
+It checks response envelopes, selected IDs and populated lists, a matching
+ETag (304), disjoint ranking pages, combined credits, episode mappings and
+six invalid requests. Add a case whenever the route inventory changes.
+The mapping extensions have their own error envelope. A fresh studio index
+may give no similar studios until another studio has been indexed.
+
+Omit `--catalogs` to skip the addon pass. It supplies search terms, a studio
+ID and sample Last Videos IDs, checks the returned cards for required fields
+and duplicate IDs, and reports empty rows for review. This pass uses the
+plain manifest. Personal rows need the separate client checks below.
 
 ## Optional integrations
 
@@ -36,6 +58,10 @@ An injected 503 must serve the expired cached title with `X-Cache: STALE`.
 | `npm run release:check -- --live --episodes` | Fetch grouped series through Yomi for Re:Zero, Attack on Titan and Demon Slayer. Check 237 regular episodes for titles, release dates, summaries, thumbnail URLs and runtimes. Fetch six boundary images and verify their response types. |
 | `npm run release:check -- --player` | Generate a one-second test clip with FFmpeg and decode it through mpv over loopback using the selected episode ID. Set `FFMPEG_BIN` and `MPV_BIN` to local executable paths if needed. |
 | `npm run release:check -- --aio` | Parse the configured manifest, catalog previews and full metadata with the schemas in the locally installed `ghcr.io/viren070/aiostreams:v2.39.1` Docker image. The read-only container runs without networking. |
+
+Set `YOMI_AIO_TEST_TAG=v2.39.2` to check a different locally installed
+AIOStreams release with `--aio`. The check never pulls an image. It validates
+schemas only. A running AIOStreams instance and player are checked separately.
 
 Combine flags to reuse live requests. The schema check covers field presence
 for full details, characters, staff, forum, reviews and recent user updates.
@@ -89,6 +115,13 @@ episode pages of its own API with a shared deadline. This avoids using
 undated placeholder rows as a final count. A local episode listing can
 lag a provider or include scheduled broadcasts.
 
+For a split season, compare the MAL episode ordinal with the displayed
+coordinate. Attack on Titan MAL 38524 starts at S3E13. The first MAL video
+still ends in `:1`. Repairing a shifted page requires consecutive IDs and
+ordinals, two distinct matching air dates and no date conflicts. For a
+double broadcast in separate mode, check that Cinemeta details require a
+unique matching title. Test a long series twice to allow incremental fills.
+
 Shared show IDs require one pilot and non-overlapping episode slots on the
 same TMDB series. The pilot supplies the main metadata. Cinemeta supplies details across seasons in a single request. Its Demon Slayer
 layout can split Mugen Train and Entertainment District. Yomi requires a
@@ -126,7 +159,11 @@ Before tagging, use a disposable linked account and a refreshed mapping index.
    on page two of recommendations. Open a Trakt card and verify the season
    picker. Never record private URLs or watch history in the test report.
 
-The automated checks use simulated account responses and never sign in.
-The optional player check runs headlessly with a synthetic clip. A real
-client install, stream selection and watch-history behavior still require
-a separate acceptance test.
+5. Use an authorized test film and a stream provider compatible with its
+   ID. Confirm a stream appears, media time advances and the player decodes
+   frames. Record any proxy or format limitations. Remove the temporary
+   profile and test streams when finished.
+
+Automated account tests use simulated responses. The optional player check
+uses a synthetic clip. Yomi reads provider progress and leaves playback
+history to the client or a separate tracker.

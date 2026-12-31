@@ -23,25 +23,52 @@ function posterOf(entry) {
   return jpg?.large_image_url || jpg?.image_url || webp?.large_image_url || webp?.image_url || undefined;
 }
 
-// Provider seasons may differ wildly on long runs. Join only unique UTC
-// broadcast dates, never array positions. Keep the existing video IDs.
-function fillByBroadcastDate(videos, source) {
-  if (!source?.size) return;
-  function byDay(rows) {
-    const days = new Map();
+// Provider seasons may differ wildly on long runs. Never join by array
+// position. A double broadcast needs an independently unique title too.
+function fillByBroadcastDate(videos, source, schedule) {
+  if (!source?.size && !schedule) return;
+  function titleKey(row) {
+    const title = row?.title;
+    if (typeof title !== 'string' || /^(episode|chapter|special)\s*\d+$/i.test(title.trim())) return null;
+    const key = title.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+    return key.length >= 6 ? key : null;
+  }
+  function index(rows) {
+    const days = new Map(), titles = new Map();
     for (const row of rows) {
       const date = normalizeAirdate(row?.released);
       if (!date) continue;
       const key = new Date(date).toISOString().slice(0, 10);
       days.set(key, days.has(key) ? null : row);
+      const title = titleKey(row);
+      if (title) titles.set(title, titles.has(title) ? null : row);
     }
-    return days;
+    return { days, titles };
   }
-  const local = byDay(videos);
-  const remote = byDay(source.values());
-  for (const [day, video] of local) {
-    const row = remote.get(day);
-    if (!video || !row) continue;
+  const local = index(videos);
+  const remote = index(source?.values() || []);
+  for (const video of videos) {
+    const date = normalizeAirdate(video.released);
+    if (!date) continue;
+    const day = new Date(date).toISOString().slice(0, 10);
+    const unique = local.days.get(day) === video;
+    const airing = unique && schedule?.dates?.get(day);
+    if (airing?.regular) {
+      if (!video.runtime && airing.runtime) video.runtime = airing.runtime;
+      if (!video.thumbnail && airing.thumbnail) video.thumbnail = airing.thumbnail;
+    }
+    let row = unique && remote.days.get(day);
+    if (!row) {
+      const key = titleKey(video);
+      const candidate = key && local.titles.get(key) === video && remote.titles.get(key);
+      if (!candidate) continue;
+      const other = new Date(candidate.released).toISOString().slice(0, 10);
+      // A one-day timezone shift is safe only if neither date already
+      // belongs to a different episode in the other source.
+      if (day !== other && (remote.days.has(day) || local.days.has(other) ||
+          Math.abs(Date.parse(day) - Date.parse(other)) !== 86400000)) continue;
+      row = candidate;
+    }
     if (!video.overview && row.overview) video.overview = row.overview;
     if (!video.thumbnail && row.thumbnail) video.thumbnail = row.thumbnail;
     if (row.title && (!video.title || /^Episode \d+$/i.test(video.title))) video.title = row.title;

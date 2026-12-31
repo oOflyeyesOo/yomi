@@ -163,11 +163,13 @@ async function main() {
   }
   console.log('Stremio linter accepted both plain and configured manifests.');
   if (process.argv.includes('--aio')) {
+    const tag = process.env.YOMI_AIO_TEST_TAG || 'v2.39.1';
+    assert.match(tag, /^v\d+\.\d+\.\d+$/, 'Use a released AIOStreams version such as v2.39.2');
     const check = spawnSync('docker', [
       'run', '--rm', '-i', '--network', 'none', '--read-only', '--pull=never',
-      'ghcr.io/viren070/aiostreams:v2.39.1', '-e', fs.readFileSync(path.join(__dirname, 'validate-aio.cjs'), 'utf8'),
+      'ghcr.io/viren070/aiostreams:' + tag, '-e', fs.readFileSync(path.join(__dirname, 'validate-aio.cjs'), 'utf8'),
     ], { input: JSON.stringify({ manifest, metas, meta }), encoding: 'utf8', timeout: 60000 });
-    console.log(check.stdout);
+    console.log(tag, check.stdout);
     if (check.error) throw check.error;
     assert.equal(check.status, 0, check.stderr);
   }

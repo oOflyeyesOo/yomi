@@ -589,6 +589,23 @@ test('trakt normalization derives watching/completed from progress and reads the
   assert.ok(providerCalls.every((call) => call.url.includes('/sync/watched/shows')));
 });
 
+test('Trakt watches, resume and completions share one consistent snapshot and retry a dropped connection once', async (t) => {
+  const session = require('../src/linking/session');
+  const original = session.fetchLinkedList;
+  let reads = 0;
+  t.mock.method(session, 'fetchLinkedList', async options => {
+    reads++;
+    if (reads === 1) throw Object.assign(Error('offline'), { code: 'network_error' });
+    await new Promise(resolve => setTimeout(resolve, 75));
+    return original(options);
+  });
+  const catalogs = ['completed', 'watching', 'resume'].map(s => 'yomi-acct-trakt-' + s);
+  const token = encodePreferences({ ...decodePreferences(tokens.trakt), accounts: [handles.trakt], account: null, catalogs });
+  const rows = await Promise.all(catalogs.map(id => request('/' + token + '/catalog/anime/' + id + '.json')));
+  assert.deepEqual(rows.map(idsOf), [['tt100'], ['tt200'], ['tt200']]);
+  assert.equal(reads, 2);
+});
+
 test('parallel personal views share only an in-flight watching read', async (t) => {
   const session = require('../src/linking/session');
   const original = session.fetchLinkedList;
@@ -744,6 +761,14 @@ test('provider, network and store failures fail closed without detail', async ()
     assert.equal(res.status, 200, mode);
     assert.deepEqual(res.body, { metas: [] }, mode);
     assert.equal(res.headers['cache-control'], 'private, no-store', mode);
+    if (mode === 'rate_limited') {
+      assert.equal(res.headers['x-yomi-list'], 'rate-limited');
+      assert.equal(calls, 1);
+    }
+    if (mode === 'network') {
+      assert.equal(res.headers['x-yomi-list'], 'unavailable');
+      assert.equal(calls, 2);
+    }
     assert.equal(accounts.get(transientHandle).status, 'linked', `${mode} leaves the account linked`);
     for (const secret of SECRETS) assert.ok(!res.text.includes(secret), `${mode} leaks no token`);
     assert.ok(!/invalid|unauthorized|rate limited|exploded|SENTINEL/i.test(res.text), `${mode} keeps fixed text`);

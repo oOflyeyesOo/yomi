@@ -13,6 +13,7 @@
 FROM node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS deps
 WORKDIR /app
 COPY package.json package-lock.json ./
+COPY compat/domutils ./compat/domutils
 RUN --mount=type=cache,target=/root/.npm \
     npm ci --omit=dev --omit=optional --ignore-scripts
 
@@ -34,6 +35,7 @@ ENV NODE_ENV=production \
 WORKDIR /app
 
 COPY --from=deps /app/node_modules ./node_modules
+COPY --from=deps /app/compat ./compat
 COPY package.json ./
 COPY src ./src
 COPY public ./public
@@ -44,7 +46,7 @@ COPY public ./public
 # u=rwX,go=rX keeps directory traverse and any execute bits. node_modules
 # comes from the Linux deps stage already at sane modes.
 RUN chmod 0755 /app \
- && chmod -R u=rwX,go=rX /app/src /app/public /app/package.json \
+ && chmod -R u=rwX,go=rX /app/src /app/public /app/compat /app/package.json \
  && install -d -o node -g node -m 0700 /app/data
 USER node
 

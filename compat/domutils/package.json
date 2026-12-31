@@ -1,0 +1,11 @@
+{
+  "name": "@yomi/domutils-compat",
+  "version": "3.3.0",
+  "description": "Local domutils 3 compatibility interface backed by upstream domutils 4",
+  "private": true,
+  "main": "index.js",
+  "peerDependencies": {
+    "domhandler": "5.0.3",
+    "domutils-modern": "4.1.2"
+  }
+}

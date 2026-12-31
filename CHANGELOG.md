@@ -5,23 +5,45 @@ All notable changes to Yomi are documented here. The format follows
 follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 Yomi is a fork of [AN0NCER/kagami-api](https://github.com/AN0NCER/kagami-api)
-(MIT). Everything under [Unreleased] is our work on top of upstream commit
-`1884963` ("Merge pull request #2 from AN0NCER/dev"); upstream keeps its own
-history in that repository.
+(MIT). The fork started at upstream commit `1884963`.
 
 ## [Unreleased]
+
+## [1.2.0] - 2026-12-31
+
+### Added
+
+- Group related seasons under a shared IMDb title and preserve episode numbering across split seasons.
+- Search by common aliases, browse completed TV and top-rated ONAs, and use Continue Watching, Upcoming Episodes and Because You Watch with linked accounts.
+- Read staff, forum topics, reviews and user updates through the local anime API. Request combined credits with `?include=staff` on the characters endpoint.
+- Run offline and optional live release checks for franchise boundaries and client compatibility.
+
+- A loopback API test that checks the running OpenAPI route inventory,
+  pagination, validation, conditional requests and optional addon catalogs.
+- Select the local AIOStreams schema image with `YOMI_AIO_TEST_TAG`.
+
+### Fixed
+
+- Concurrent Trakt progress rows share a pending read. Match progress by
+  show ID across pages, retry a network failure once and report failed
+  account list reads in `X-Yomi-List`.
+- Fill missing air dates incrementally on long series. Check split-season
+  numbering and dates before adding details. Preserve playable IDs when
+  supplementing episodes with Cinemeta and TVmaze.
+
+### Security
+
+- Use patched domutils traversal through a local compatibility adapter for
+  Cheerio's selectors. Retain HTML size and nesting limits.
 
 ## [1.1.0] - 2026-12-27
 
 ### Added
 
+- Mapping lookups at `/v4/mappings/:kind/:value` and `/v4/anime/:id/mappings`, plus `/v4/openapi.json`.
 - Built-in Stremio-format addon for AIOStreams, Stremio and Nuvio with `/manifest.json`, `/configure` (catalog reorder, SFW, language, page size, ID preference, season grouping), and `/admin` (encrypted settings, account linking, Manifest Builder with `publicBase` support, custom lists, local overrides, cache tools, diagnostics).
-- Grouped IMDb franchise mapping (`src/addon/franchise.js`) with verified episode-boundary corrections, Cinemeta/TVmaze episode enrichment, and ongoing-series episode bounding for long runs (One Piece, Detective Conan).
-- Search query shortcut expansion and page ranking (`src/addon/search.js`), smart personal views (`src/addon/smartLists.js`: Continue Watching, Upcoming Episodes, Because You Watch), and new MAL catalogs (`yomi-completed-tv`, `yomi-rated-ona`).
 - Linked tracking accounts (AniList, Trakt, Simkl AUTH V2, MyAnimeList PKCE with `/callback`, public Kitsu usernames) with AES-256-GCM encrypted token storage and single-flight refresh for Trakt, Simkl and MAL.
 - Custom external lists (MDBList/Trakt) and hot-reloaded local mapping overrides (`local-mappings.json`, `/api/local-mappings`).
-- Jikan v4 endpoints: `/v4/anime/:id/staff`, `?include=staff` on `/v4/anime/:id/characters`, `/v4/anime/:id/forum`, `/v4/anime/:id/reviews`, `/v4/anime/:id/userupdates`, `/v4/mappings/:kind/:value`, `/v4/anime/:id/mappings`, and live `/v4/openapi.json`.
-- Offline and optional live release verification (`scripts/release-check.js`, `docs/release-checks.md`) wired into GitHub Actions CI.
 - Poster template support (`POSTER_URL_TEMPLATE`) plus dedicated `RPDB_APIKEY` and `TOPPOSTERS_APIKEY` settings.
 - `GET /health` — liveness/readiness payload (`status`, `name`, `version`,
   `uptime_seconds`, cache entry/pending counts, dataset status, refresh state).

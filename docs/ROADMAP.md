@@ -158,7 +158,7 @@ Prioritize endpoints that real clients and AIOStreams users actually hit.
   Accept: Seasonal (year/season), Airing Today (UTC weekday), Studio, Hidden Gems and Random builders are implemented and tested.
   Limit: schedule data has no broadcast times. (`src/addon/manifest.js`, `test/addon.manifest.test.js`)
 - [x] **Episode metadata depth.**
-  Accept: Kitsu episodes contribute titles, air dates, thumbnails, synopsis and runtime; a partial list is merged with synthesized episodes, and grouped mode supplements gaps from Cinemeta and TVmaze.
+  Accept: Kitsu supplies episode fields. Local episode pages repair gaps incrementally. Grouped and separate seasons can use Cinemeta and TVmaze without changing playable IDs.
   Limit: full per-episode coverage depends on upstream provider mappings. (`src/addon/mapping.js`, `src/addon/meta.js`, `src/addon/external.js`)
 - [x] **Local search index.**
   Accept: `aliasIndex.js` persists a title/alias index and `localSearch.js` can serve it as a search fallback.
@@ -192,6 +192,7 @@ Research inputs for the direction above (inspiration, not copying):
 1. Run `npm test` and keep the README compatibility matrix current as routes are added.
 2. Check a configured manifest in AIOStreams, including genre selection, pagination and episode resume.
 3. Check live provider coverage with a long-running series and a movie, including artwork fallback.
+4. Run the [live API and catalog checks](release-checks.md#running-instance) against a local deployment.
 
 ## Notes
 

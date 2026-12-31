@@ -77,14 +77,20 @@ Use your own verified IDs in place of these illustrative values:
 | `LAST_VIDEOS_DEADLINE_MS` | `4000` | Time budget for one Last Videos request (50–15000 ms); rows resolved before it are returned, so deep pages may be partial. |
 | `LAST_VIDEOS_MAX_SCAN` | `30` | Library IDs scanned per Last Videos page (1–100). |
 | `ACCOUNT_CATALOG_DEADLINE_MS` | `7000` | Total budget for one linked-account catalog request (50–15000 ms), including the provider list call and enrichment. Under SFW, unverified ratings are excluded. |
-| `CINEMETA_EPISODES` | `true` | Enable grouped episode metadata from Cinemeta, optional TVmaze supplement, and Metahub poster fallback for IMDb account cards without artwork. |
+| `CINEMETA_EPISODES` | `true` | Enable grouped and separate episode metadata from Cinemeta, optional TVmaze supplement, and Metahub poster fallback for IMDb account cards without artwork. |
 | `CINEMETA_TIMEOUT_MS` | `2000` | Cinemeta request timeout (100–5000 ms). |
-| `TVMAZE_EPISODES` | `true` | Add broadcast runtimes and images for matched grouped episodes (2500 ms timeout). |
+| `TVMAZE_EPISODES` | `true` | Add broadcast runtimes and images for grouped episodes and separate runs of 100+ episodes (2500 ms timeout). |
 
 When Kitsu cannot supply a complete list within budget, Yomi falls back to
 episode numbers from the title when available. Increasing the deadline can
 make a cold title page take longer. Enrichment caches are in memory, so the
 first request after restarting can be slower.
+
+For an ongoing series, compare two requests before diagnosing a missing
+middle section. Yomi can fetch up to four extra episode pages in two seconds
+per request. It retains up to 48 complete interior pages for 30 minutes in
+memory. A repeat request can fill further gaps. Verify IDs and dates before
+comparing thumbnails or summaries, which depend on provider coverage.
 
 For a reverse proxy, or any non-loopback address clients use, set
 `YOMI_PUBLIC_URL` (or the stored `yomi:publicUrl` setting) to the address
@@ -265,6 +271,15 @@ unavailable encryption.
   the deadline) is excluded. `ACCOUNT_CATALOG_DEADLINE_MS` bounds the provider
   list call and enrichment together.
 - Account catalogs answer with `private, no-store`.
+- For an unexpectedly empty row, check the response directly from Yomi.
+  `X-Yomi-List: timeout` means the list missed its deadline.
+  `rate-limited` means the provider throttled the read. Wait before retrying.
+  For `unavailable`, check provider availability and the account's link status.
+  An absent header alone cannot prove the upstream list was empty. SFW
+  filtering and title resolution can also remove entries.
+- Trakt Watching, Completed and Continue Watching share a pending read per
+  handle. Once the read finishes, the next request fetches fresh progress.
+  Only network failures are retried, once within the original deadline.
 - A handle belongs to the Yomi instance that created it; a manifest URL from
   another instance returns empty catalogs.
 

@@ -22,6 +22,8 @@ const external = require('./external');
 const resolution = require('./resolution');
 const ids = require('./ids');
 const { makeEpisodeLookup } = require('./refresh');
+const { createTtlCache } = require('../lib/ttlCache');
+const episodePages = createTtlCache({ maxSize: 48, defaultTtlMs: 30 * 60_000 });
 
 // Optional artwork fallbacks (TMDB backdrop, TheTVDB poster) share one wait
 // budget so a slow provider can never hold a meta longer than this; tunable
@@ -205,12 +207,38 @@ async function ongoingEpisodes(getJson, malId) {
 
 // Fill gaps only when MAL numbering and the returned video list line up.
 // Never spend one request per episode, or move an existing playable ID.
-async function fillEpisodeGaps(getJson, malId, videos, listing) {
-  if (!videos?.length || !videos.some(v => v.released && !listing?.rows.has(v.episode)) ||
-      !videos.every((v, i) => v.season === 1 && v.episode === i + 1)) return;
+async function fillEpisodeGaps(getJson, malId, videos, listing, pagesCache) {
+  if (!videos?.length || (!pagesCache && !videos.some(v => v.released && !listing?.rows.has(v.episode)))) return;
+  const direct = videos.every((v, i) => v.season === 1 && v.episode === i + 1);
+  // Split seasons can display S3E13 while retaining the MAL entry's :1
+  // stream ID. Require consecutive coordinates and independent date anchors.
+  const first = videos[0];
+  if (!direct && (listing || !Number.isSafeInteger(first.season) || first.season < 1 ||
+      !Number.isSafeInteger(first.episode) || first.episode < 1 ||
+      !videos.every((v, i) => v.id === 'mal:' + malId + ':' + (i + 1) &&
+        v.absoluteEpisode === i + 1 && v.season === first.season && v.episode === first.episode + i))) return;
+  const apply = data => {
+    for (const row of data) {
+      const video = videos[row.mal_id - 1];
+      if (!video || video.released) continue;
+      const date = mapping.normalizeAirdate(row.aired);
+      if (date) video.released = date;
+      if (row.title && /^Episode \d+$/.test(video.title)) video.title = row.title;
+    }
+  };
+  // Only the projection of validated, complete interior pages is reused.
+  // Incremental reads advance to the next gap without refetching all pages.
+  const cache = direct && listing && pagesCache;
+  const key = page => malId + ':' + page;
+  if (cache) {
+    for (let page = 2; page < Math.ceil(videos.length / 100); page++) {
+      const cached = cache.get(key(page));
+      if (cached) apply(cached);
+    }
+  }
   const pages = new Set();
-  for (const video of videos) {
-    if (!video.released && !listing?.rows.has(video.episode)) pages.add(Math.ceil(video.episode / 100));
+  for (const [i, video] of videos.entries()) {
+    if (!video.released && !listing?.rows.has(i + 1)) pages.add(Math.ceil((i + 1) / 100));
     if (pages.size === 4) break;
   }
   if (!pages.size) return;
@@ -224,13 +252,21 @@ async function fillEpisodeGaps(getJson, malId, videos, listing) {
         const { data } = await getJson('/anime/' + malId + '/episodes?page=' + page, { signal });
         if (signal.aborted || !Array.isArray(data) || data.length > 100 ||
             !data.every((row, i) => row?.mal_id === start + i + 1)) continue;
-        for (const row of data) {
-          const video = videos[row.mal_id - 1];
-          if (!video || video.released) continue;
-          const date = mapping.normalizeAirdate(row.aired);
-          if (date) video.released = date;
-          if (row.title && /^Episode \d+$/.test(video.title)) video.title = row.title;
+        if (!direct) {
+          const anchors = new Set();
+          const conflict = data.some(row => {
+            const known = mapping.normalizeAirdate(videos[row.mal_id - 1]?.released);
+            const aired = mapping.normalizeAirdate(row.aired);
+            if (!known || !aired) return false;
+            anchors.add(aired.slice(0, 10));
+            return known.slice(0, 10) !== aired.slice(0, 10);
+          });
+          if (conflict || anchors.size < 2) continue;
         }
+        if (cache && data.length === 100 && data.every(row => mapping.normalizeAirdate(row.aired))) {
+          cache.set(key(page), data.map(({ mal_id, title, aired }) => ({ mal_id, title, aired })));
+        }
+        apply(data);
       } catch { /* optional page, keep available fields */ }
     }
   }
@@ -349,6 +385,10 @@ async function loadMeta(state, type, input, preferences, getJson) {
     .then((url) => (typeof url === 'string' ? url : null))
     .catch(() => null);
 
+  // Episode listing and Kitsu pagination don't depend on artwork or IMDb.
+  const ongoing = !isMovie && full.airing && full.episodes == null;
+  const listingPromise = ongoing ? ongoingEpisodes(getJson, malId) : null;
+  const episodesPromise = kitsuPromise.then(id => id && !isMovie ? external.getEpisodes(id) : []).catch(() => []);
   const [resolvedImdb, resolvedKitsu, logo, banner] = await Promise.all([
     imdbPromise,
     kitsuPromise,
@@ -379,11 +419,7 @@ async function loadMeta(state, type, input, preferences, getJson) {
 
   const imdbLookup = makeEpisodeLookup(state && state.episodeIndex, malId, imdbId);
 
-  const ongoing = !isMovie && full.airing && full.episodes == null;
-  const [listing, source] = await Promise.all([
-    ongoing ? ongoingEpisodes(getJson, malId) : null,
-    kitsuId && !isMovie ? external.getEpisodes(kitsuId) : [],
-  ]);
+  const [listing, source] = await Promise.all([listingPromise, episodesPromise]);
   if (listing) full = { ...full, episodes: listing.count };
   const expectedEpisodes = Number.isInteger(full.episodes) && full.episodes > 0 ? full.episodes : null;
   let richVideos = [];
@@ -478,11 +514,18 @@ async function loadMeta(state, type, input, preferences, getJson) {
   if (!group && !isMovie && meta.videos?.length) {
     const supplement = addonImdbId(malId, record?.imdbId) === imdbId && imdbId &&
       meta.videos.some(v => v.released && (!v.thumbnail || !v.overview));
-    const [source] = await Promise.all([
+    const [source, schedule] = await Promise.all([
       supplement ? external.getSeriesVideos(imdbId).catch(() => null) : null,
-      fillEpisodeGaps(getJson, malId, meta.videos, listing),
+      supplement && meta.videos.length >= 100 ? external.getAirings(imdbId).catch(() => null) : null,
+      fillEpisodeGaps(getJson, malId, meta.videos, listing,
+        listing && (!richVideos.length || richVideos.some(v => v.released && !listing.rows.has(v.episode))) ? episodePages : null),
     ]);
-    mapping.fillByBroadcastDate(meta.videos, source);
+    mapping.fillByBroadcastDate(meta.videos, source, schedule);
+    if (schedule?.url) {
+      meta.links = [...(meta.links || []).slice(0, 19), {
+        name: 'TVmaze (CC BY-SA)', category: 'external', url: schedule.url,
+      }];
+    }
   }
   if (group) {
     if (isMovie) return null;

@@ -87,6 +87,7 @@ function dependencies(options) {
     now: typeof options.now === 'function' ? options.now : Date.now,
     environment: options.environment || process['env'],
     signal: options.signal,
+    allWatched: options.allWatched,
   };
 }
 
@@ -102,6 +103,7 @@ function callList(deps, secrets, status) {
   // Only add a signal when the caller has one: passing signal: undefined would
   // override the list fetcher's own request timeout.
   if (deps.signal !== undefined) request.signal = deps.signal;
+  if (deps.allWatched && secrets.provider === 'trakt') request.allWatched = true;
   return lists.fetchAccountList(request);
 }
 

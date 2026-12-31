@@ -14,6 +14,11 @@ Jikan, plus Stremio-format metadata that AIOStreams, Stremio, and Nuvio can
 consume. No separate addon service to install, and no MongoDB or Typesense
 sidecars to look after.
 
+Yomi serves `/v4` locally and never falls back to public Jikan. Cache misses
+can still require MyAnimeList, and artwork, episode details and personal
+lists use their respective providers. A warm cache can serve some requests
+during an outage. See [operations](docs/operations.md) for provider settings.
+
 ### What Yomi makes possible
 
 - **Add anime to AIOStreams.** Paste the manifest URL into AIOStreams
@@ -108,10 +113,15 @@ AIOStreams accepts any Stremio-format manifest as a custom addon:
 To pick catalogs or defaults first, open `http://<your-host>:3000/configure`,
 make your choices, and paste the manifest URL that page builds instead.
 
-A `localhost` manifest only works from a self-hosted AIOStreams on the same
-machine; a public AIOStreams instance needs a Yomi address it can reach. To
-connect an app directly instead, use the same manifest in Stremio (Add-ons →
-Install from URL) or Nuvio.
+Use a URL reachable **from AIOStreams**. In Docker, `localhost` normally
+points to the AIOStreams container. On a shared network with Yomi listening
+on port 8080 under service name `yomi`, use `http://yomi:8080/manifest.json`.
+Keep the full path for a configured manifest. Treat linked URLs like passwords.
+
+Install the resulting **AIOStreams** manifest in Stremio. For direct use in
+Stremio or Nuvio, use Yomi's client-reachable address instead. Set
+`YOMI_PUBLIC_URL` to that address for links and assets. Playback requires a
+separate stream provider that understands the selected IDs.
 
 ## What the API does
 
@@ -147,7 +157,8 @@ Use HTTP status codes when handling errors. Yomi uses Jikan-style
 `{status, type, message, error}` responses, but exception names and
 validation details can differ. A `429` includes `Retry-After` in seconds.
 Yomi can return `502` for invalid upstream pages and omits internal traces
-from server errors.
+from server errors. The two mapping extensions return `{error}` for bad
+input or missing mappings and `{data}` for ambiguous matches.
 
 | Surface | Status | Notes |
 | --- | --- | --- |
@@ -344,11 +355,20 @@ first and last episode pages of Yomi's local API. This keeps blank future
 entries from extending the list. Standalone season-zero entries stay visible
 as separate titles in grouped catalogs.
 
-In grouped mode, Yomi sends the public IMDb show ID to Cinemeta and
-TVmaze to fill gaps across seasons. It keeps existing Kitsu details and
-uses the local mapping for playable IDs. A missing provider response leaves
-the mapped list available. Results are cached for six hours. To disable
-both extra lookups, set `CINEMETA_EPISODES=false`.
+For grouped seasons, Yomi sends the public IMDb show ID to Cinemeta and
+TVmaze to fill gaps. Separate seasons can also use Cinemeta when the local
+crosswalk confirms the show. For runs of at least 100 episodes, TVmaze can
+supply missing artwork and runtimes on unique regular broadcast dates.
+Double broadcasts require a unique matching title for Cinemeta details.
+These lookups preserve playable IDs and existing Kitsu details. Set
+`CINEMETA_EPISODES=false` to disable both, or `TVMAZE_EPISODES=false`
+to disable only TVmaze.
+
+When a long-running show's episode guide is incomplete, each request can
+repair up to four additional 100-episode pages from the local API within a
+shared two-second budget. Later requests can reuse verified interior pages
+for 30 minutes and continue filling gaps. Missing or conflicting details may
+remain blank.
 
 When mapping data is available, Yomi can also attach an IMDb title ID and map
 an episode to its IMDb season and episode numbers through AniBridge ranges.
@@ -486,9 +506,9 @@ want to change:
 | `KITSU_EPISODE_DEADLINE_MS` | `5000` | Total time budget for fetching one Kitsu episode list |
 | `KITSU_EPISODE_CONCURRENCY` | `4` | Concurrent Kitsu episode page requests per list (1–8) |
 | `KITSU_EPISODE_MAX_PAGES` | `250` | Maximum number of 20-episode pages fetched per Kitsu list |
-| `CINEMETA_EPISODES` | `true` | Enable grouped episode metadata from Cinemeta and the optional TVmaze supplement. Also enables Stremio Metahub poster URLs for IMDb account cards without artwork |
+| `CINEMETA_EPISODES` | `true` | Enable episode metadata from Cinemeta and the optional TVmaze supplement. Also enables Stremio Metahub poster URLs for IMDb account cards without artwork |
 | `CINEMETA_TIMEOUT_MS` | `2000` | Cinemeta request timeout, bounded to 100–5000 ms |
-| `TVMAZE_EPISODES` | `true` | Add broadcast runtimes and images for matched grouped episodes, with a 2500 ms timeout |
+| `TVMAZE_EPISODES` | `true` | Add runtimes and images for grouped episodes and separate runs of 100+ episodes, with a 2500 ms timeout |
 | `FANART_APIKEY` | *(not set)* | Set to enable logo lookups on FanArt.tv |
 | `TMDB_TOKEN` | *(not set)* | Optional TMDB bearer token for backdrop artwork fallbacks |
 | `TVDB_APIKEY` | *(not set)* | Optional TheTVDB API key for poster artwork fallbacks |
@@ -625,6 +645,11 @@ On Hold and Dropped catalogs.
   failed title lookups, or rows past the deadline. `ACCOUNT_CATALOG_DEADLINE_MS`
   (default 7000, range 50-15000) bounds the whole request, including the
   provider list call.
+- Concurrent Trakt Watching, Completed and Continue Watching rows share one
+  in-flight read. Yomi retries a dropped connection once within the same
+  deadline. A failed list read can return an empty catalog with an
+  `X-Yomi-List` header of `timeout`, `unavailable` or `rate-limited`.
+  These responses remain private and are never cached.
 - **Limits:** a restart forgets an unfinished link, and AniList tokens need a
   re-link when they expire or are revoked (Trakt, Simkl and MyAnimeList refresh
   automatically). Set
@@ -642,7 +667,7 @@ For development, install Node.js 22.13 or newer (the Docker image uses Node
 so there is no native database module to build. Then run:
 
 ```bash
-npm install
+npm ci
 npm start
 ```
 
@@ -651,7 +676,14 @@ Yomi listens on <http://localhost:3000> by default. While working on the code,
 
 ```bash
 npm test
+npm run release:check
 ```
+
+Keep `compat/domutils` in the source tree for `npm ci`. With Yomi running,
+use `npm run release:api -- http://127.0.0.1:3000 --catalogs` to exercise
+every documented GET route and the enabled public catalogs. Substitute your
+published loopback port. See [release checks](docs/release-checks.md) for
+live providers, AIOStreams and Stremio acceptance tests.
 
 ## Troubleshooting
 

@@ -633,6 +633,22 @@ test('trakt pagination fails fast when the caller aborts', async () => {
     (err) => err instanceof ListError && err.code === 'aborted'
   );
 });
+test('Trakt stops fetching progress as soon as all anime have a match', async () => {
+  const calls = [];
+  const fetchImpl = async url => {
+    const query = new URL(url).searchParams;
+    calls.push(query.get('extended'));
+    const show = { ids: { trakt: 123 }, title: 'Show', genres: ['anime'], aired_episodes: 1 };
+    if (query.get('extended') === 'full') return Response.json([{ show }]);
+    return Response.json([{ show, seasons: [{ number: 1, episodes: [{ plays: 1 }] }] }],
+      { headers: { 'x-pagination-page-count': '10' } });
+  };
+  const rows = await fetchAccountList({ provider: 'trakt', accessToken: 'test', clientId: 'test',
+    status: 'watching', allWatched: true, fetchImpl });
+  assert.deepEqual(calls, ['full', 'progress']);
+  assert.equal(rows[0].status, 'completed');
+});
+
 test('Trakt joins separate short progress pages by show ID without importing unrelated shows', async () => {
   const row = (trakt, genre) => ({
     show: { title: 'Series ' + trakt, ids: { trakt, imdb: 'tt' + trakt }, genres: [genre], aired_episodes: 2 },
